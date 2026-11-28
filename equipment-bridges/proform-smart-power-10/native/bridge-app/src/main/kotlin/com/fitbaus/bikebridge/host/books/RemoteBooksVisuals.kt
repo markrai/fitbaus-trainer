@@ -7,6 +7,7 @@ import java.net.HttpURLConnection
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.zip.CRC32
 import kotlin.math.abs
 
 internal data class BooksVisualResponse(val status: Int, val contentType: String?, val bytes: ByteArray)
@@ -170,6 +171,26 @@ internal class RemoteBooksVisuals(
             require(buffer.get().toInt() == 8 && buffer.get().toInt() == 6 &&
                 buffer.get().toInt() == 0 && buffer.get().toInt() == 0 && buffer.get().toInt() == 0)
             require(image.width in 1..1024 && image.height in 1..600)
+            buffer.position(8)
+            var header = false
+            var data = false
+            while (buffer.remaining() >= 12) {
+                val length = buffer.int
+                require(length >= 0 && length <= buffer.remaining() - 8)
+                val start = buffer.position()
+                val kind = buffer.int
+                buffer.position(start + 4 + length)
+                val expected = buffer.int.toLong() and 0xffffffffL
+                val crc = CRC32().apply { update(bytes, start, length + 4) }
+                require(crc.value == expected)
+                when (kind) {
+                    0x49484452 -> { require(!header && !data && length == 13); header = true }
+                    0x49444154 -> { require(header && length > 0); data = true }
+                    0x49454e44 -> { require(header && data && length == 0 && !buffer.hasRemaining()); return }
+                    else -> throw IllegalArgumentException("Unsupported visual PNG chunk")
+                }
+            }
+            throw IllegalArgumentException("Incomplete visual PNG")
         }
     }
 }
