@@ -3,7 +3,7 @@ package com.fitbaus.bikebridge.host.books
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
-internal data class BooksVisualTicket internal constructor(
+internal data class BooksVisualTicket(
     val candidateId: String,
     val occurrence: BooksVisualOccurrence,
     val image: BooksVisualImage,
