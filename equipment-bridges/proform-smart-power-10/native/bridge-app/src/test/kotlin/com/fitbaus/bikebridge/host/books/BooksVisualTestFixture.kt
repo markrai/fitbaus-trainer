@@ -39,7 +39,7 @@ internal class BooksVisualTestFixture {
 
     fun manifest(intervals: List<Triple<Int, Int, Int>> = DEFAULT_INTERVALS, candidate: String = "b".repeat(64)): BooksVisualManifest {
         val images = JSONArray()
-        for (digest in keys.sorted()) {
+        for (digest in intervals.map { keys[it.first] }.distinct().sorted()) {
             images.put(JSONObject().put("png_sha256", digest).put("width", 1).put("height", 1)
                 .put("size", byDigest.getValue(digest).size))
         }
