@@ -131,9 +131,11 @@ internal class BooksNotationManifest private constructor(
                 policy.opt("narration") == "explicit-narration-v1"
             val namedSymbolPolicy = policy.opt("recognition") == "explicit-notation-v2" &&
                 policy.opt("narration") == "explicit-narration-v2"
-            require(policy.opt("latex") == "explicit-ast-latex-v1" && (legacyPolicy || namedSymbolPolicy))
+            val expandedPolicy = policy.opt("recognition") == "explicit-notation-v3" &&
+                policy.opt("narration") == "explicit-narration-v3" && policy.opt("latex") == "explicit-ast-latex-v2"
+            require((policy.opt("latex") == "explicit-ast-latex-v1" && (legacyPolicy || namedSymbolPolicy)) || expandedPolicy)
             val rules = setOf("literal_expression", "mass_energy_recitation") +
-                if (namedSymbolPolicy) setOf("named_math_symbol") else emptySet()
+                if (namedSymbolPolicy || expandedPolicy) setOf("named_math_symbol") else emptySet()
             val renderer = policy.getJSONObject("renderer")
             keys(renderer, "policy lock_sha256 worker_sha256")
             require(renderer.opt("policy") == "explicit-notation-transparent-f5f5f5/v1")
