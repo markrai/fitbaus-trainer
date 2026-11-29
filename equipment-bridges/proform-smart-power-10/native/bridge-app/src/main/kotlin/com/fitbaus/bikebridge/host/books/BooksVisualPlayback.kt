@@ -11,6 +11,8 @@ internal data class BooksVisualTicket(
     internal val seek: Long,
 )
 
+internal data class BooksVisualHistoryContext(val candidateId: String, val seek: Long, val scope: Long)
+
 internal enum class BooksVisualWorkResult {
     IDLE, BUSY, MANIFEST_READY, IMAGE_READY, DISCARDED, UNAVAILABLE
 }
@@ -110,6 +112,52 @@ internal class BooksVisualPlayback(
     fun read(ticket: BooksVisualTicket): ByteArray? {
         if (preview() != ticket) return null
         return scope?.cache?.cached(ticket.image.sha256)
+    }
+
+    @Synchronized
+    fun historyContext(): BooksVisualHistoryContext? {
+        val value = scopeLocked() ?: return null
+        return BooksVisualHistoryContext(value.manifest.candidateId, seek, value.serial)
+    }
+
+    @Synchronized
+    fun historyTicket(occurrence: BooksVisualOccurrence, candidateId: String): BooksVisualTicket? {
+        val value = scopeLocked() ?: return null
+        val at = position ?: return null
+        if (value.manifest.candidateId != candidateId || occurrence.earliestMs > at ||
+            value.manifest.occurrences.none { it == occurrence }) return null
+        return BooksVisualTicket(candidateId, occurrence, value.manifest.images.getValue(occurrence.pngSha256),
+            value.serial, seek)
+    }
+
+    fun readHistory(ticket: BooksVisualTicket): ByteArray? {
+        val value = synchronized(this) {
+            if (historyTicket(ticket.occurrence, ticket.candidateId) != ticket || inFlight) return null
+            val selected = scope ?: return null
+            selected.cache.cached(ticket.image.sha256)?.let { return it }
+            inFlight = true
+            selected
+        }
+        try {
+            val bytes = fetch(value.manifest, ticket.image.sha256)
+            RemoteBooksVisuals.verifyPng(ticket.image, bytes)
+            synchronized(this) {
+                if (Thread.currentThread().isInterrupted ||
+                    historyTicket(ticket.occurrence, ticket.candidateId) != ticket) return null
+                return bytes
+            }
+        } catch (error: Exception) {
+            if (error is InterruptedException) Thread.currentThread().interrupt()
+            synchronized(this) {
+                if (scope === value) {
+                    retireLocked()
+                    if (activeLocked()) backoffLocked(false)
+                }
+            }
+            return null
+        } finally {
+            synchronized(this) { inFlight = false }
+        }
     }
 
     private fun backoffLocked(unavailable: Boolean) {
