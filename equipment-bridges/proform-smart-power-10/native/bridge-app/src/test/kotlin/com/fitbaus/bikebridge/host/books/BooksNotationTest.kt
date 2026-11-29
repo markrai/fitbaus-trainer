@@ -118,6 +118,18 @@ class BooksNotationTest {
     }
 
     @Test
+    fun completenessNotationPolicyRequiresCompleteVersionTuple() {
+        val json = manifest()
+        val policy = json.getJSONObject("policy")
+        policy.put("recognition", "explicit-notation-v5").put("narration", "explicit-narration-v5")
+        assertThrows(IllegalArgumentException::class.java) { parse(json) }
+        policy.put("latex", "explicit-ast-latex-v4")
+        assertEquals(1, parse(json).annotations.size)
+        policy.put("narration", "explicit-narration-v4")
+        assertThrows(IllegalArgumentException::class.java) { parse(json) }
+    }
+
+    @Test
     fun playbackPlanUsesExactCueAndKeepsFullEquationAcrossLinkedCues() {
         val value = parse()
         assertEquals(BooksNotationPlan(0, listOf(hash)), BooksNotationPresentation.plan(value, 0))
