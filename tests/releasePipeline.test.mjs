@@ -1632,6 +1632,22 @@ test("ci workflow triggers avoid duplicate feature-branch push and PR runs", () 
   assert.match(yml, /permissions:\s*\r?\n\s*contents:\s*read/);
 });
 
+test("local CI selects a working JDK 21 without changing system Java", () => {
+  const { selectJdk21 } = require("../scripts/ci.cjs");
+  const env = { JAVA_HOME: "jdk25", JAVA_HOME_21_X64: "jdk21" };
+  const probe = (home) => home === "jdk21" || home === "override21" ? home : null;
+  const noDiscover = () => assert.fail("Discovery must not run");
+  assert.equal(selectJdk21(env, false, probe, noDiscover), "jdk21");
+  assert.equal(env.JAVA_HOME, "jdk25");
+  assert.equal(selectJdk21({ JAVA_HOME: "jdk25" }, false, probe, () => ["jdk25", "jdk21"]), "jdk21");
+  assert.equal(selectJdk21({ JAVA_HOME: "jdk25" }, false, (home) => home === null ? "path21" : null, noDiscover), "path21");
+  assert.equal(selectJdk21({ JAVA_HOME: "jdk21", FITBAUS_CI_JAVA_HOME: "override21" }, false, probe, noDiscover), "override21");
+  assert.throws(() => selectJdk21({ FITBAUS_CI_JAVA_HOME: "jdk25" }, false, probe, noDiscover), /FITBAUS_CI_JAVA_HOME/);
+  assert.throws(() => selectJdk21(env, true, probe, noDiscover), /GitHub CI requires JDK 21/);
+  assert.equal(selectJdk21({ JAVA_HOME: "jdk21", FITBAUS_CI_JAVA_HOME: "jdk25" }, true, probe, noDiscover), "jdk21");
+  assert.throws(() => selectJdk21({ JAVA_HOME: "jdk25" }, false, probe, () => []), /No working JDK 21 found/);
+});
+
 const {
   EDITIONS,
   PACKAGES,
