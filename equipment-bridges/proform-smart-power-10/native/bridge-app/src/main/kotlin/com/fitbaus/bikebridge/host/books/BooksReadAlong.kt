@@ -31,6 +31,7 @@ internal class BooksReadAlong(
     private val source: BooksTranscriptSource = LocalBooksTranscriptSource(context),
     onFullscreenRequested: () -> Unit = {},
     private val playbackPosition: (() -> Long)? = null,
+    private val connectionCurrent: (BooksConnection) -> Boolean = { false },
 ) : LinearLayout(context) {
     private val transcriberStore = TranscriberConnectionStore(context)
     private var books: BooksConnection? = null
@@ -61,6 +62,12 @@ internal class BooksReadAlong(
     private val details = label("", 14f)
     private val narrationModel = label("", 14f)
     private val scroll = ScrollView(context)
+    private val previewToggle = flatAction("Illustrations: off")
+    private var previewEnabled = false
+    private var previewAvailable = false
+    private var previewSurfaceActive = true
+    private val visualPreview = BooksVisualPreviewPanel(context, transcriberStore, connectionCurrent,
+        refresh = ::updateVisualPreview)
     private val readingSelection = BooksReadingSelection()
     private val modeButtons = BooksReadingMode.values().associateWith { flatAction(it.label) }
     private val selectors = LinearLayout(context)
@@ -125,6 +132,15 @@ internal class BooksReadAlong(
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
+        previewToggle.textSize = 14f
+        previewToggle.visibility = GONE
+        previewToggle.setOnClickListener {
+            if (previewAvailable) {
+                previewEnabled = !previewEnabled
+                updateVisualPreview()
+            }
+        }
+        readingControls.addView(previewToggle, LayoutParams(WRAP, dp(40)))
         readingControls.addView(fontSizeLabel, LayoutParams(dp(80), dp(40)))
         readingControls.addView(fontSlider, LayoutParams(dp(176), dp(40)))
         addView(readingControls, LayoutParams(MATCH, WRAP))
@@ -138,7 +154,16 @@ internal class BooksReadAlong(
         cover.contentDescription = "Audiobook cover"
         val stage = FrameLayout(context)
         stage.addView(cover, FrameLayout.LayoutParams(MATCH, MATCH))
-        stage.addView(scroll, FrameLayout.LayoutParams(MATCH, MATCH))
+        val narrationStage = LinearLayout(context).apply {
+            orientation = VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(scroll, LayoutParams(MATCH, 0, 1f))
+            addView(visualPreview.view, LayoutParams(WRAP, 0).apply { gravity = Gravity.CENTER_HORIZONTAL })
+            addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+                visualPreview.resize(right - left, bottom - top)
+            }
+        }
+        stage.addView(narrationStage, FrameLayout.LayoutParams(MATCH, MATCH))
         buildSummaryPanel()
         stage.addView(summaryPanel, FrameLayout.LayoutParams(MATCH, MATCH))
         stage.addView(diagramPanel, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -337,6 +362,7 @@ internal class BooksReadAlong(
         actions.visibility = if (fullscreenButton.visibility == VISIBLE) VISIBLE else GONE
         cover.visibility = if (showNarration && !hasNarration) VISIBLE else GONE
         scroll.visibility = if (showNarration && hasNarration) VISIBLE else GONE
+        updateVisualPreview()
         summaryPanel.visibility = if (showSummary) VISIBLE else GONE
         if (!showConcepts) {
             diagramPanel.finishConceptDrag()
@@ -381,6 +407,27 @@ internal class BooksReadAlong(
                 renderedDiagram = state
             }
         }
+    }
+
+    fun setPreviewSurfaceActive(value: Boolean) {
+        previewSurfaceActive = value
+        updateVisualPreview()
+    }
+
+    private fun updateVisualPreview() {
+        previewToggle.visibility = if (previewAvailable) VISIBLE else GONE
+        previewToggle.text = if (previewEnabled) "Illustrations: preview on" else "Illustrations: off"
+        previewToggle.setTextColor(if (previewEnabled) 0xffffce1b.toInt() else 0xffaaaaaa.toInt())
+        val visible = previewEnabled && previewAvailable && previewSurfaceActive &&
+            !destroyed && visibility == VISIBLE && hasNarration && !localMode &&
+            recapSelection == null && readingSelection.visibleMode(fullscreen) == BooksReadingMode.NARRATION
+        val revision = windows.revision
+        val connection = books
+        if (!visible || revision == null || connection == null) {
+            visualPreview.clear()
+            return
+        }
+        visualPreview.update(currentState.copy(positionMs = livePosition()), revision, connection)
     }
 
     private fun diagramSummary(selection: BooksSummarySelection?): BooksSummaryState.Ready? =
@@ -739,6 +786,9 @@ internal class BooksReadAlong(
     }
 
     fun close() {
+        previewEnabled = false
+        previewAvailable = false
+        visualPreview.clear()
         inlineAttempt.reset()
         dismissSummary()
         generation++
@@ -772,6 +822,7 @@ internal class BooksReadAlong(
         summaryWorker.shutdownNow()
         diagramWorker.shutdownNow()
         explanationWorker.shutdownNow()
+        visualPreview.destroy()
     }
 
     fun render(state: BooksPlayerState) {
@@ -798,6 +849,7 @@ internal class BooksReadAlong(
         val presentation = BooksNarrationPresentation.resolve(document != null, ready, localMode, failed)
         narrationPresentation = presentation
         hasNarration = presentation == BooksNarrationPresentation.NARRATION
+        previewAvailable = hasNarration && !localMode && window?.visualPreviewAvailable == true
         val model = if (localMode) BooksNarrationModel.LOCAL else window?.narrationModel ?: BooksNarrationModel.UNKNOWN
         val modelLabel = if (hasNarration) model.label else ""
         if (narrationModel.text.toString() != modelLabel) narrationModel.text = modelLabel
@@ -821,6 +873,7 @@ internal class BooksReadAlong(
     }
 
     private fun reloadCurrent() {
+        visualPreview.clear()
         val session = currentState.session ?: return
         if (destroyed || currentState.failed) return
         localMode = false

@@ -80,6 +80,9 @@ internal class BooksVisualPrefetch(
     }
 
     @Synchronized
+    fun hasPending(): Boolean = activeLocked() && !inFlight && plan.any { !cache.containsKey(it) }
+
+    @Synchronized
     fun hasCached(digest: String): Boolean = activeLocked() && digest in plan && cache.containsKey(digest)
 
     @Synchronized

@@ -123,6 +123,13 @@ internal class BooksVisualPlayback(
         nextAttemptMs = clockMs() + delay
     }
 
+    @Synchronized
+    fun needsWork(): Boolean {
+        if (!activeLocked() || position == null || inFlight) return false
+        val value = scopeLocked()
+        return if (value == null) clockMs() >= nextAttemptMs else value.cache.hasPending()
+    }
+
     fun workOne(): BooksVisualWorkResult {
         val work = synchronized(this) {
             if (!activeLocked() || position == null) return BooksVisualWorkResult.UNAVAILABLE
