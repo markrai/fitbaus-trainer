@@ -76,6 +76,21 @@ class BooksInlineSummaryAttemptTest {
     }
 
     @Test
+    fun narrationAndSummaryUseTheSameOffWhiteInAllReadingModes() {
+        val source = File("src/main/kotlin/com/fitbaus/bikebridge/host/books/BooksReadAlong.kt").readText()
+        assertTrue(source.contains("val READING_TEXT_COLOR = 0xfff5f5f5.toInt()"))
+        assertTrue(source.contains("narration.setTextColor(READING_TEXT_COLOR)"))
+        assertTrue(source.contains("summaryText.setTextColor(READING_TEXT_COLOR)"))
+        val chrome = source.substringAfter("private fun updateReadingChrome() {")
+            .substringBefore("private fun buildSummaryPanel()")
+        assertTrue(chrome.contains("narration.currentTextColor != READING_TEXT_COLOR"))
+        assertTrue(chrome.contains("summaryText.currentTextColor != READING_TEXT_COLOR"))
+        val fullscreen = source.substringAfter("fun setFullscreen(value: Boolean) {")
+            .substringBefore("private fun updateReadingChrome()")
+        assertTrue(fullscreen.contains("updateReadingChrome()"))
+    }
+
+    @Test
     fun illustrationsDefaultOnAndAreRestrictedToFullscreenNarration() {
         val readAlong = File("src/main/kotlin/com/fitbaus/bikebridge/host/books/BooksReadAlong.kt").readText()
         assertTrue(readAlong.contains("readingPrefs.getBoolean(\"illustrations_enabled\", true)"))

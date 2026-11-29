@@ -146,7 +146,7 @@ internal class BooksReadAlong(
         readingControls.addView(fontSizeLabel, LayoutParams(dp(80), dp(40)))
         readingControls.addView(fontSlider, LayoutParams(dp(176), dp(40)))
         addView(readingControls, LayoutParams(MATCH, WRAP))
-        narration.setTextColor(0xfff5f5f5.toInt())
+        narration.setTextColor(READING_TEXT_COLOR)
         narration.gravity = Gravity.CENTER
         narration.setPadding(dp(12), dp(6), dp(12), dp(6))
         narration.setLineSpacing(dp(4).toFloat(), 1.12f)
@@ -247,6 +247,8 @@ internal class BooksReadAlong(
     }
 
     private fun updateReadingChrome() {
+        if (narration.currentTextColor != READING_TEXT_COLOR) narration.setTextColor(READING_TEXT_COLOR)
+        if (summaryText.currentTextColor != READING_TEXT_COLOR) summaryText.setTextColor(READING_TEXT_COLOR)
         readingControls.visibility = if (hasNarration && !fullscreen) VISIBLE else GONE
         footer.visibility = if (!fullscreen && (details.text.isNotEmpty() || reload.visibility == VISIBLE)) VISIBLE else GONE
         val showButton = hasNarration || fullscreen
@@ -270,6 +272,7 @@ internal class BooksReadAlong(
         summaryNotice.setPadding(0, dp(4), 0, dp(8))
         summaryPanel.addView(summaryNotice, LayoutParams(MATCH, WRAP))
         summaryScroll.isFillViewport = true
+        summaryText.setTextColor(READING_TEXT_COLOR)
         summaryText.gravity = Gravity.CENTER
         summaryText.setPadding(dp(8), dp(8), dp(8), dp(8))
         summaryText.setLineSpacing(dp(4).toFloat(), 1.12f)
@@ -1078,6 +1081,7 @@ internal class BooksReadAlong(
     }
 
     private companion object {
+        val READING_TEXT_COLOR = 0xfff5f5f5.toInt()
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
     }
