@@ -62,7 +62,7 @@ internal class BooksVisualPlayback(
         if (!activeLocked()) return null
         val value = scope ?: return null
         if (!value.cache.isActive()) {
-            retireLocked()
+            if (!inFlight) retireLocked()
             return null
         }
         return value
@@ -94,8 +94,13 @@ internal class BooksVisualPlayback(
     fun preview(): BooksVisualTicket? {
         val value = scopeLocked() ?: return null
         val at = position ?: return null
-        val eligible = value.manifest.occurrences.filter { at >= it.earliestMs && at < it.latestMs }
-        val row = eligible.singleOrNull() ?: return null
+        var match: BooksVisualOccurrence? = null
+        for (row in value.manifest.occurrences) {
+            if (at < row.earliestMs || at >= row.latestMs) continue
+            if (match != null) return null
+            match = row
+        }
+        val row = match ?: return null
         if (!value.cache.hasCached(row.pngSha256)) return null
         return BooksVisualTicket(value.manifest.candidateId, row,
             value.manifest.images.getValue(row.pngSha256), value.serial, seek)
