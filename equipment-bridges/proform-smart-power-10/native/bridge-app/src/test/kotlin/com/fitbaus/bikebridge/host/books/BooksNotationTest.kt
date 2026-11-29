@@ -70,6 +70,30 @@ class BooksNotationTest {
     }
 
     @Test
+    fun namedSymbolPolicyRequiresExactVersionPairAndKeepsLegacySupport() {
+        assertEquals(1, parse().annotations.size)
+        val piSource = BooksNotationSource("home", "book", revision, profile, 3000, 0, 3000,
+            BooksTranscript(listOf(BooksCue(0, 1000, "The value of pi."))))
+        val json = manifest().put("window_sha256", piSource.windowSha256).put("cue_count", 1)
+        json.put("annotations", JSONArray().put(JSONObject().put("annotation_index", 0)
+            .put("start_ms", 0).put("end_ms", 1000).put("png_sha256", hash).put("rule", "named_math_symbol")
+            .put("spans", JSONArray().put(JSONObject().put("cue_index", 0).put("start", 13).put("end", 15)
+                .put("start_ms", 0).put("end_ms", 1000).put("source_text", "pi")))))
+        fun parsePi() = requireNotNull(BooksNotationManifest.parse(json.toString(), piSource))
+        assertThrows(IllegalArgumentException::class.java) { parsePi() }
+        val policy = json.getJSONObject("policy")
+        policy.put("recognition", "explicit-notation-v2")
+        assertThrows(IllegalArgumentException::class.java) { parsePi() }
+        policy.put("narration", "explicit-narration-v2")
+        assertEquals("pi", parsePi().forCue(0).single().spans.single().sourceText)
+        policy.put("latex", "unknown")
+        assertThrows(IllegalArgumentException::class.java) { parsePi() }
+        policy.put("latex", "explicit-ast-latex-v1")
+        json.getJSONArray("annotations").getJSONObject(0).put("rule", "unknown")
+        assertThrows(IllegalArgumentException::class.java) { parsePi() }
+    }
+
+    @Test
     fun playbackPlanUsesExactCueAndKeepsFullEquationAcrossLinkedCues() {
         val value = parse()
         assertEquals(BooksNotationPlan(0, listOf(hash)), BooksNotationPresentation.plan(value, 0))
