@@ -2,6 +2,7 @@
 
 package com.fitbaus.bikebridge.host.books
 
+import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -17,6 +18,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.SeekBar
 import android.widget.TextView
 import java.util.concurrent.Executors
@@ -61,6 +63,8 @@ internal class BooksReadAlong(
     private val narration = label("", 36f)
     private val details = label("", 14f)
     private val narrationModel = label("", 14f)
+    private val illustrationsButton = flatAction("Illustrations")
+    private var illustrationsDialog: AlertDialog? = null
     private val scroll = ScrollView(context)
     private var previewAvailable = false
     private var previewSurfaceActive = true
@@ -191,6 +195,13 @@ internal class BooksReadAlong(
         narrationModel.setPadding(dp(8), 0, dp(8), 0)
         narrationModel.visibility = INVISIBLE
         actions.addView(narrationModel, LayoutParams(0, dp(44), 1f))
+        illustrationsButton.textSize = 16f
+        illustrationsButton.minWidth = 0
+        illustrationsButton.minimumWidth = 0
+        illustrationsButton.setPadding(dp(12), 0, dp(12), 0)
+        illustrationsButton.visibility = GONE
+        illustrationsButton.setOnClickListener { openIllustrationsSettings() }
+        actions.addView(illustrationsButton, LayoutParams(WRAP, dp(44)))
         actions.addView(fullscreenButton, LayoutParams(dp(48), dp(44)))
         addView(actions, LayoutParams(MATCH, WRAP))
         footer.apply {
@@ -404,26 +415,55 @@ internal class BooksReadAlong(
         updateVisualPreview()
     }
 
-    fun illustrationsEnabled(): Boolean = previewEnabled
-
-    fun setIllustrationsEnabled(enabled: Boolean) {
+    private fun setIllustrationsEnabled(enabled: Boolean) {
         if (previewEnabled == enabled) return
         previewEnabled = enabled
         readingPrefs.edit().putBoolean("illustrations_enabled", enabled).apply()
         updateVisualPreview()
     }
 
+    private fun openIllustrationsSettings() {
+        if (illustrationsButton.visibility != VISIBLE || !visualPreview.hasIllustrations()) return
+        illustrationsDialog?.dismiss()
+        val options = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+        }
+        val toggle = Switch(context).apply {
+            text = "Show illustrations"
+            textSize = 18f
+            gravity = Gravity.CENTER_VERTICAL
+            isChecked = previewEnabled
+            setOnCheckedChangeListener { _, enabled -> setIllustrationsEnabled(enabled) }
+        }
+        options.addView(toggle, LayoutParams(MATCH, dp(56)))
+        illustrationsDialog = AlertDialog.Builder(context)
+            .setTitle("Illustrations")
+            .setView(options)
+            .setPositiveButton("Done", null)
+            .show()
+    }
+
+    private fun hideIllustrationsControls() {
+        illustrationsButton.visibility = GONE
+        illustrationsDialog?.dismiss()
+        illustrationsDialog = null
+    }
+
     private fun updateVisualPreview() {
-        val visible = fullscreen && previewEnabled && previewAvailable && previewSurfaceActive &&
+        val eligible = fullscreen && previewAvailable && previewSurfaceActive &&
             !destroyed && visibility == VISIBLE && isShown && windowVisibility == VISIBLE && hasNarration && !localMode &&
             recapSelection == null && readingSelection.visibleMode(fullscreen) == BooksReadingMode.NARRATION
         val revision = windows.revision
         val connection = books
-        if (!visible || revision == null || connection == null) {
+        if (!eligible || revision == null || connection == null) {
+            hideIllustrationsControls()
             visualPreview.clear()
             return
         }
-        visualPreview.update(currentState.copy(positionMs = livePosition()), revision, connection)
+        visualPreview.update(currentState.copy(positionMs = livePosition()), revision, connection, previewEnabled)
+        illustrationsButton.visibility = if (visualPreview.hasIllustrations()) VISIBLE else GONE
+        illustrationsButton.setTextColor(if (previewEnabled) 0xffffce1b.toInt() else 0xffaaaaaa.toInt())
     }
 
     private fun diagramSummary(selection: BooksSummarySelection?): BooksSummaryState.Ready? =
@@ -782,6 +822,7 @@ internal class BooksReadAlong(
     }
 
     fun close() {
+        hideIllustrationsControls()
         previewAvailable = false
         visualPreview.clear()
         inlineAttempt.reset()
@@ -811,6 +852,7 @@ internal class BooksReadAlong(
     }
 
     override fun onDetachedFromWindow() {
+        hideIllustrationsControls()
         visualPreview.clear()
         super.onDetachedFromWindow()
     }
@@ -873,6 +915,7 @@ internal class BooksReadAlong(
     }
 
     private fun reloadCurrent() {
+        hideIllustrationsControls()
         visualPreview.clear()
         val session = currentState.session ?: return
         if (destroyed || currentState.failed) return

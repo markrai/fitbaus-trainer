@@ -59,6 +59,7 @@ internal class BooksVisualPreviewPanel(
     private var targets = emptyList<BooksVisualTicket>()
     private val failedDecode = mutableSetOf<BooksVisualTicket>()
     private var historyContext: BooksVisualHistoryContext? = null
+    @Volatile private var renderEnabled = false
     private var destroyed = false
     private var initializationRetryAt = 0L
 
@@ -96,7 +97,9 @@ internal class BooksVisualPreviewPanel(
     private data class Result(val playback: BooksVisualPlayback? = null, val ticket: BooksVisualTicket? = null,
                               val bitmap: Bitmap? = null)
 
-    fun update(state: BooksPlayerState, revision: String, books: BooksConnection) {
+    fun hasIllustrations(): Boolean = binding?.let { it.current() && it.playback?.hasIllustrations() == true } == true
+
+    fun update(state: BooksPlayerState, revision: String, books: BooksConnection, enabled: Boolean) {
         if (destroyed) return
         val item = state.item
         val session = state.session
@@ -109,6 +112,7 @@ internal class BooksVisualPreviewPanel(
             val paired = store.snapshot() ?: return
             Binding(item.id, session, revision, books, paired, sourceCurrent).also { binding = it }
         }
+        renderEnabled = enabled
         val playback = active.playback
         if (playback == null) {
             if (job == null && SystemClock.elapsedRealtime() >= initializationRetryAt) submit(active) {
@@ -119,6 +123,21 @@ internal class BooksVisualPreviewPanel(
             return
         }
         playback.advance(state, revision)
+        if (!enabled) {
+            if (historyContext != null || targets.isNotEmpty() || displayed.isNotEmpty()) {
+                carousel.clear()
+                historyContext = null
+                failedDecode.clear()
+                clearImages()
+            }
+            if (job == null && playback.needsWork(allowImages = false)) {
+                submit(active) {
+                    playback.workOne(allowImages = false)
+                    Result()
+                }
+            }
+            return
+        }
         val context = playback.historyContext()
         if (context == null) {
             view.visibility = View.GONE
@@ -146,7 +165,7 @@ internal class BooksVisualPreviewPanel(
                 .firstOrNull { displayed[it.occurrence]?.ticket != it && it !in failedDecode }
             if (needed != null) {
                 submit(active) {
-                    val bytes = if (playback.preview() == needed) playback.read(needed) else playback.readHistory(needed)
+                    val bytes = if (!renderEnabled) null else if (playback.preview() == needed) playback.read(needed) else playback.readHistory(needed)
                     val bitmap = try { bytes?.let { decode(needed, it) } } catch (_: Exception) { null }
                     Result(ticket = needed, bitmap = bitmap)
                 }
@@ -155,7 +174,7 @@ internal class BooksVisualPreviewPanel(
         }
         if (job == null && playback.needsWork()) {
             submit(active) {
-                playback.workOne()
+                playback.workOne(allowImages = renderEnabled)
                 Result()
             }
         }
@@ -208,7 +227,7 @@ internal class BooksVisualPreviewPanel(
             refresh()
             val ticket = result.ticket
             val bitmap = result.bitmap
-            if (ticket != null && binding === active && active.current() &&
+            if (ticket != null && renderEnabled && binding === active && active.current() &&
                 ticket in targets && active.playback?.historyTicket(ticket.occurrence, ticket.candidateId) == ticket) {
                 if (bitmap != null) {
                     displayed[ticket.occurrence] = Displayed(ticket, bitmap)
@@ -273,6 +292,7 @@ internal class BooksVisualPreviewPanel(
     }
 
     fun clear() {
+        renderEnabled = false
         binding?.let {
             it.closed = true
             it.playback?.close()

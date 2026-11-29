@@ -172,19 +172,23 @@ internal class BooksVisualPlayback(
     }
 
     @Synchronized
-    fun needsWork(): Boolean {
+    fun hasIllustrations(): Boolean = scopeLocked()?.manifest?.occurrences?.isNotEmpty() == true
+
+    @Synchronized
+    fun needsWork(allowImages: Boolean = true): Boolean {
         if (!activeLocked() || position == null || inFlight) return false
         val value = scopeLocked()
-        return if (value == null) clockMs() >= nextAttemptMs else value.cache.hasPending()
+        return if (value == null) clockMs() >= nextAttemptMs else allowImages && value.cache.hasPending()
     }
 
-    fun workOne(): BooksVisualWorkResult {
+    fun workOne(allowImages: Boolean = true): BooksVisualWorkResult {
         val work = synchronized(this) {
             if (!activeLocked() || position == null) return BooksVisualWorkResult.UNAVAILABLE
             if (inFlight) return BooksVisualWorkResult.BUSY
             if (Thread.currentThread().isInterrupted) return BooksVisualWorkResult.DISCARDED
             val value = scopeLocked()
             if (value == null && clockMs() < nextAttemptMs) return BooksVisualWorkResult.IDLE
+            if (value != null && !allowImages) return BooksVisualWorkResult.IDLE
             inFlight = true
             value
         }

@@ -26,7 +26,6 @@ import android.widget.BaseAdapter
 import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import android.widget.Spinner
-import android.widget.Switch
 import android.widget.SeekBar
 import android.widget.Button
 import android.widget.EditText
@@ -94,7 +93,6 @@ internal class BooksContent(
     private val more = button("NEXT")
     private val pageLabel = text("", 16f)
     private val playerPanel = LinearLayout(context)
-    private val illustrationsButton = playerHeaderAction("Illustrations", accented = false)
     private val prepareButton = playerHeaderAction("Transcription", accented = true)
     private val playerTitle = text("", 26f)
     private val playerAuthor = text("", 18f)
@@ -341,8 +339,6 @@ internal class BooksContent(
         }
         top.addView(back, LayoutParams(WRAP, dp(48)))
         top.addView(View(context), LayoutParams(0, 1, 1f))
-        illustrationsButton.setOnClickListener { openIllustrationsSettings() }
-        top.addView(illustrationsButton, LayoutParams(WRAP, dp(48)).apply { rightMargin = dp(8) })
         prepareButton.setOnClickListener { openPreparation() }
         top.addView(prepareButton, LayoutParams(WRAP, dp(48)))
         playerPanel.addView(top, LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) })
@@ -531,28 +527,6 @@ internal class BooksContent(
             progress.progress = if (session != null && session.durationMs > 0)
                 (state.positionMs * 10000 / session.durationMs).toInt().coerceIn(0, 10000) else 0
         }
-    }
-
-    private fun openIllustrationsSettings() {
-        if (!active || playerState.item == null || readingFullscreen) return
-        dialog?.dismiss()
-        val options = LinearLayout(context).apply {
-            orientation = VERTICAL
-            setPadding(dp(24), dp(8), dp(24), dp(8))
-        }
-        val toggle = Switch(context).apply {
-            text = "Show illustrations"
-            textSize = 18f
-            gravity = Gravity.CENTER_VERTICAL
-            isChecked = readAlong.illustrationsEnabled()
-            setOnCheckedChangeListener { _, enabled -> readAlong.setIllustrationsEnabled(enabled) }
-        }
-        options.addView(toggle, LayoutParams(MATCH, dp(56)))
-        dialog = AlertDialog.Builder(context)
-            .setTitle("Illustrations")
-            .setView(options)
-            .setPositiveButton("Done", null)
-            .show()
     }
 
     private fun openPreparation() {

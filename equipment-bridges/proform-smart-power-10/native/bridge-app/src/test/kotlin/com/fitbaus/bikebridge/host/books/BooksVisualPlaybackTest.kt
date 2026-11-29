@@ -30,6 +30,36 @@ class BooksVisualPlaybackTest {
         { loads++; nextManifest }, fetch, { current }, { now })
 
     @Test
+    fun manifestOnlyDiscoveryKeepsSettingsAvailableWithoutFetchingImages() {
+        val playback = newPlayback()
+        playback.advance(state(0), revision)
+        assertFalse(playback.hasIllustrations())
+        assertTrue(playback.needsWork(allowImages = false))
+        assertEquals(BooksVisualWorkResult.MANIFEST_READY, playback.workOne(allowImages = false))
+        assertTrue(playback.hasIllustrations())
+        assertFalse(playback.needsWork(allowImages = false))
+        assertEquals(BooksVisualWorkResult.IDLE, playback.workOne(allowImages = false))
+        assertEquals(0, requests)
+        assertTrue(playback.needsWork())
+        assertEquals(BooksVisualWorkResult.IMAGE_READY, playback.workOne())
+        assertNotNull(playback.preview())
+        now = BooksVisualPrefetch.AUTHORIZATION_LEASE_MS
+        assertFalse(playback.hasIllustrations())
+        assertTrue(playback.needsWork(allowImages = false))
+        nextManifest = fixture.manifest(emptyList())
+        assertEquals(BooksVisualWorkResult.MANIFEST_READY, playback.workOne(allowImages = false))
+        assertFalse(playback.hasIllustrations())
+        assertFalse(playback.needsWork())
+        assertEquals(1, requests)
+        now += BooksVisualPrefetch.AUTHORIZATION_LEASE_MS
+        nextManifest = null
+        assertEquals(BooksVisualWorkResult.UNAVAILABLE, playback.workOne(allowImages = false))
+        assertFalse(playback.hasIllustrations())
+        current = false
+        assertFalse(playback.hasIllustrations())
+    }
+
+    @Test
     fun workAdmissionAvoidsIdleWorkerTasksAndRespectsRetryDeadline() {
         val playback = newPlayback()
         assertFalse(playback.needsWork())
