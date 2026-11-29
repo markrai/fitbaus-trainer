@@ -80,6 +80,9 @@ internal class BooksVisualPrefetch(
     }
 
     @Synchronized
+    fun hasCached(digest: String): Boolean = activeLocked() && digest in plan && cache.containsKey(digest)
+
+    @Synchronized
     fun cached(digest: String): ByteArray? {
         if (!activeLocked() || digest !in plan) return null
         return cache[digest]?.copyOf()
