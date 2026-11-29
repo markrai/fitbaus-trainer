@@ -11,7 +11,7 @@ internal class BooksNotationCache(
     private val entries = LinkedHashMap<String, ByteArray>(4, 0.75f, true)
     private var retained = 0
 
-    internal data class Ticket internal constructor(val manifest: BooksNotationManifest, val image: BooksVisualImage,
+    internal class Ticket internal constructor(val manifest: BooksNotationManifest, val image: BooksVisualImage,
                                                      internal val generation: Long)
 
     @Synchronized
