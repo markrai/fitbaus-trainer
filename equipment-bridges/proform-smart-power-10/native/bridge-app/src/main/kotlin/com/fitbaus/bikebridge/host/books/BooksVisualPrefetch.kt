@@ -35,7 +35,7 @@ internal class BooksVisualPrefetch(
     private fun activeLocked(): Boolean {
         if (closed) return false
         val elapsed = clockMs() - startedMs
-        if (elapsed !in 0 until AUTHORIZATION_LEASE_MS || !guardCurrent()) {
+        if (elapsed !in 0L until AUTHORIZATION_LEASE_MS || !guardCurrent()) {
             closeLocked()
             return false
         }
