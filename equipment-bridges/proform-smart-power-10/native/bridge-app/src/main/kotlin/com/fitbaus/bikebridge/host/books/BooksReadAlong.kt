@@ -62,8 +62,6 @@ internal class BooksReadAlong(
     private val details = label("", 14f)
     private val narrationModel = label("", 14f)
     private val scroll = ScrollView(context)
-    private val previewToggle = flatAction("Illustrations: off")
-    private var previewEnabled = false
     private var previewAvailable = false
     private var previewSurfaceActive = true
     private val visualPreview = BooksVisualPreviewPanel(context, transcriberStore, connectionCurrent,
@@ -93,6 +91,7 @@ internal class BooksReadAlong(
     private var hasNarration = false
     private var narrationPresentation = BooksNarrationPresentation.COVER
     private val readingPrefs = context.applicationContext.getSharedPreferences("fitbaus_books_read_along", Context.MODE_PRIVATE)
+    private var previewEnabled = readingPrefs.getBoolean("illustrations_enabled", true)
     private var textSizeSp = readingPrefs.getInt("text_size_sp", 36).coerceIn(28, 52)
     private val fontSizeLabel = label("", 14f)
     private val fontSlider = SeekBar(context)
@@ -132,15 +131,6 @@ internal class BooksReadAlong(
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
-        previewToggle.textSize = 14f
-        previewToggle.visibility = GONE
-        previewToggle.setOnClickListener {
-            if (previewAvailable) {
-                previewEnabled = !previewEnabled
-                updateVisualPreview()
-            }
-        }
-        readingControls.addView(previewToggle, LayoutParams(WRAP, dp(40)))
         readingControls.addView(fontSizeLabel, LayoutParams(dp(80), dp(40)))
         readingControls.addView(fontSlider, LayoutParams(dp(176), dp(40)))
         addView(readingControls, LayoutParams(MATCH, WRAP))
@@ -414,12 +404,17 @@ internal class BooksReadAlong(
         updateVisualPreview()
     }
 
+    fun illustrationsEnabled(): Boolean = previewEnabled
+
+    fun setIllustrationsEnabled(enabled: Boolean) {
+        if (previewEnabled == enabled) return
+        previewEnabled = enabled
+        readingPrefs.edit().putBoolean("illustrations_enabled", enabled).apply()
+        updateVisualPreview()
+    }
+
     private fun updateVisualPreview() {
-        previewToggle.visibility = if (previewAvailable) VISIBLE else GONE
-        val toggleLabel = if (previewEnabled) "Illustrations: preview on" else "Illustrations: off"
-        if (previewToggle.text.toString() != toggleLabel) previewToggle.text = toggleLabel
-        previewToggle.setTextColor(if (previewEnabled) 0xffffce1b.toInt() else 0xffaaaaaa.toInt())
-        val visible = previewEnabled && previewAvailable && previewSurfaceActive &&
+        val visible = fullscreen && previewEnabled && previewAvailable && previewSurfaceActive &&
             !destroyed && visibility == VISIBLE && isShown && windowVisibility == VISIBLE && hasNarration && !localMode &&
             recapSelection == null && readingSelection.visibleMode(fullscreen) == BooksReadingMode.NARRATION
         val revision = windows.revision
@@ -787,7 +782,6 @@ internal class BooksReadAlong(
     }
 
     fun close() {
-        previewEnabled = false
         previewAvailable = false
         visualPreview.clear()
         inlineAttempt.reset()
