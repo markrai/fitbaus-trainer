@@ -82,6 +82,33 @@ Bridge endpoints must remain on a trusted local network. Do not expose equipment
 
 For equipment-specific protocols and pairing requirements, see the [ProForm Smart Power 10.0 Bridge documentation](../equipment-bridges/proform-smart-power-10/README.md).
 
+## Local CI
+
+From the repository root, run `ci.bat` on Windows or `./ci.sh` on Linux/macOS.
+Both launch the same Node.js runner used by the two GitHub CI jobs.
+Pass `trainer` or `bridge` to run only that job. No argument runs both jobs
+sequentially and returns nonzero if either fails.
+
+Use Node.js 22 and Git on PATH. The bridge job additionally requires JDK 21
+(`JAVA_HOME` or a JDK on PATH), an Android SDK (`ANDROID_HOME` or
+`ANDROID_SDK_ROOT`), and the SDK packages listed in the CI workflow:
+`platform-tools`, `platforms;android-34`, `build-tools;34.0.0`,
+`ndk;26.1.10909125`, and `cmake;3.22.1`. On Windows the runner can discover
+the standard Android Studio SDK under LOCALAPPDATA and Microsoft JDK 21
+when the environment variables are unset. Existing explicit settings take
+precedence. Missing packages are reported rather than silently installed;
+use Android Studio SDK Manager or sdkmanager to provision them.
+
+The Trainer job runs npm ci, build, type checking, version consistency,
+tests, and tracked-file drift detection. Hosted CI requires a clean
+unstaged diff; local CI compares the tracked diff before and after the job
+so deliberate edits can be tested before committing. Review any generated
+changes on failure. The Native Bike Bridge job executes the same Gradle
+unit tests, version checks, and positive/negative unlock qualification
+gates as GitHub. Windows uses the native Gradle wrapper, without WSL.
+The local runner does not reproduce the hosted Ubuntu image, install
+toolchains, deploy to a device, sign artifacts, or publish releases.
+
 ## Physical-device validation
 
 Validate the following on supported physical devices before release:
