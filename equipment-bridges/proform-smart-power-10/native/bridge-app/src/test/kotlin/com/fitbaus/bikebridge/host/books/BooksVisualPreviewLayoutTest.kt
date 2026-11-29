@@ -18,6 +18,13 @@ class BooksVisualPreviewLayoutTest {
     }
 
     @Test
+    fun integerScalingKeepsExactLimitingDimension() {
+        assertEquals(BooksVisualSize(3, 2), BooksVisualPreviewLayout.fit(9, 7, 3, 800, 220))
+        assertEquals(BooksVisualSize(5, 4), BooksVisualPreviewLayout.fit(9, 7, 800, 800, 4))
+        assertEquals(BooksVisualSize(1, 1), BooksVisualPreviewLayout.fit(1024, 1, 1, 800, 220))
+    }
+
+    @Test
     fun rejectsUnmeasuredOrInvalidStage() {
         assertNull(BooksVisualPreviewLayout.fit(1024, 600, 0, 400, 220))
         assertNull(BooksVisualPreviewLayout.fit(1024, 600, 800, 0, 220))
