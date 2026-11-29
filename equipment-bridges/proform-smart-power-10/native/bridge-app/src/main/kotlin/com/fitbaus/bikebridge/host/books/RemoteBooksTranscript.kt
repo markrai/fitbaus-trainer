@@ -17,6 +17,7 @@ internal data class RemoteBooksWindow(
     val diagramAvailable: Boolean = false,
     val conceptAvailable: Boolean = false,
     val narrationModel: BooksNarrationModel = BooksNarrationModel.UNKNOWN,
+    val visualPreviewAvailable: Boolean = false,
 )
 
 internal fun interface TranscriberHttp {
@@ -121,7 +122,8 @@ internal class RemoteBooksTranscript(
             capabilities.cumulativeRecapMaxPositionMs.takeIf { capabilities.summaryProvider != null },
             capabilities.summaryDiagramApi && capabilities.summaryProvider != null && capabilities.summaryApi,
             capabilities.summaryConceptApi && capabilities.summaryProvider != null && capabilities.summaryApi,
-            BooksNarrationModel.fromProfile(job.opt("profile") as? String, job.opt("prepared") == true))
+            BooksNarrationModel.fromProfile(job.opt("profile") as? String, job.opt("prepared") == true),
+            capabilities.visualPreviewApi)
     }
 
     private fun requireMatchingSource(sourceUrl: String?) {

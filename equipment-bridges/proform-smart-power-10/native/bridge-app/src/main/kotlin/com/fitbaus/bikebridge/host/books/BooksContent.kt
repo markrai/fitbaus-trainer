@@ -111,7 +111,7 @@ internal class BooksContent(
     private val playback = BooksPlayback(context, ::renderPlayer)
     private var readingFullscreen = false
     private val readAlong = BooksReadAlong(context, onFullscreenRequested = { setReadingFullscreen(!readingFullscreen) },
-        playbackPosition = playback::currentPosition)
+        playbackPosition = playback::currentPosition, connectionCurrent = store::isCurrent)
     private val narrationBinding = BooksNarrationBinding()
 
     val floatingPlayer = BooksFloatingPlayer(context, onRestoreRequested, ::stop, playback::toggle) { delta ->
@@ -126,6 +126,7 @@ internal class BooksContent(
         dialog = null
         hideKeyboard()
         floatingPlayer.render(playerState, readAlong.floatingNarration(), currentCover())
+        readAlong.setPreviewSurfaceActive(false)
         floatingPlayer.show()
         return true
     }
@@ -144,6 +145,7 @@ internal class BooksContent(
     }
 
     fun start() {
+        readAlong.setPreviewSurfaceActive(true)
         floatingPlayer.visibility = GONE
         if (active) {
             renderPlayer(playerState)

@@ -52,6 +52,10 @@ internal class BooksConnectionStore(context: Context) {
         }
     }
 
+    fun isCurrent(connection: BooksConnection): Boolean = synchronized(LOCK) {
+        cached === connection && cachedEnvelope != null && prefs.getString(RECORD, null) == cachedEnvelope
+    }
+
     fun clear() = synchronized(LOCK) {
         check(prefs.edit().remove(RECORD).commit())
         cached = null

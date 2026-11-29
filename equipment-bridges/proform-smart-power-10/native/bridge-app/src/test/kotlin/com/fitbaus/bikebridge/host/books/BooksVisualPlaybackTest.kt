@@ -30,6 +30,33 @@ class BooksVisualPlaybackTest {
         { loads++; nextManifest }, fetch, { current }, { now })
 
     @Test
+    fun workAdmissionAvoidsIdleWorkerTasksAndRespectsRetryDeadline() {
+        val playback = newPlayback()
+        assertFalse(playback.needsWork())
+        playback.advance(state(0), revision)
+        assertTrue(playback.needsWork())
+        assertEquals(BooksVisualWorkResult.MANIFEST_READY, playback.workOne())
+        repeat(3) {
+            assertTrue(playback.needsWork())
+            assertEquals(BooksVisualWorkResult.IMAGE_READY, playback.workOne())
+        }
+        assertFalse(playback.needsWork())
+        playback.advance(state(50_000, seek = 1), revision)
+        assertTrue(playback.needsWork())
+        assertEquals(BooksVisualWorkResult.IMAGE_READY, playback.workOne())
+        assertFalse(playback.needsWork())
+        now = BooksVisualPrefetch.AUTHORIZATION_LEASE_MS
+        assertTrue(playback.needsWork())
+        nextManifest = null
+        assertEquals(BooksVisualWorkResult.UNAVAILABLE, playback.workOne())
+        assertFalse(playback.needsWork())
+        now += BooksVisualPlayback.MAX_RETRY_MS
+        assertTrue(playback.needsWork())
+        playback.close()
+        assertFalse(playback.needsWork())
+    }
+
+    @Test
     fun imageIsEligibleOnlyInsideHalfOpenTimingBoundsAndWhenCached() {
         val playback = newPlayback()
         assertEquals(BooksVisualWorkResult.UNAVAILABLE, playback.workOne())
