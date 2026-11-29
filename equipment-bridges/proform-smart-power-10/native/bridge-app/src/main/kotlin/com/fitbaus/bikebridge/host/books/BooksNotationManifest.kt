@@ -141,10 +141,13 @@ internal class BooksNotationManifest private constructor(
                 policy.opt("narration") == "explicit-narration-v6" && policy.opt("latex") == "explicit-ast-latex-v5"
             val functionPolicy = policy.opt("recognition") == "explicit-notation-v7" &&
                 policy.opt("narration") == "explicit-narration-v7" && policy.opt("latex") == "explicit-ast-latex-v6"
+            val calculusPolicy = policy.opt("recognition") == "explicit-notation-v8" &&
+                policy.opt("narration") == "explicit-narration-v8" && policy.opt("latex") == "explicit-ast-latex-v7"
             require((policy.opt("latex") == "explicit-ast-latex-v1" && (legacyPolicy || namedSymbolPolicy)) ||
-                expandedPolicy || numericPolicy || completenessPolicy || scopePolicy || functionPolicy)
+                expandedPolicy || numericPolicy || completenessPolicy || scopePolicy || functionPolicy || calculusPolicy)
             val rules = setOf("literal_expression", "mass_energy_recitation") +
-                if (namedSymbolPolicy || expandedPolicy || numericPolicy || completenessPolicy || scopePolicy || functionPolicy) {
+                if (namedSymbolPolicy || expandedPolicy || numericPolicy || completenessPolicy || scopePolicy ||
+                    functionPolicy || calculusPolicy) {
                     setOf("named_math_symbol")
                 } else emptySet()
             val renderer = policy.getJSONObject("renderer")
