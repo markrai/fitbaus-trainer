@@ -416,10 +416,11 @@ internal class BooksReadAlong(
 
     private fun updateVisualPreview() {
         previewToggle.visibility = if (previewAvailable) VISIBLE else GONE
-        previewToggle.text = if (previewEnabled) "Illustrations: preview on" else "Illustrations: off"
+        val toggleLabel = if (previewEnabled) "Illustrations: preview on" else "Illustrations: off"
+        if (previewToggle.text.toString() != toggleLabel) previewToggle.text = toggleLabel
         previewToggle.setTextColor(if (previewEnabled) 0xffffce1b.toInt() else 0xffaaaaaa.toInt())
         val visible = previewEnabled && previewAvailable && previewSurfaceActive &&
-            !destroyed && visibility == VISIBLE && hasNarration && !localMode &&
+            !destroyed && visibility == VISIBLE && isShown && windowVisibility == VISIBLE && hasNarration && !localMode &&
             recapSelection == null && readingSelection.visibleMode(fullscreen) == BooksReadingMode.NARRATION
         val revision = windows.revision
         val connection = books
@@ -813,6 +814,11 @@ internal class BooksReadAlong(
         updateReadingChrome()
         reload.visibility = GONE
         visibility = GONE
+    }
+
+    override fun onDetachedFromWindow() {
+        visualPreview.clear()
+        super.onDetachedFromWindow()
     }
 
     fun destroy() {

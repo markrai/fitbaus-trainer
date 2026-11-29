@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.widget.ImageView
 import java.util.concurrent.Executors
@@ -32,6 +33,7 @@ internal class BooksVisualPreviewPanel(
     private var displayed: BooksVisualTicket? = null
     private var failedDecode: BooksVisualTicket? = null
     private var destroyed = false
+    private var initializationRetryAt = 0L
 
     private class Binding(
         val itemId: String,
@@ -75,16 +77,14 @@ internal class BooksVisualPreviewPanel(
             clear()
             return
         }
-        var active = binding
-        if (active == null || !active.matches(state, revision, books)) {
+        val active = binding?.takeIf { it.matches(state, revision, books) } ?: run {
             clear()
             val paired = store.snapshot() ?: return
-            active = Binding(item.id, session, revision, books, paired, sourceCurrent)
-            binding = active
+            Binding(item.id, session, revision, books, paired, sourceCurrent).also { binding = it }
         }
         val playback = active.playback
         if (playback == null) {
-            if (job == null) submit(active) {
+            if (job == null && SystemClock.elapsedRealtime() >= initializationRetryAt) submit(active) {
                 val remote = BooksVisualPlayback.remote(active.itemId, active.session, active.revision,
                     active.paired.connection(), active.books, active::current)
                 Result(playback = remote)
@@ -99,7 +99,8 @@ internal class BooksVisualPreviewPanel(
         if (ticket != null && ticket != displayed && ticket != failedDecode) {
             submit(active) {
                 val bytes = playback.read(ticket)
-                Result(ticket = ticket, bitmap = bytes?.let { decode(ticket, it) })
+                val bitmap = try { bytes?.let { decode(ticket, it) } } catch (_: Exception) { null }
+                Result(ticket = ticket, bitmap = bitmap)
             }
         } else if (playback.needsWork()) {
             submit(active) {
@@ -144,7 +145,10 @@ internal class BooksVisualPreviewPanel(
                 return
             }
             if (result == null) {
-                clear()
+                clearImage()
+                active.playback?.close()
+                active.playback = null
+                initializationRetryAt = SystemClock.elapsedRealtime() + BooksVisualPlayback.MAX_RETRY_MS
                 return
             }
             result.playback?.let { active.playback = it }
@@ -197,6 +201,7 @@ internal class BooksVisualPreviewPanel(
             it.playback?.close()
         }
         binding = null
+        initializationRetryAt = 0L
         failedDecode = null
         job?.cancel()
         clearImage()
