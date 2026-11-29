@@ -89,7 +89,9 @@ Both launch the same Node.js runner used by the two GitHub CI jobs.
 Pass `trainer` or `bridge` to run only that job. No argument runs both jobs
 sequentially and returns nonzero if either fails.
 
-Use Node.js 22 and Git on PATH. The bridge job additionally requires JDK 21
+Use Node.js 22 or newer and Git on PATH. GitHub uses Node.js 22; local
+runs with newer major versions print a version-parity warning rather than
+blocking execution. The bridge job additionally requires JDK 21
 (`JAVA_HOME` or a JDK on PATH), an Android SDK (`ANDROID_HOME` or
 `ANDROID_SDK_ROOT`), and the SDK packages listed in the CI workflow:
 `platform-tools`, `platforms;android-34`, `build-tools;34.0.0`,

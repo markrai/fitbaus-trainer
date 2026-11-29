@@ -1599,7 +1599,7 @@ test("ci workflow triggers avoid duplicate feature-branch push and PR runs", () 
   assert.match(yml, /name:\s*Native Bike Bridge/);
   assert.match(yml, /run: bash ci\.sh trainer --github/);
   assert.match(yml, /run: bash ci\.sh bridge --github/);
-  const { trainer, bridge, parseArgs } = require("../scripts/ci.cjs");
+  const { trainer, bridge, parseArgs, nodeVersionWarning } = require("../scripts/ci.cjs");
   const checks = [];
   trainer(true, (tool, args) => checks.push([tool, ...args]), () => assert.fail("Hosted CI must not use a local baseline"),
     (before, hosted) => { assert.equal(before, null); assert.equal(hosted, true); checks.push(["git", "diff", "--exit-code"]); });
@@ -1622,6 +1622,11 @@ test("ci workflow triggers avoid duplicate feature-branch push and PR runs", () 
   assert.deepEqual(parseArgs([]), { mode: "all", hosted: false });
   assert.deepEqual(parseArgs(["bridge", "--github"]), { mode: "bridge", hosted: true });
   assert.throws(() => parseArgs(["unknown"]), /Usage/);
+  assert.equal(nodeVersionWarning("v22.0.0", false), null);
+  assert.equal(nodeVersionWarning("v22.0.0", true), null);
+  assert.match(nodeVersionWarning("v24.11.0", false), /differs from GitHub CI/);
+  assert.throws(() => nodeVersionWarning("v24.11.0", true), /GitHub CI requires Node.js 22/);
+  assert.throws(() => nodeVersionWarning("v20.19.0", false), /22 or newer/);
   assert.match(yml, /node-version:\s*22/);
   assert.match(yml, /java-version:\s*21/);
   assert.match(yml, /permissions:\s*\r?\n\s*contents:\s*read/);
