@@ -74,4 +74,29 @@ class BooksInlineSummaryAttemptTest {
         assertTrue(reset < entry.indexOf("maybeStartInlineSummary()"))
         assertFalse(source.substringAfter("fun render(state: BooksPlayerState)").contains("readingSelection.reset()"))
     }
+
+    @Test
+    fun illustrationsDefaultOnAndAreRestrictedToFullscreenNarration() {
+        val readAlong = File("src/main/kotlin/com/fitbaus/bikebridge/host/books/BooksReadAlong.kt").readText()
+        assertTrue(readAlong.contains("readingPrefs.getBoolean(\"illustrations_enabled\", true)"))
+        assertTrue(readAlong.contains("readingPrefs.edit().putBoolean(\"illustrations_enabled\", enabled).apply()"))
+        val update = readAlong.substringAfter("private fun updateVisualPreview() {")
+            .substringBefore("private fun diagramSummary(")
+        assertTrue(update.contains("val visible = fullscreen && previewEnabled && previewAvailable && previewSurfaceActive"))
+        assertTrue(update.contains("readingSelection.visibleMode(fullscreen) == BooksReadingMode.NARRATION"))
+        assertTrue(update.contains("visualPreview.clear()"))
+        assertFalse(readAlong.contains("previewToggle"))
+        val close = readAlong.substringAfter("fun close() {").substringBefore("override fun onDetachedFromWindow()")
+        assertFalse(close.contains("previewEnabled ="))
+        val player = File("src/main/kotlin/com/fitbaus/bikebridge/host/books/BooksContent.kt").readText()
+        val header = player.substringAfter("private fun buildPlayer() {").substringBefore("playerPanel.addView(top")
+        val illustrations = header.indexOf("top.addView(illustrationsButton")
+        assertTrue(illustrations >= 0 && illustrations < header.indexOf("top.addView(prepareButton"))
+        val menu = player.substringAfter("private fun openIllustrationsSettings() {").substringBefore("private fun openPreparation()")
+        assertTrue(menu.contains("Switch(context)"))
+        assertTrue(menu.contains("isChecked = readAlong.illustrationsEnabled()"))
+        assertTrue(menu.contains("readAlong.setIllustrationsEnabled(enabled)"))
+        assertTrue(menu.contains(".setTitle(\"Illustrations\")"))
+    }
+
 }
