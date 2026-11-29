@@ -68,23 +68,85 @@ function ensureNode(hosted) {
   if (warning) console.warn("WARNING: " + warning);
 }
 
-function configureBridge() {
-  if (WINDOWS && !process.env.JAVA_HOME && process.env.ProgramFiles) {
-    const parent = path.join(process.env.ProgramFiles, "Microsoft");
-    if (fs.existsSync(parent)) {
-      const homes = fs.readdirSync(parent).filter((name) => name.startsWith("jdk-21") &&
-        fs.existsSync(path.join(parent, name, "bin", "java.exe"))).sort();
-      if (homes.length) process.env.JAVA_HOME = path.join(parent, homes[homes.length - 1]);
+function installedJavaHomes(env = process.env) {
+  const homes = [];
+  if (WINDOWS) {
+    const roots = [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, "Programs")];
+    for (const root of roots.filter(Boolean)) {
+      homes.push(path.join(root, "Android", "Android Studio", "jbr"));
+      for (const vendor of ["Microsoft", "Eclipse Adoptium", "Java", "Amazon Corretto", "BellSoft", "Zulu", "Azul", "Semeru"]) {
+        const parent = path.join(root, vendor);
+        try {
+          for (const name of fs.readdirSync(parent).sort().reverse()) {
+            if (/21/.test(name)) homes.push(path.join(parent, name));
+          }
+        } catch (error) {
+          if (error.code !== "ENOENT" && error.code !== "ENOTDIR" && error.code !== "EACCES") throw error;
+        }
+      }
+    }
+  } else if (process.platform === "darwin") {
+    const result = command("/usr/libexec/java_home", ["-v", "21"], ROOT, true);
+    if (!result.error && result.status === 0 && result.stdout.trim()) homes.push(result.stdout.trim());
+  } else {
+    for (const parent of ["/usr/lib/jvm", "/opt/java"]) {
+      try {
+        for (const name of fs.readdirSync(parent).sort().reverse()) {
+          if (/21/.test(name)) homes.push(path.join(parent, name));
+        }
+      } catch (error) {
+        if (error.code !== "ENOENT" && error.code !== "ENOTDIR" && error.code !== "EACCES") throw error;
+      }
     }
   }
-  const java = process.env.JAVA_HOME
-    ? path.join(process.env.JAVA_HOME, "bin", WINDOWS ? "java.exe" : "java")
-    : "java";
-  const version = requireSuccess(command(java, ["-version"], ROOT, true), "Java version");
-  if (!/\bversion "21(?:[.+-]|")/.test(output(version))) {
-    throw new Error("GitHub CI uses JDK 21. Set JAVA_HOME to a JDK 21 installation.\n" + output(version));
+  return homes;
+}
+
+function probeJdk(home) {
+  const javaName = WINDOWS ? "java.exe" : "java";
+  const javacName = WINDOWS ? "javac.exe" : "javac";
+  const java = home ? path.join(home, "bin", javaName) : javaName;
+  const result = command(java, ["-XshowSettings:properties", "-version"], ROOT, true);
+  if (result.error || result.status !== 0) return null;
+  const log = output(result);
+  if (!/\bversion "21(?:[.+-]|")/.test(log)) return null;
+  const resolved = /^\s*java\.home\s*=\s*(.+)$/m.exec(log)?.[1]?.trim();
+  if (!resolved || !path.isAbsolute(resolved) ||
+      !fs.existsSync(path.join(resolved, "bin", javaName)) ||
+      !fs.existsSync(path.join(resolved, "bin", javacName))) return null;
+  return resolved;
+}
+
+function selectJdk21(env, hosted, probe = probeJdk, discover = installedJavaHomes) {
+  if (!hosted && env.FITBAUS_CI_JAVA_HOME) {
+    const selected = probe(env.FITBAUS_CI_JAVA_HOME);
+    if (!selected) throw new Error("FITBAUS_CI_JAVA_HOME must point to a working JDK 21 installation.");
+    return selected;
   }
-  console.log(output(version).trim());
+  if (hosted) {
+    const selected = probe(env.JAVA_HOME || null);
+    if (!selected) throw new Error("GitHub CI requires JDK 21.");
+    return selected;
+  }
+  const candidates = [...new Set([env.JAVA_HOME, env.JAVA_HOME_21_X64, env.JAVA_HOME_21_ARM64, env.JAVA_HOME_21].filter(Boolean)), null];
+  for (const candidate of candidates) {
+    const selected = probe(candidate);
+    if (selected) return selected;
+  }
+  for (const candidate of new Set(discover(env))) {
+    if (candidates.includes(candidate)) continue;
+    const selected = probe(candidate);
+    if (selected) return selected;
+  }
+  throw new Error("No working JDK 21 found. Install JDK 21 alongside your existing Java, or set FITBAUS_CI_JAVA_HOME to its installation directory. Gradle 8.14.3 does not support Java 25.");
+}
+
+function configureBridge(hosted) {
+  const javaHome = selectJdk21(process.env, hosted);
+  process.env.JAVA_HOME = javaHome;
+  process.env.PATH = path.join(javaHome, "bin") + path.delimiter + (process.env.PATH || "");
+  console.log("CI JDK 21: " + javaHome);
+  run(path.join(javaHome, "bin", WINDOWS ? "java.exe" : "java"), ["-version"]);
 
   let sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
   if (!sdk && WINDOWS && process.env.LOCALAPPDATA) {
@@ -195,7 +257,7 @@ function main(args) {
   }
   if (mode !== "bridge") job("Trainer", () => trainer(hosted));
   if (mode !== "trainer") job("Native Bike Bridge", () => {
-    configureBridge();
+    configureBridge(hosted);
     bridge();
   });
   console.log("\n=== LOCAL CI SUMMARY ===");
@@ -214,4 +276,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { trainer, bridge, parseArgs, nodeVersionWarning };
+module.exports = { trainer, bridge, parseArgs, nodeVersionWarning, selectJdk21 };

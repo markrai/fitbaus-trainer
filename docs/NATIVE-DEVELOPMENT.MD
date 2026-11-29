@@ -92,13 +92,20 @@ sequentially and returns nonzero if either fails.
 Use Node.js 22 or newer and Git on PATH. GitHub uses Node.js 22; local
 runs with newer major versions print a version-parity warning rather than
 blocking execution. The bridge job additionally requires JDK 21
-(`JAVA_HOME` or a JDK on PATH), an Android SDK (`ANDROID_HOME` or
+(selected for the CI process only), an Android SDK (`ANDROID_HOME` or
 `ANDROID_SDK_ROOT`), and the SDK packages listed in the CI workflow:
 `platform-tools`, `platforms;android-34`, `build-tools;34.0.0`,
 `ndk;26.1.10909125`, and `cmake;3.22.1`. On Windows the runner can discover
-the standard Android Studio SDK under LOCALAPPDATA and Microsoft JDK 21
-when the environment variables are unset. Existing explicit settings take
-precedence. Missing packages are reported rather than silently installed;
+the standard Android Studio SDK under LOCALAPPDATA. For Java, local CI
+honors `FITBAUS_CI_JAVA_HOME` as an explicit JDK 21 override, then checks
+`JAVA_HOME`, version-specific Java home variables, Java on PATH and common
+installed JDK locations (including Microsoft, Temurin and Android Studio).
+It verifies the Java version and compiler before using a JDK. An incompatible
+system Java installation does not prevent selection of another installed JDK.
+The runner changes JAVA_HOME and PATH only inside its own process and child
+build processes. If no JDK 21 is found, install one alongside the system JDK.
+Hosted CI still uses its provisioned JDK 21. Missing SDK packages are reported
+rather than silently installed;
 use Android Studio SDK Manager or sdkmanager to provision them.
 
 The Trainer job runs npm ci, build, type checking, version consistency,
