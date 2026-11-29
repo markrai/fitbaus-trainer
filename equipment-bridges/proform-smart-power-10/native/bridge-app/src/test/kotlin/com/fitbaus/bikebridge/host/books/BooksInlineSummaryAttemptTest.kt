@@ -127,4 +127,35 @@ class BooksInlineSummaryAttemptTest {
         assertTrue(menu.contains(".setTitle(\"Illustrations\")"))
     }
 
+    @Test
+    fun stemToggleDefaultsOnAndIndependentlyGatesNotationWork() {
+        val source = File("src/main/kotlin/com/fitbaus/bikebridge/host/books/BooksReadAlong.kt").readText()
+        assertTrue(source.contains("readingPrefs.getBoolean(\"stem_enabled\", true)"))
+        val actions = source.substringAfter("actions.addView(selectors").substringBefore("addView(actions")
+        val illustrations = actions.indexOf("actions.addView(illustrationsButton")
+        val stem = actions.indexOf("actions.addView(stemButton")
+        assertTrue(illustrations >= 0 && stem > illustrations && stem < actions.indexOf("actions.addView(fullscreenButton"))
+        assertTrue(actions.contains("stemButton.setOnClickListener { setStemEnabled(!stemEnabled) }"))
+        val toggle = source.substringAfter("private fun setStemEnabled(enabled: Boolean) {")
+            .substringBefore("private fun setIllustrationsEnabled")
+        assertTrue(toggle.contains("readingPrefs.edit().putBoolean(\"stem_enabled\", enabled).apply()"))
+        assertTrue(toggle.indexOf("stemEnabled = enabled") < toggle.indexOf("if (!enabled) clearNotation()"))
+        assertTrue(toggle.contains("refreshNotation()"))
+        assertFalse(toggle.contains("visualPreview"))
+        assertFalse(toggle.contains("previewEnabled"))
+        val render = source.substringAfter("fun render(state: BooksPlayerState) {").substringBefore("private fun reloadCurrent()")
+        assertTrue(render.contains("val notationEligible = stemEnabled &&"))
+        assertTrue(render.contains("window?.notationSource?.takeIf { notationEligible }"))
+        val clear = source.substringAfter("private fun clearNotation() {").substringBefore("private fun refreshNotation()")
+        assertTrue(clear.contains("notationPanel.clear()"))
+        assertTrue(clear.contains("narration.text = displayed.orEmpty()"))
+        val chrome = source.substringAfter("private fun updateStemButton() {").substringBefore("private fun setStemEnabled")
+        assertTrue(chrome.contains("fullscreen && hasNarration && !localMode"))
+        assertTrue(chrome.contains("stemButton.visibility = if (eligible) VISIBLE else GONE"))
+        assertFalse(chrome.contains("visualPreview.hasIllustrations()"))
+        assertFalse(chrome.contains("&& stemEnabled"))
+        val close = source.substringAfter("fun close() {").substringBefore("override fun onDetachedFromWindow()")
+        assertFalse(close.contains("stemEnabled ="))
+    }
+
 }
