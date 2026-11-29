@@ -57,6 +57,28 @@ class BooksVisualPlaybackTest {
     }
 
     @Test
+    fun historyRetrievalRequiresCurrentCandidateAndSeekAndDoesNotChangeLiveTiming() {
+        val playback = newPlayback()
+        playback.advance(state(0), revision)
+        playback.workOne()
+        playback.workOne()
+        val first = requireNotNull(playback.preview())
+        playback.advance(state(2_000), revision)
+        assertNull(playback.preview())
+        assertNull(playback.read(first))
+        val historical = requireNotNull(playback.historyTicket(first.occurrence, first.candidateId))
+        assertArrayEquals(fixture.payloads[0], playback.readHistory(historical))
+        assertNull(playback.preview())
+        assertNull(playback.historyTicket(first.occurrence, "f".repeat(64)))
+        assertNull(playback.historyTicket(manifest.occurrences.first { it.earliestMs > 2_000 }, first.candidateId))
+        playback.advance(state(2_000, seek = 1), revision)
+        assertNull(playback.readHistory(historical))
+        now = BooksVisualPrefetch.AUTHORIZATION_LEASE_MS
+        assertNull(playback.historyContext())
+        assertNull(playback.readHistory(historical))
+    }
+
+    @Test
     fun imageIsEligibleOnlyInsideHalfOpenTimingBoundsAndWhenCached() {
         val playback = newPlayback()
         assertEquals(BooksVisualWorkResult.UNAVAILABLE, playback.workOne())
