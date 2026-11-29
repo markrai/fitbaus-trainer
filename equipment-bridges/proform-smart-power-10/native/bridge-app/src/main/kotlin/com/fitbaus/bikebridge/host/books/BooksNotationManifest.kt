@@ -1,0 +1,213 @@
+package com.fitbaus.bikebridge.host.books
+
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.util.Collections
+
+internal class BooksNotationSource(
+    val sourceId: String,
+    val itemId: String,
+    val revision: String,
+    val profile: String,
+    val durationMs: Long,
+    val startMs: Long,
+    val endMs: Long,
+    transcript: BooksTranscript,
+) {
+    val cues: List<BooksCue> = Collections.unmodifiableList(transcript.overlappingCues(startMs, endMs))
+    val windowSha256: String
+
+    init {
+        require(BooksIdentifier.isValid(sourceId) && BooksIdentifier.isValid(itemId))
+        require(BooksVisualManifest.DIGEST.matches(revision))
+        require(BooksNarrationModel.fromProfile(profile, true) == BooksNarrationModel.LARGE_V3)
+        require(durationMs in 1..360_000_000L && startMs in 0 until durationMs &&
+            startMs % RemoteBooksTranscript.WINDOW_MS == 0L &&
+            endMs == minOf(startMs + RemoteBooksTranscript.WINDOW_MS, durationMs))
+        require(cues.size <= 5000 && cues.all { it.startMs >= startMs && it.endMs <= endMs })
+        windowSha256 = canonicalDigest()
+    }
+
+    private fun canonicalDigest(): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun add(value: String) { digest.update(value.toByteArray(Charsets.US_ASCII)) }
+        add("{\"audio_revision\":")
+        add(quoted(revision))
+        add(",\"coverage\":{\"end_ms\":$endMs,\"start_ms\":$startMs},\"cues\":[")
+        for ((index, cue) in cues.withIndex()) {
+            if (index != 0) add(",")
+            add("{\"end_ms\":${cue.endMs},\"start_ms\":${cue.startMs},\"text\":")
+            add(quoted(cue.text))
+            add("}")
+        }
+        add("],\"item_id\":")
+        add(quoted(itemId))
+        add(",\"schema\":\"fitbaus.transcript/v1\",\"source_id\":")
+        add(quoted(sourceId))
+        add("}")
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+
+    companion object {
+        internal fun quoted(value: String): String = buildString {
+            append('"')
+            for ((index, ch) in value.withIndex()) {
+                require(!Character.isLowSurrogate(ch) || index > 0 && Character.isHighSurrogate(value[index - 1]))
+                require(!Character.isHighSurrogate(ch) || index + 1 < value.length && Character.isLowSurrogate(value[index + 1]))
+                when (ch) {
+                    '"' -> append("\\\"")
+                    '\\' -> append("\\\\")
+                    '\b' -> append("\\b")
+                    '\u000c' -> append("\\f")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    '\t' -> append("\\t")
+                    else -> if (ch in ' '..'~') append(ch)
+                        else append("\\u").append(ch.code.toString(16).padStart(4, '0'))
+                }
+            }
+            append('"')
+        }
+    }
+}
+
+internal data class BooksNotationSpan(val cueIndex: Int, val start: Int, val end: Int,
+                                      val startMs: Long, val endMs: Long, val sourceText: String)
+internal data class BooksNotationAnnotation(val index: Int, val pngSha256: String,
+                                            val startMs: Long, val endMs: Long,
+                                            val spans: List<BooksNotationSpan>)
+
+internal class BooksNotationManifest private constructor(
+    val source: BooksNotationSource,
+    val candidateId: String,
+    val transcriptSha256: String,
+    val annotations: List<BooksNotationAnnotation>,
+    val images: Map<String, BooksVisualImage>,
+) {
+    fun forCue(cueIndex: Int): List<BooksNotationAnnotation> =
+        annotations.filter { annotation -> annotation.spans.any { it.cueIndex == cueIndex } }
+
+    companion object {
+        const val MAX_BYTES = 1024 * 1024
+        private const val MAX_COUNT = 2048
+
+        private fun keys(json: JSONObject, expected: String) {
+            require(json.keys().asSequence().toSet() == expected.split(' ').toSet())
+        }
+
+        private fun number(json: JSONObject, key: String, min: Long, max: Long): Long {
+            val raw = json.get(key)
+            require(raw is Int || raw is Long)
+            return (raw as Number).toLong().also { require(it in min..max) }
+        }
+
+        private fun digest(json: JSONObject, key: String): String =
+            (json.get(key) as? String ?: throw IllegalArgumentException("Invalid notation digest"))
+                .also { require(BooksVisualManifest.DIGEST.matches(it)) }
+
+        fun parse(body: String, source: BooksNotationSource): BooksNotationManifest? {
+            require(body.length <= MAX_BYTES)
+            val json = JSONObject(body)
+            require(json.opt("schema") == "fitbaus.notation-window/v1" &&
+                json.opt("source_id") == source.sourceId && json.opt("item_id") == source.itemId &&
+                json.opt("audio_revision") == source.revision && json.opt("playback_qualified") == false &&
+                number(json, "window_start_ms", 0, source.durationMs - 1) == source.startMs &&
+                number(json, "window_end_ms", 1, source.durationMs) == source.endMs)
+            val common = "schema source_id item_id audio_revision window_start_ms window_end_ms playback_qualified state available"
+            if (json.opt("state") == "unavailable") {
+                keys(json, common)
+                require(json.opt("available") == false)
+                return null
+            }
+            keys(json, "$common candidate_id duration_ms profile transcript_sha256 window_sha256 cue_count policy render_qualified edition_verified annotations images")
+            require(json.opt("state") == "staged_preview" && json.opt("render_qualified") == false &&
+                json.opt("edition_verified") == false && json.opt("profile") == source.profile &&
+                number(json, "duration_ms", 1, 360_000_000L) == source.durationMs &&
+                digest(json, "window_sha256") == source.windowSha256 &&
+                number(json, "cue_count", 0, 5000) == source.cues.size.toLong())
+            val policy = json.getJSONObject("policy")
+            keys(policy, "recognition latex narration renderer")
+            require(policy.opt("recognition") == "explicit-notation-v1" &&
+                policy.opt("latex") == "explicit-ast-latex-v1" && policy.opt("narration") == "explicit-narration-v1")
+            val renderer = policy.getJSONObject("renderer")
+            keys(renderer, "policy lock_sha256 worker_sha256")
+            require(renderer.opt("policy") == "explicit-notation-transparent-f5f5f5/v1")
+            digest(renderer, "lock_sha256")
+            digest(renderer, "worker_sha256")
+            val images = linkedMapOf<String, BooksVisualImage>()
+            val imageRows = json.getJSONArray("images")
+            val rows = json.getJSONArray("annotations")
+            require(imageRows.length() <= MAX_COUNT && rows.length() <= MAX_COUNT &&
+                json.opt("available") == (rows.length() > 0))
+            var previousDigest = ""
+            var total = 0L
+            for (i in 0 until imageRows.length()) {
+                val image = imageRows.getJSONObject(i)
+                keys(image, "png_sha256 width height size")
+                val key = digest(image, "png_sha256")
+                require(key > previousDigest)
+                previousDigest = key
+                val metadata = BooksVisualImage(key, number(image, "width", 1, 1024).toInt(),
+                    number(image, "height", 1, 600).toInt(),
+                    number(image, "size", 1, BooksVisualManifest.MAX_PNG_BYTES.toLong()).toInt())
+                total += metadata.size
+                require(total <= 16L * 1024 * 1024)
+                images[key] = metadata
+            }
+            val annotations = ArrayList<BooksNotationAnnotation>()
+            val references = HashSet<String>()
+            var previousIndex = -1
+            var previousCue = -1
+            var previousEnd = 0
+            for (i in 0 until rows.length()) {
+                val row = rows.getJSONObject(i)
+                keys(row, "annotation_index start_ms end_ms spans png_sha256 rule")
+                val index = number(row, "annotation_index", 0, (MAX_COUNT - 1).toLong()).toInt()
+                val key = digest(row, "png_sha256")
+                require(index > previousIndex && key in images &&
+                    row.opt("rule") in setOf("literal_expression", "mass_energy_recitation"))
+                previousIndex = index
+                references.add(key)
+                val spanRows = row.getJSONArray("spans")
+                require(spanRows.length() in 1..3)
+                val spans = ArrayList<BooksNotationSpan>()
+                for (j in 0 until spanRows.length()) {
+                    val span = spanRows.getJSONObject(j)
+                    keys(span, "cue_index start end start_ms end_ms source_text")
+                    val cueIndex = number(span, "cue_index", 0, (source.cues.size - 1).toLong()).toInt()
+                    val cue = source.cues[cueIndex]
+                    val count = cue.text.codePointCount(0, cue.text.length).toLong()
+                    val start = number(span, "start", 0, count - 1).toInt()
+                    val end = number(span, "end", (start + 1).toLong(), count).toInt()
+                    val from = cue.text.offsetByCodePoints(0, start)
+                    val to = cue.text.offsetByCodePoints(0, end)
+                    val text = span.get("source_text") as? String ?: throw IllegalArgumentException("Invalid notation source")
+                    require(text == cue.text.substring(from, to) && text.trim(' ', '\t') == text &&
+                        number(span, "start_ms", source.startMs, source.endMs - 1) == cue.startMs &&
+                        number(span, "end_ms", cue.startMs + 1, source.endMs) == cue.endMs &&
+                        (cueIndex > previousCue || cueIndex == previousCue && from >= previousEnd))
+                    if (j > 0) {
+                        val last = spans.last()
+                        require(cueIndex == last.cueIndex + 1 && cue.startMs - last.endMs in 0L..1000L &&
+                            cue.text.substring(0, from).trim(' ', '\t').isEmpty())
+                    }
+                    if (j + 1 < spanRows.length()) {
+                        require(cue.text.substring(to).trim(' ', '\t').isEmpty() &&
+                            cue.text.trimEnd().last() !in ".!?;…")
+                    }
+                    previousCue = cueIndex
+                    previousEnd = to
+                    spans.add(BooksNotationSpan(cueIndex, from, to, cue.startMs, cue.endMs, text))
+                }
+                val start = number(row, "start_ms", source.startMs, source.endMs - 1)
+                val end = number(row, "end_ms", start + 1, source.endMs)
+                require(start == spans.first().startMs && end == spans.last().endMs &&
+                    (spans.size == 1 || end - start <= 30_000))
+                annotations.add(BooksNotationAnnotation(index, key, start, end, Collections.unmodifiableList(spans)))
+            }
+            require(references == images.keys)
+            return BooksNotationManifest(source, digest(json, "candidate_id"), digest(json, "transcript_sha256"),
+                Collections.unmodifiableList(annotations), Collections.unmodifiableMap(images))
+        }
+    }
+}

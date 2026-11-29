@@ -32,7 +32,7 @@ internal class TranscriberConnection(val address: String, val token: String) {
             json.opt("section_plan_api") == true, json.opt("recap_api") == true,
             cumulativeRecapLimit(json), diagramSupported(json), json.opt("summary_concept_api") == true,
             json.opt("concept_elaboration_api") == true, json.opt("concept_elaboration_stream_api") == true,
-            json.opt("visual_preview_api") == true)
+            json.opt("visual_preview_api") == true, json.opt("notation_preview_api") == true)
     }
 
     companion object {
@@ -93,6 +93,7 @@ internal data class TranscriberCapabilities(
     val conceptElaborationApi: Boolean = false,
     val conceptElaborationStreamApi: Boolean = false,
     val visualPreviewApi: Boolean = false,
+    val notationPreviewApi: Boolean = false,
 )
 
 internal data class SummaryProviderCapability(val model: String) {

@@ -18,6 +18,7 @@ internal data class RemoteBooksWindow(
     val conceptAvailable: Boolean = false,
     val narrationModel: BooksNarrationModel = BooksNarrationModel.UNKNOWN,
     val visualPreviewAvailable: Boolean = false,
+    val notationSource: BooksNotationSource? = null,
 )
 
 internal fun interface TranscriberHttp {
@@ -116,14 +117,23 @@ internal class RemoteBooksTranscript(
             require(cue.startMs >= start && cue.endMs <= end)
             cue
         }
-        return RemoteBooksWindow(start, end, revision, BooksTranscript(cues, allowEmpty = true),
+        val transcript = BooksTranscript(cues, allowEmpty = true)
+        val profile = job.opt("profile") as? String
+        val model = BooksNarrationModel.fromProfile(profile, job.opt("prepared") == true)
+        val notation = if (capabilities.notationPreviewApi && model == BooksNarrationModel.LARGE_V3 && profile != null) {
+            try {
+                BooksNotationSource(sourceId, itemId, revision, profile, duration, start, end, transcript)
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        } else null
+        return RemoteBooksWindow(start, end, revision, transcript,
             capabilities.summaryApi && capabilities.summaryProvider != null, capabilities.sectionPlanApi,
             capabilities.recapApi && capabilities.summaryProvider != null,
             capabilities.cumulativeRecapMaxPositionMs.takeIf { capabilities.summaryProvider != null },
             capabilities.summaryDiagramApi && capabilities.summaryProvider != null && capabilities.summaryApi,
             capabilities.summaryConceptApi && capabilities.summaryProvider != null && capabilities.summaryApi,
-            BooksNarrationModel.fromProfile(job.opt("profile") as? String, job.opt("prepared") == true),
-            capabilities.visualPreviewApi)
+            model, capabilities.visualPreviewApi, notation)
     }
 
     private fun requireMatchingSource(sourceUrl: String?) {
