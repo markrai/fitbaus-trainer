@@ -7,7 +7,12 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.view.Gravity
 import android.widget.ImageView
+import android.widget.LinearLayout
+import kotlin.math.abs
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
@@ -17,21 +22,43 @@ internal class BooksVisualPreviewPanel(
     private val sourceCurrent: (BooksConnection) -> Boolean,
     private val refresh: () -> Unit,
 ) {
-    val view = ImageView(context).apply {
+    private val carousel = BooksVisualCarousel()
+    val view = CarouselView(context) { older ->
+        if (older) carousel.older() else carousel.newer()
+        refresh()
+    }.apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
         visibility = View.GONE
-        scaleType = ImageView.ScaleType.FIT_CENTER
-        setBackgroundColor(0xfffafafa.toInt())
-        contentDescription = "Original EPUB illustration, unqualified preview"
+        contentDescription = "Illustration history. Swipe right for older images, left for newer images."
     }
+    private val slots = List(BooksVisualCarousel.VISIBLE_COUNT) {
+        ImageView(context).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(0xfffafafa.toInt())
+            visibility = View.GONE
+            setOnClickListener {
+                val index = slotsIndex(this)
+                targets.getOrNull(index)?.let { target ->
+                    carousel.select(target.occurrence)
+                    refresh()
+                }
+            }
+        }.also { view.addView(it, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)) }
+    }
+    private fun slotsIndex(image: ImageView): Int = view.indexOfChild(image)
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
-    private val maxHeight = (220 * context.resources.displayMetrics.density + 0.5f).toInt()
+    private val maxHeight = (300 * context.resources.displayMetrics.density + 0.5f).toInt()
     private var stageWidth = 0
     private var stageHeight = 0
     private var binding: Binding? = null
     private var job: Job? = null
-    private var displayed: BooksVisualTicket? = null
-    private var failedDecode: BooksVisualTicket? = null
+    private data class Displayed(val ticket: BooksVisualTicket, val bitmap: Bitmap)
+    private val displayed = mutableMapOf<BooksVisualOccurrence, Displayed>()
+    private var targets = emptyList<BooksVisualTicket>()
+    private val failedDecode = mutableSetOf<BooksVisualTicket>()
+    private var historyContext: BooksVisualHistoryContext? = null
     private var destroyed = false
     private var initializationRetryAt = 0L
 
@@ -92,17 +119,34 @@ internal class BooksVisualPreviewPanel(
             return
         }
         playback.advance(state, revision)
-        val ticket = playback.preview()
-        if (ticket != displayed) clearImage()
-        if (failedDecode != ticket) failedDecode = null
-        if (job != null) return
-        if (ticket != null && ticket != displayed && ticket != failedDecode) {
-            submit(active) {
-                val bytes = playback.read(ticket)
-                val bitmap = try { bytes?.let { decode(ticket, it) } } catch (_: Exception) { null }
-                Result(ticket = ticket, bitmap = bitmap)
+        val context = playback.historyContext()
+        if (context == null) {
+            clearImages()
+        } else {
+            val previous = historyContext
+            if (previous != null && (previous.candidateId != context.candidateId || previous.seek != context.seek)) {
+                carousel.clear()
+                clearImages()
             }
-        } else if (playback.needsWork()) {
+            historyContext = context
+            val live = playback.preview()
+            carousel.update(live?.occurrence)
+            targets = carousel.visible().mapNotNull { playback.historyTicket(it, context.candidateId) }
+            renderSlots()
+            if (job != null) return
+            val selected = carousel.selected()
+            val needed = targets.sortedBy { if (it.occurrence == selected) 0 else 1 }
+                .firstOrNull { displayed[it.occurrence]?.ticket != it && it !in failedDecode }
+            if (needed != null) {
+                submit(active) {
+                    val bytes = if (playback.preview() == needed) playback.read(needed) else playback.readHistory(needed)
+                    val bitmap = try { bytes?.let { decode(needed, it) } } catch (_: Exception) { null }
+                    Result(ticket = needed, bitmap = bitmap)
+                }
+                return
+            }
+        }
+        if (job == null && playback.needsWork()) {
             submit(active) {
                 playback.workOne()
                 Result()
@@ -145,7 +189,9 @@ internal class BooksVisualPreviewPanel(
                 return
             }
             if (result == null) {
-                clearImage()
+                clearImages()
+                carousel.clear()
+                historyContext = null
                 active.playback?.close()
                 active.playback = null
                 initializationRetryAt = SystemClock.elapsedRealtime() + BooksVisualPlayback.MAX_RETRY_MS
@@ -156,14 +202,12 @@ internal class BooksVisualPreviewPanel(
             val ticket = result.ticket
             val bitmap = result.bitmap
             if (ticket != null && binding === active && active.current() &&
-                active.playback?.preview() == ticket) {
+                ticket in targets && active.playback?.historyTicket(ticket.occurrence, ticket.candidateId) == ticket) {
                 if (bitmap != null) {
-                    displayed = ticket
-                    view.setImageBitmap(bitmap)
-                    view.visibility = View.VISIBLE
-                    resize(stageWidth, stageHeight)
+                    displayed[ticket.occurrence] = Displayed(ticket, bitmap)
+                    renderSlots()
                 } else {
-                    failedDecode = ticket
+                    failedDecode.add(ticket)
                 }
             } else {
                 bitmap?.recycle()
@@ -176,23 +220,42 @@ internal class BooksVisualPreviewPanel(
     fun resize(width: Int, height: Int) {
         stageWidth = width
         stageHeight = height
-        val ticket = displayed ?: return
-        val size = BooksVisualPreviewLayout.fit(ticket.image.width, ticket.image.height,
-            width, height, maxHeight) ?: return
         val params = view.layoutParams ?: return
-        if (params.width != size.width || params.height != size.height) {
-            params.width = size.width
-            params.height = size.height
+        val imageHeight = BooksVisualPreviewLayout.carouselHeight(height, maxHeight)
+        val lift = (height.toLong() * 8 / 100).toInt().coerceAtLeast(0)
+        val visibleHeight = if (targets.isEmpty()) 0 else imageHeight + lift
+        if (view.paddingBottom != lift) view.setPadding(0, 0, 0, lift)
+        if (params.width != width || params.height != visibleHeight) {
+            params.width = width
+            params.height = visibleHeight
             view.layoutParams = params
         }
     }
 
-    private fun clearImage() {
-        if (displayed != null || view.visibility != View.GONE) {
-            displayed = null
-            view.setImageDrawable(null)
-            view.visibility = View.GONE
+    private fun renderSlots() {
+        val selected = carousel.selected()
+        for (index in slots.indices) {
+            val slot = slots[index]
+            val target = targets.getOrNull(index)
+            val image = target?.let { displayed[it.occurrence] }?.takeIf { it.ticket == target }
+            if (image == null) slot.setImageDrawable(null)
+            else if ((slot.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap !== image.bitmap) {
+                slot.setImageBitmap(image.bitmap)
+            }
+            slot.visibility = if (target == null) View.GONE else if (image == null) View.INVISIBLE else View.VISIBLE
+            slot.alpha = if (target?.occurrence == selected) 1f else 0.35f
+            slot.contentDescription = if (target == null) null else
+                "Illustration ${target.occurrence.index + 1}" + if (target.occurrence == selected) ", selected" else ", tap to highlight"
         }
+        displayed.entries.removeAll { (_, value) -> value.ticket !in targets }
+        failedDecode.retainAll(targets.toSet())
+        view.visibility = if (displayed.isEmpty()) View.GONE else View.VISIBLE
+        resize(stageWidth, stageHeight)
+    }
+
+    private fun clearImages() {
+        targets = emptyList()
+        renderSlots()
     }
 
     fun clear() {
@@ -202,9 +265,11 @@ internal class BooksVisualPreviewPanel(
         }
         binding = null
         initializationRetryAt = 0L
-        failedDecode = null
+        carousel.clear()
+        historyContext = null
+        failedDecode.clear()
         job?.cancel()
-        clearImage()
+        clearImages()
     }
 
     fun destroy() {
@@ -228,6 +293,64 @@ internal class BooksVisualPreviewPanel(
             return null
         }
         return bitmap
+    }
+
+    private class CarouselView(context: Context, private val swipe: (Boolean) -> Unit) : LinearLayout(context) {
+        private val threshold = maxOf(ViewConfiguration.get(context).scaledTouchSlop * 2,
+            (24 * resources.displayMetrics.density).toInt())
+        private var downX = 0f
+        private var downY = 0f
+        private var dragging = false
+
+        override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    dragging = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - downX
+                    if (abs(dx) >= threshold && abs(dx) > abs(event.y - downY)) {
+                        dragging = true
+                        return true
+                    }
+                }
+            }
+            return super.onInterceptTouchEvent(event)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    dragging = false
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (abs(event.x - downX) >= threshold && abs(event.x - downX) > abs(event.y - downY)) dragging = true
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val dx = event.x - downX
+                    if (dragging && abs(dx) >= threshold) swipe(dx > 0)
+                    else performClick()
+                    dragging = false
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    return true
+                }
+            }
+            return true
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
     }
 
     private companion object {

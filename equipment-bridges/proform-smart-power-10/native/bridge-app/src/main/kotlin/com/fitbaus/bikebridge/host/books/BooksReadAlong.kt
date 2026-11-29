@@ -158,7 +158,7 @@ internal class BooksReadAlong(
             orientation = VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             addView(scroll, LayoutParams(MATCH, 0, 1f))
-            addView(visualPreview.view, LayoutParams(WRAP, 0).apply { gravity = Gravity.CENTER_HORIZONTAL })
+            addView(visualPreview.view, LayoutParams(MATCH, 0).apply { gravity = Gravity.CENTER_HORIZONTAL })
             addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
                 visualPreview.resize(right - left, bottom - top)
             }

@@ -54,7 +54,7 @@ class BooksInlineSummaryAttemptTest {
             .substringBefore("stage.addView(narrationStage, FrameLayout.LayoutParams(MATCH, MATCH))")
         assertTrue(source.contains("stage.addView(narrationStage, FrameLayout.LayoutParams(MATCH, MATCH))"))
         assertTrue(narrationStage.contains("addView(scroll, LayoutParams(MATCH, 0, 1f))"))
-        assertTrue(narrationStage.contains("addView(visualPreview.view, LayoutParams(WRAP, 0)"))
+        assertTrue(narrationStage.contains("addView(visualPreview.view, LayoutParams(MATCH, 0)"))
         assertTrue(source.contains("readingSelection.visibleMode(fullscreen) == BooksReadingMode.NARRATION"))
         assertTrue(source.contains("visualPreview.clear()"))
         assertTrue(source.contains("stage.addView(summaryPanel, FrameLayout.LayoutParams(MATCH, MATCH))"))
