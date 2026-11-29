@@ -70,6 +70,36 @@ class BooksNotationTest {
     }
 
     @Test
+    fun playbackPlanUsesExactCueAndKeepsFullEquationAcrossLinkedCues() {
+        val value = parse()
+        assertEquals(BooksNotationPlan(0, listOf(hash)), BooksNotationPresentation.plan(value, 0))
+        assertEquals(BooksNotationPlan(null, listOf(hash)), BooksNotationPresentation.plan(value, 1000))
+        assertEquals(BooksNotationPlan(1, listOf(hash)), BooksNotationPresentation.plan(value, 1100))
+        assertEquals(BooksNotationPlan(2, emptyList()), BooksNotationPresentation.plan(value, 2100))
+        assertEquals(BooksNotationPlan(null, emptyList()), BooksNotationPresentation.plan(value, 3000))
+        val first = BooksNotationPresentation.spans(value, 0, setOf(hash)).single()
+        val second = BooksNotationPresentation.spans(value, 1, setOf(hash)).single()
+        assertEquals("E equals", first.first.sourceText)
+        assertEquals("M C square", second.first.sourceText)
+        assertEquals(first.second, second.second)
+        assertEquals("📘 ", source.cues[0].text.substring(0, first.first.start))
+        assertEquals(".", source.cues[1].text.substring(second.first.end))
+        assertTrue(BooksNotationPresentation.spans(value, 0, emptySet()).isEmpty())
+        assertTrue(BooksNotationPresentation.spans(value, null, setOf(hash)).isEmpty())
+    }
+
+    @Test
+    fun cacheCanAdmitOnlyKnownUncachedImages() {
+        val cache = BooksNotationCache({ 0L }, { true })
+        cache.install(parse())
+        assertNull(cache.beginImage("0".repeat(64)))
+        val ticket = requireNotNull(cache.beginImage(hash))
+        assertNull(cache.beginImage(hash))
+        assertTrue(cache.complete(ticket, png))
+        assertNull(cache.beginImage(hash))
+    }
+
+    @Test
     fun cachedBytesAreBoundToWindowCandidateLeaseAndAuthorization() {
         var now = 0L
         var current = true
