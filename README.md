@@ -174,6 +174,8 @@ Always exercise within your physical capabilities and follow your equipment manu
 
 ## Contributing
 
+Run the GitHub CI checks locally with `ci.bat` (Windows) or `./ci.sh` (Linux/macOS). Both support `trainer` and `bridge` to select a single job. See [local CI requirements](docs/NATIVE-DEVELOPMENT.MD#local-ci).
+
 FitBaus welcomes contributions from developers, fitness enthusiasts and hardware tinkerers.
 
 Areas where contributions are particularly welcome:

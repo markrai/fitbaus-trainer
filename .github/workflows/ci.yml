@@ -23,12 +23,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: npm run check
-      - run: npm run check:version
-      - run: npm test
-      - run: git diff --exit-code
+      - run: bash ci.sh trainer --github
 
   bike-bridge:
     name: Native Bike Bridge
@@ -49,44 +44,4 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Unit tests
-        working-directory: equipment-bridges/proform-smart-power-10/native
-        run: |
-          chmod +x gradlew
-          ./gradlew :equipment-protocol:test :bridge-app:testReleaseUnitTest :equipment-usb-probe:testDebugUnitTest :arcade:testDebugUnitTest --no-daemon --stacktrace
-      - name: Resolved Bike Bridge versions
-        working-directory: equipment-bridges/proform-smart-power-10/native
-        run: |
-          chmod +x gradlew
-          ./gradlew :printFitbausVersion :bridge-app:printFitbausVersion :equipment-protocol:printFitbausVersion --no-daemon --stacktrace
-      - name: Version consistency with Gradle metadata
-        run: node scripts/check-version-consistency.cjs --require-gradle=bridge
-      - name: Unlock qualification Gradle gates
-        working-directory: equipment-bridges/proform-smart-power-10/native
-        run: |
-          set -euo pipefail
-          expected='cannot be combined with bridgeIdentity=production'
-          ./gradlew :bridge-app:help -PbridgeIdentity=staging -PunlockQualification=off --no-daemon
-          reject() {
-            local flag="$1"
-            local log
-            local code
-            log="$(mktemp)"
-            set +e
-            ./gradlew :bridge-app:help -PbridgeIdentity=production -PunlockQualification="$flag" --no-daemon >"$log" 2>&1
-            code=$?
-            set -e
-            if [ "$code" -eq 0 ]; then
-              echo "production+$flag unexpectedly succeeded"
-              cat "$log"
-              exit 1
-            fi
-            if ! grep -F "$expected" "$log"; then
-              echo "production+$flag failed without expected guard: $expected"
-              cat "$log"
-              exit 1
-            fi
-            echo "production+$flag rejected with expected guard"
-          }
-          reject auth
-          reject lockout
+      - run: bash ci.sh bridge --github

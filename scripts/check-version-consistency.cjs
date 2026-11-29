@@ -56,7 +56,7 @@ function runGradle(wrapperDir, args, errors) {
   const gradleArgs = args.concat("--no-daemon");
   const result = spawnSync(
     isWindows ? process.env.ComSpec || "cmd.exe" : wrapper,
-    isWindows ? ["/c", wrapper, ...gradleArgs] : gradleArgs,
+    isWindows ? ["/d", "/s", "/c", ["gradlew.bat", ...gradleArgs].join(" ")] : gradleArgs,
     {
       cwd: wrapperDir,
       encoding: "utf8",

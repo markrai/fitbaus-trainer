@@ -1597,11 +1597,31 @@ test("ci workflow triggers avoid duplicate feature-branch push and PR runs", () 
   assert.doesNotMatch(yml, /^on:\r?\n {2}push:\r?\n {2}pull_request:\r?\n/m);
   assert.match(yml, /name:\s*Trainer/);
   assert.match(yml, /name:\s*Native Bike Bridge/);
-  assert.match(yml, /npm run check:version/);
-  assert.match(
-    yml,
-    /:equipment-protocol:test :bridge-app:testReleaseUnitTest :equipment-usb-probe:testDebugUnitTest :arcade:testDebugUnitTest/,
-  );
+  assert.match(yml, /run: bash ci\.sh trainer --github/);
+  assert.match(yml, /run: bash ci\.sh bridge --github/);
+  const { trainer, bridge, parseArgs } = require("../scripts/ci.cjs");
+  const checks = [];
+  trainer(true, (tool, args) => checks.push([tool, ...args]), () => assert.fail("Hosted CI must not use a local baseline"),
+    (before, hosted) => { assert.equal(before, null); assert.equal(hosted, true); checks.push(["git", "diff", "--exit-code"]); });
+  assert.deepEqual(checks, [
+    ["npm", "ci"], ["npm", "run", "build"], ["npm", "run", "check"],
+    ["npm", "run", "check:version"], ["npm", "test"], ["git", "diff", "--exit-code"],
+  ]);
+  const native = [];
+  bridge((args) => native.push(["gradle", ...args]),
+    (tool, args) => native.push([tool, ...args]), (flag) => native.push(["reject", flag]));
+  assert.deepEqual(native, [
+    ["gradle", ":equipment-protocol:test", ":bridge-app:testReleaseUnitTest",
+      ":equipment-usb-probe:testDebugUnitTest", ":arcade:testDebugUnitTest", "--no-daemon", "--stacktrace"],
+    ["gradle", ":printFitbausVersion", ":bridge-app:printFitbausVersion",
+      ":equipment-protocol:printFitbausVersion", "--no-daemon", "--stacktrace"],
+    [process.execPath, "scripts/check-version-consistency.cjs", "--require-gradle=bridge"],
+    ["gradle", ":bridge-app:help", "-PbridgeIdentity=staging", "-PunlockQualification=off", "--no-daemon"],
+    ["reject", "auth"], ["reject", "lockout"],
+  ]);
+  assert.deepEqual(parseArgs([]), { mode: "all", hosted: false });
+  assert.deepEqual(parseArgs(["bridge", "--github"]), { mode: "bridge", hosted: true });
+  assert.throws(() => parseArgs(["unknown"]), /Usage/);
   assert.match(yml, /node-version:\s*22/);
   assert.match(yml, /java-version:\s*21/);
   assert.match(yml, /permissions:\s*\r?\n\s*contents:\s*read/);
