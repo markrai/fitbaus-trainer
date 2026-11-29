@@ -127,8 +127,13 @@ internal class BooksNotationManifest private constructor(
                 number(json, "cue_count", 0, 5000) == source.cues.size.toLong())
             val policy = json.getJSONObject("policy")
             keys(policy, "recognition latex narration renderer")
-            require(policy.opt("recognition") == "explicit-notation-v1" &&
-                policy.opt("latex") == "explicit-ast-latex-v1" && policy.opt("narration") == "explicit-narration-v1")
+            val legacyPolicy = policy.opt("recognition") == "explicit-notation-v1" &&
+                policy.opt("narration") == "explicit-narration-v1"
+            val namedSymbolPolicy = policy.opt("recognition") == "explicit-notation-v2" &&
+                policy.opt("narration") == "explicit-narration-v2"
+            require(policy.opt("latex") == "explicit-ast-latex-v1" && (legacyPolicy || namedSymbolPolicy))
+            val rules = setOf("literal_expression", "mass_energy_recitation") +
+                if (namedSymbolPolicy) setOf("named_math_symbol") else emptySet()
             val renderer = policy.getJSONObject("renderer")
             keys(renderer, "policy lock_sha256 worker_sha256")
             require(renderer.opt("policy") == "explicit-notation-transparent-f5f5f5/v1")
@@ -165,7 +170,7 @@ internal class BooksNotationManifest private constructor(
                 val index = number(row, "annotation_index", 0, (MAX_COUNT - 1).toLong()).toInt()
                 val key = digest(row, "png_sha256")
                 require(index > previousIndex && key in images &&
-                    row.opt("rule") in setOf("literal_expression", "mass_energy_recitation"))
+                    row.opt("rule") in rules)
                 previousIndex = index
                 references.add(key)
                 val spanRows = row.getJSONArray("spans")
