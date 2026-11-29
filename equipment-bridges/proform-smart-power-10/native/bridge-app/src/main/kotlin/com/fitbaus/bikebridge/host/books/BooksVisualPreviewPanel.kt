@@ -49,7 +49,8 @@ internal class BooksVisualPreviewPanel(
     private fun slotsIndex(image: ImageView): Int = view.indexOfChild(image)
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
-    private val maxHeight = (300 * context.resources.displayMetrics.density + 0.5f).toInt()
+    private val density = context.resources.displayMetrics.density
+    private var preferences = BooksVisualPreferences()
     private var stageWidth = 0
     private var stageHeight = 0
     private var binding: Binding? = null
@@ -99,7 +100,8 @@ internal class BooksVisualPreviewPanel(
 
     fun hasIllustrations(): Boolean = binding?.let { it.current() && it.playback?.hasIllustrations() == true } == true
 
-    fun update(state: BooksPlayerState, revision: String, books: BooksConnection, enabled: Boolean) {
+    fun update(state: BooksPlayerState, revision: String, books: BooksConnection, enabled: Boolean,
+               presentation: BooksVisualPreferences) {
         if (destroyed) return
         val item = state.item
         val session = state.session
@@ -113,6 +115,8 @@ internal class BooksVisualPreviewPanel(
             Binding(item.id, session, revision, books, paired, sourceCurrent).also { binding = it }
         }
         renderEnabled = enabled
+        preferences = presentation
+        carousel.configure(presentation)
         val playback = active.playback
         if (playback == null) {
             if (job == null && SystemClock.elapsedRealtime() >= initializationRetryAt) submit(active) {
@@ -247,7 +251,8 @@ internal class BooksVisualPreviewPanel(
         stageWidth = width
         stageHeight = height
         val params = view.layoutParams ?: return
-        val imageHeight = BooksVisualPreviewLayout.carouselHeight(height, maxHeight)
+        val maxHeight = (preferences.size.maxHeightDp * density + 0.5f).toInt()
+        val imageHeight = BooksVisualPreviewLayout.illustrationHeight(height, maxHeight, preferences.size)
         val lift = (height.toLong() * 8 / 100).toInt().coerceAtLeast(0)
         val visibleHeight = if (targets.isEmpty()) 0 else imageHeight + lift
         if (view.paddingBottom != lift) view.setPadding(0, 0, 0, lift)

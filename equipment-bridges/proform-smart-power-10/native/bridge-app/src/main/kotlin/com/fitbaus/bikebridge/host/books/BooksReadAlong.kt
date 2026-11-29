@@ -11,12 +11,15 @@ import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.SeekBar
@@ -96,6 +99,11 @@ internal class BooksReadAlong(
     private var narrationPresentation = BooksNarrationPresentation.COVER
     private val readingPrefs = context.applicationContext.getSharedPreferences("fitbaus_books_read_along", Context.MODE_PRIVATE)
     private var previewEnabled = readingPrefs.getBoolean("illustrations_enabled", true)
+    private var visualPreferences = BooksVisualPreferences(
+        mode = BooksVisualMode.fromKey(readingPrefs.getString("illustrations_mode", null)),
+        size = BooksVisualPreset.fromKey(readingPrefs.getString("illustrations_size", null)),
+        retain = readingPrefs.getBoolean("illustrations_retain", true),
+    )
     private var textSizeSp = readingPrefs.getInt("text_size_sp", 36).coerceIn(28, 52)
     private val fontSizeLabel = label("", 14f)
     private val fontSlider = SeekBar(context)
@@ -422,6 +430,34 @@ internal class BooksReadAlong(
         updateVisualPreview()
     }
 
+    private fun setVisualPreferences(value: BooksVisualPreferences) {
+        if (visualPreferences == value) return
+        visualPreferences = value
+        readingPrefs.edit()
+            .putString("illustrations_mode", value.mode.key)
+            .putString("illustrations_size", value.size.key)
+            .putBoolean("illustrations_retain", value.retain)
+            .apply()
+        updateVisualPreview()
+    }
+
+    private fun <T> illustrationChoices(values: List<T>, selected: T,
+                                        labelFor: (T) -> String, changed: (T) -> Unit): RadioGroup {
+        val group = RadioGroup(context).apply { orientation = HORIZONTAL }
+        val choices = values.associateBy { View.generateViewId() }
+        for ((id, value) in choices) {
+            group.addView(RadioButton(context).apply {
+                this.id = id
+                text = labelFor(value)
+                textSize = 16f
+                gravity = Gravity.CENTER_VERTICAL
+            }, RadioGroup.LayoutParams(0, dp(48), 1f))
+        }
+        choices.entries.firstOrNull { it.value == selected }?.let { group.check(it.key) }
+        group.setOnCheckedChangeListener { _, id -> choices[id]?.let(changed) }
+        return group
+    }
+
     private fun openIllustrationsSettings() {
         if (illustrationsButton.visibility != VISIBLE || !visualPreview.hasIllustrations()) return
         illustrationsDialog?.dismiss()
@@ -437,9 +473,33 @@ internal class BooksReadAlong(
             setOnCheckedChangeListener { _, enabled -> setIllustrationsEnabled(enabled) }
         }
         options.addView(toggle, LayoutParams(MATCH, dp(56)))
+        fun heading(text: String) {
+            options.addView(TextView(context).apply {
+                this.text = text
+                textSize = 17f
+                setPadding(0, dp(12), 0, 0)
+            }, LayoutParams(MATCH, WRAP))
+        }
+        heading("Viewing mode")
+        options.addView(illustrationChoices(BooksVisualMode.values().toList(), visualPreferences.mode,
+            { it.label }) { setVisualPreferences(visualPreferences.copy(mode = it)) }, LayoutParams(MATCH, WRAP))
+        heading("Illustration size")
+        options.addView(illustrationChoices(BooksVisualPreset.values().toList(), visualPreferences.size,
+            { it.label }) { setVisualPreferences(visualPreferences.copy(size = it)) }, LayoutParams(MATCH, WRAP))
+        options.addView(Switch(context).apply {
+            text = "Retain between illustrations"
+            textSize = 18f
+            gravity = Gravity.CENTER_VERTICAL
+            isChecked = visualPreferences.retain
+            setOnCheckedChangeListener { _, retain -> setVisualPreferences(visualPreferences.copy(retain = retain)) }
+        }, LayoutParams(MATCH, dp(56)).apply { topMargin = dp(8) })
+        options.addView(TextView(context).apply {
+            text = "Keep the last illustration view between timed intervals."
+            textSize = 14f
+        }, LayoutParams(MATCH, WRAP))
         illustrationsDialog = AlertDialog.Builder(context)
             .setTitle("Illustrations")
-            .setView(options)
+            .setView(ScrollView(context).apply { addView(options) })
             .setPositiveButton("Done", null)
             .show()
     }
@@ -461,7 +521,7 @@ internal class BooksReadAlong(
             visualPreview.clear()
             return
         }
-        visualPreview.update(currentState.copy(positionMs = livePosition()), revision, connection, previewEnabled)
+        visualPreview.update(currentState.copy(positionMs = livePosition()), revision, connection, previewEnabled, visualPreferences)
         illustrationsButton.visibility = if (visualPreview.hasIllustrations()) VISIBLE else GONE
         illustrationsButton.setTextColor(if (previewEnabled) 0xffffce1b.toInt() else 0xffaaaaaa.toInt())
     }

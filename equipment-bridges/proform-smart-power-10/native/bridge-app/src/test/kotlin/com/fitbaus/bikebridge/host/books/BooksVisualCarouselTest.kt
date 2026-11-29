@@ -47,6 +47,60 @@ class BooksVisualCarouselTest {
     }
 
     @Test
+    fun focusShowsOneFullySelectedImageAndCanBrowseAllHistory() {
+        val carousel = BooksVisualCarousel()
+        repeat(5) { carousel.update(image(it)) }
+        carousel.configure(BooksVisualPreferences(mode = BooksVisualMode.FOCUS))
+        assertEquals(listOf(image(4)), carousel.visible())
+        carousel.update(null)
+        assertEquals(image(4), carousel.selected())
+        repeat(4) { carousel.older() }
+        assertEquals(listOf(image(0)), carousel.visible())
+        assertEquals(image(0), carousel.selected())
+        carousel.update(image(5))
+        assertEquals(listOf(image(0)), carousel.visible())
+        repeat(5) { carousel.newer() }
+        assertTrue(carousel.following)
+        assertEquals(listOf(image(5)), carousel.visible())
+        assertEquals(image(5), carousel.selected())
+    }
+
+    @Test
+    fun retentionOffHidesBetweenIntervalsWithoutDiscardingHistory() {
+        for (mode in BooksVisualMode.values()) {
+            val carousel = BooksVisualCarousel()
+            carousel.configure(BooksVisualPreferences(mode = mode, retain = false))
+            repeat(5) { carousel.update(image(it)) }
+            assertEquals(image(4), carousel.selected())
+            carousel.older()
+            carousel.update(null)
+            assertFalse(carousel.visible().isEmpty())
+            carousel.newer()
+            assertTrue(carousel.visible().isEmpty())
+            assertNull(carousel.selected())
+            assertEquals(5, carousel.size)
+            carousel.update(image(5))
+            assertEquals(image(5), carousel.selected())
+            assertEquals(mode.visibleCount, carousel.visible().size)
+        }
+    }
+
+    @Test
+    fun presetsPreserveDefaultsAndHaveBoundedHeight() {
+        assertEquals(BooksVisualPreferences(BooksVisualMode.CAROUSEL, BooksVisualPreset.MEDIUM, true), BooksVisualPreferences())
+        assertEquals(BooksVisualMode.CAROUSEL, BooksVisualMode.fromKey("unknown"))
+        assertEquals(BooksVisualMode.FOCUS, BooksVisualMode.fromKey("focus"))
+        assertEquals(BooksVisualPreset.MEDIUM, BooksVisualPreset.fromKey(null))
+        assertEquals(BooksVisualPreset.LARGE, BooksVisualPreset.fromKey("large"))
+        for ((size, expected) in listOf(BooksVisualPreset.SMALL to 136, BooksVisualPreset.MEDIUM to 192,
+            BooksVisualPreset.LARGE to 240)) {
+            assertEquals(expected, BooksVisualPreviewLayout.illustrationHeight(400, size.maxHeightDp, size))
+            assertEquals(size.maxHeightDp, BooksVisualPreviewLayout.illustrationHeight(2000, size.maxHeightDp, size))
+            assertEquals(0, BooksVisualPreviewLayout.illustrationHeight(0, size.maxHeightDp, size))
+        }
+    }
+
+    @Test
     fun repeatedTicksDoNotDuplicateHistoryAndClearDropsAllSelection() {
         val carousel = BooksVisualCarousel()
         repeat(100) { carousel.update(image(0)) }
