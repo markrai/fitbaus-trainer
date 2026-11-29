@@ -74,7 +74,7 @@ class BooksVisualPrefetchTest {
         return requireNotNull(BooksVisualManifest.parse(value.toString(), "home", "book", "a".repeat(64), 120_000))
     }
 
-    private fun cache(maxBytes: Int = BooksVisualPrefetch.MAX_CACHE_BYTES,
+    private fun newCache(maxBytes: Int = BooksVisualPrefetch.MAX_CACHE_BYTES,
                       maxEntries: Int = BooksVisualPrefetch.MAX_CACHE_ENTRIES,
                       fetch: (BooksVisualManifest, String) -> ByteArray = { value, digest ->
                           assertSame(manifest, value)
@@ -85,7 +85,7 @@ class BooksVisualPrefetchTest {
 
     @Test
     fun prioritizesTimeNotEbookOrderAndDeduplicatesWithinBoundedLookahead() {
-        val cache = cache()
+        val cache = newCache()
         assertEquals(BooksVisualPrefetchResult.IDLE, cache.prefetchOne())
         assertEquals(listOf(keys[0], keys[1], keys[2]), cache.updatePosition(0))
         repeat(3) { assertEquals(BooksVisualPrefetchResult.STORED, cache.prefetchOne()) }
@@ -103,7 +103,7 @@ class BooksVisualPrefetchTest {
     @Test
     fun byteBudgetAndEntryBudgetPreventPrefetchThrashing() {
         val budget = payloads[0].size + payloads[1].size
-        val cache = cache(maxBytes = budget)
+        val cache = newCache(maxBytes = budget)
         assertEquals(keys.take(2), cache.updatePosition(0))
         repeat(2) { assertEquals(BooksVisualPrefetchResult.STORED, cache.prefetchOne()) }
         assertEquals(BooksVisualPrefetchResult.IDLE, cache.prefetchOne())
@@ -116,10 +116,10 @@ class BooksVisualPrefetchTest {
         assertArrayEquals(payloads[3], cache.cached(keys[3]))
         cache.updatePosition(0, seek = true)
         assertEquals(BooksVisualPrefetchResult.STORED, cache.prefetchOne())
-        assertEquals(BooksVisualPrefetchResult.STORED, cache.prefetchOne())
         assertEquals(BooksVisualPrefetchResult.IDLE, cache.prefetchOne())
+        assertEquals(listOf(keys[0], keys[1], keys[3], keys[0]), calls)
         assertTrue(cache.retainedBytes() <= budget)
-        val one = cache(maxEntries = 1)
+        val one = newCache(maxEntries = 1)
         assertEquals(listOf(keys[0]), one.updatePosition(0))
         assertEquals(BooksVisualPrefetchResult.STORED, one.prefetchOne())
         assertEquals(1, one.retainedCount())
@@ -129,7 +129,7 @@ class BooksVisualPrefetchTest {
     @Test
     fun cachedBytesCannotBeMutatedByCallerOrFetcher() {
         val returned = payloads[0].clone()
-        val cache = cache { _, _ -> returned }
+        val cache = newCache { _, _ -> returned }
         cache.updatePosition(0)
         assertEquals(BooksVisualPrefetchResult.STORED, cache.prefetchOne())
         returned[0] = 0
@@ -140,7 +140,7 @@ class BooksVisualPrefetchTest {
 
     @Test
     fun expiryAndSessionChangeClearAllRetainedBytes() {
-        val cache = cache()
+        val cache = newCache()
         cache.updatePosition(0)
         assertEquals(BooksVisualPrefetchResult.STORED, cache.prefetchOne())
         now = BooksVisualPrefetch.AUTHORIZATION_LEASE_MS - 1
@@ -150,7 +150,7 @@ class BooksVisualPrefetchTest {
         assertEquals(0, cache.retainedBytes())
         assertFalse(cache.isActive())
         assertEquals(BooksVisualPrefetchResult.UNAVAILABLE, cache.prefetchOne())
-        val next = cache()
+        val next = newCache()
         next.updatePosition(0)
         assertEquals(BooksVisualPrefetchResult.STORED, next.prefetchOne())
         current = false
@@ -162,7 +162,7 @@ class BooksVisualPrefetchTest {
 
     @Test
     fun corruptOrRejectedFetchInvalidatesScopeRatherThanServingOldImages() {
-        val cache = cache { _, digest ->
+        val cache = newCache { _, digest ->
             if (digest == keys[0]) payloads[0] else throw BooksHttpFailure(409)
         }
         cache.updatePosition(0)
@@ -170,7 +170,7 @@ class BooksVisualPrefetchTest {
         assertEquals(BooksVisualPrefetchResult.UNAVAILABLE, cache.prefetchOne())
         assertNull(cache.cached(keys[0]))
         assertEquals(0, cache.retainedBytes())
-        val corrupt = cache { _, _ -> payloads[0].clone().apply { this[lastIndex] = 1 } }
+        val corrupt = newCache { _, _ -> payloads[0].clone().apply { this[lastIndex] = 1 } }
         corrupt.updatePosition(0)
         assertEquals(BooksVisualPrefetchResult.UNAVAILABLE, corrupt.prefetchOne())
         assertFalse(corrupt.isActive())
@@ -180,7 +180,7 @@ class BooksVisualPrefetchTest {
     fun oneInFlightAndSeekDiscardsEvenMatchingOldWork() {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val cache = cache { _, digest ->
+        val cache = newCache { _, digest ->
             started.countDown()
             check(release.await(5, TimeUnit.SECONDS))
             byDigest.getValue(digest)
@@ -207,7 +207,7 @@ class BooksVisualPrefetchTest {
     fun closingDuringFetchRejectsLateCompletionAndCannotReopen() {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val cache = cache { _, digest ->
+        val cache = newCache { _, digest ->
             started.countDown()
             check(release.await(5, TimeUnit.SECONDS))
             byDigest.getValue(digest)
@@ -231,7 +231,7 @@ class BooksVisualPrefetchTest {
 
     @Test
     fun cannotConfigureBeyondPhysicalBudget() {
-        assertThrows(IllegalArgumentException::class.java) { cache(maxBytes = BooksVisualPrefetch.MAX_CACHE_BYTES + 1) }
-        assertThrows(IllegalArgumentException::class.java) { cache(maxEntries = BooksVisualPrefetch.MAX_CACHE_ENTRIES + 1) }
+        assertThrows(IllegalArgumentException::class.java) { newCache(maxBytes = BooksVisualPrefetch.MAX_CACHE_BYTES + 1) }
+        assertThrows(IllegalArgumentException::class.java) { newCache(maxEntries = BooksVisualPrefetch.MAX_CACHE_ENTRIES + 1) }
     }
 }
