@@ -23,7 +23,7 @@ internal class BooksVisualPreviewPanel(
     private val refresh: () -> Unit,
 ) {
     private val carousel = BooksVisualCarousel()
-    val view = CarouselView(context) { older ->
+    val view: LinearLayout = CarouselView(context) { older ->
         if (older) carousel.older() else carousel.newer()
         refresh()
     }.apply {
@@ -121,7 +121,7 @@ internal class BooksVisualPreviewPanel(
         playback.advance(state, revision)
         val context = playback.historyContext()
         if (context == null) {
-            clearImages()
+            view.visibility = View.GONE
         } else {
             val previous = historyContext
             if (previous != null && (previous.candidateId != context.candidateId || previous.seek != context.seek)) {
@@ -132,6 +132,13 @@ internal class BooksVisualPreviewPanel(
             val live = playback.preview()
             carousel.update(live?.occurrence)
             targets = carousel.visible().mapNotNull { playback.historyTicket(it, context.candidateId) }
+            if (previous != null && previous.candidateId == context.candidateId &&
+                previous.seek == context.seek && previous.scope != context.scope) {
+                for (ticket in targets) {
+                    val retained = displayed[ticket.occurrence] ?: continue
+                    if (retained.ticket.image == ticket.image) displayed[ticket.occurrence] = retained.copy(ticket = ticket)
+                }
+            }
             renderSlots()
             if (job != null) return
             val selected = carousel.selected()
@@ -243,7 +250,14 @@ internal class BooksVisualPreviewPanel(
                 slot.setImageBitmap(image.bitmap)
             }
             slot.visibility = if (target == null) View.GONE else if (image == null) View.INVISIBLE else View.VISIBLE
-            slot.alpha = if (target?.occurrence == selected) 1f else 0.35f
+            val focused = target != null && target.occurrence == selected
+            val weight = if (focused) 1.5f else 1f
+            val params = slot.layoutParams as LinearLayout.LayoutParams
+            if (params.weight != weight) {
+                params.weight = weight
+                slot.layoutParams = params
+            }
+            slot.alpha = if (focused) 1f else 0.35f
             slot.contentDescription = if (target == null) null else
                 "Illustration ${target.occurrence.index + 1}" + if (target.occurrence == selected) ", selected" else ", tap to highlight"
         }

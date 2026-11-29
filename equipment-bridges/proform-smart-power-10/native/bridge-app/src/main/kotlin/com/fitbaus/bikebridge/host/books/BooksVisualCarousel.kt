@@ -43,7 +43,8 @@ internal class BooksVisualCarousel {
     fun older() {
         if (history.size <= VISIBLE_COUNT) return
         val last = end ?: history.lastIndex
-        end = (last - 1).coerceAtLeast(VISIBLE_COUNT - 1)
+        if (last <= VISIBLE_COUNT - 1) return
+        end = last - 1
         manual = null
     }
 
