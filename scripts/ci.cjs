@@ -50,11 +50,22 @@ function output(result) {
   return (result.stdout || "") + "\n" + (result.stderr || "");
 }
 
-function ensureNode() {
-  if (Number(process.versions.node.split(".")[0]) !== 22) {
-    throw new Error("GitHub CI uses Node.js 22; found " + process.version + ". Select Node.js 22 first.");
+function nodeVersionWarning(version, hosted) {
+  const major = Number(version.replace(/^v/, "").split(".")[0]);
+  if (!Number.isInteger(major) || major < 22) {
+    throw new Error("FitBaus requires Node.js 22 or newer; found " + version + ".");
   }
+  if (major !== 22) {
+    if (hosted) throw new Error("GitHub CI requires Node.js 22; found " + version + ".");
+    return "Local Node.js " + version + " differs from GitHub CI (22); running the same checks.";
+  }
+  return null;
+}
+
+function ensureNode(hosted) {
+  const warning = nodeVersionWarning(process.version, hosted);
   console.log("Node.js " + process.version);
+  if (warning) console.warn("WARNING: " + warning);
 }
 
 function configureBridge() {
@@ -170,7 +181,7 @@ function parseArgs(args) {
 
 function main(args) {
   const { mode, hosted } = parseArgs(args);
-  ensureNode();
+  ensureNode(hosted);
   const results = [];
   function job(name, work) {
     console.log("\n=== " + name + " ===");
@@ -203,4 +214,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { trainer, bridge, parseArgs };
+module.exports = { trainer, bridge, parseArgs, nodeVersionWarning };
