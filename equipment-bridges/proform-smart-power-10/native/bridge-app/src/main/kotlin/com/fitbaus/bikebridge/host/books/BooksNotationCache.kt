@@ -33,7 +33,15 @@ internal class BooksNotationCache(
         val manifest = manifest() ?: return null
         if (pending != null) return null
         val key = manifest.forCue(cueIndex).firstOrNull { it.pngSha256 !in entries }?.pngSha256 ?: return null
-        return Ticket(manifest, manifest.images.getValue(key), generation).also { pending = it }
+        return beginImage(key)
+    }
+
+    @Synchronized
+    fun beginImage(key: String): Ticket? {
+        val manifest = manifest() ?: return null
+        if (pending != null || key in entries) return null
+        val image = manifest.images[key] ?: return null
+        return Ticket(manifest, image, generation).also { pending = it }
     }
 
     @Synchronized

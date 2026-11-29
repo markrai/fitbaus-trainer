@@ -73,6 +73,9 @@ internal class BooksReadAlong(
     private var previewSurfaceActive = true
     private val visualPreview = BooksVisualPreviewPanel(context, transcriberStore, connectionCurrent,
         refresh = ::updateVisualPreview)
+    private val notationPanel = BooksNotationPanel(transcriberStore, connectionCurrent, ::refreshNotation)
+    private var displayedNotation = emptyList<BooksNotationOverlay>()
+    private var displayedNotationWidth = 0
     private val readingSelection = BooksReadingSelection()
     private val modeButtons = BooksReadingMode.values().associateWith { flatAction(it.label) }
     private val selectors = LinearLayout(context)
@@ -374,6 +377,7 @@ internal class BooksReadAlong(
         actions.visibility = if (fullscreenButton.visibility == VISIBLE) VISIBLE else GONE
         cover.visibility = if (showNarration && !hasNarration) VISIBLE else GONE
         scroll.visibility = if (showNarration && hasNarration) VISIBLE else GONE
+        if (!showNarration || !hasNarration) clearNotation()
         updateVisualPreview()
         summaryPanel.visibility = if (showSummary) VISIBLE else GONE
         if (!showConcepts) {
@@ -423,6 +427,7 @@ internal class BooksReadAlong(
 
     fun setPreviewSurfaceActive(value: Boolean) {
         previewSurfaceActive = value
+        if (!value) clearNotation()
         updateVisualPreview()
     }
 
@@ -885,6 +890,7 @@ internal class BooksReadAlong(
     }
 
     fun close() {
+        clearNotation()
         hideIllustrationsControls()
         previewAvailable = false
         visualPreview.clear()
@@ -915,6 +921,7 @@ internal class BooksReadAlong(
     }
 
     override fun onDetachedFromWindow() {
+        clearNotation()
         hideIllustrationsControls()
         visualPreview.clear()
         super.onDetachedFromWindow()
@@ -928,6 +935,18 @@ internal class BooksReadAlong(
         diagramWorker.shutdownNow()
         explanationWorker.shutdownNow()
         visualPreview.destroy()
+        notationPanel.destroy()
+    }
+
+    private fun clearNotation() {
+        notationPanel.clear()
+        if (displayedNotation.isNotEmpty()) narration.text = displayed.orEmpty()
+        displayedNotation = emptyList()
+        displayedNotationWidth = 0
+    }
+
+    private fun refreshNotation() {
+        if (!destroyed && visibility == VISIBLE) render(currentState.copy(positionMs = livePosition()))
     }
 
     fun render(state: BooksPlayerState) {
@@ -968,16 +987,27 @@ internal class BooksReadAlong(
         reload.isEnabled = pending == null
         updateReadingChrome()
         val text = if (hasNarration) document?.cueAt(state.positionMs)?.text ?: "…" else null
-        if (text != displayed) {
+        val notationEligible = !localMode && hasNarration && previewSurfaceActive && !destroyed &&
+            isShown && windowVisibility == VISIBLE && scroll.visibility == VISIBLE &&
+            recapSelection == null && readingSelection.visibleMode(fullscreen) == BooksReadingMode.NARRATION
+        val overlays = notationPanel.update(state, window?.notationSource?.takeIf { notationEligible }, books)
+        val width = (narration.width - narration.paddingLeft - narration.paddingRight).coerceAtLeast(0)
+        val visibleOverlays = if (width > 0) overlays else emptyList()
+        val notationWidth = if (visibleOverlays.isEmpty()) 0 else width
+        val changed = text != displayed
+        if (changed || visibleOverlays != displayedNotation || notationWidth != displayedNotationWidth) {
             displayed = text
-            narration.text = text.orEmpty()
-            scroll.scrollTo(0, 0)
+            displayedNotation = visibleOverlays
+            displayedNotationWidth = notationWidth
+            narration.text = BooksNotationText.render(text.orEmpty(), visibleOverlays, notationWidth)
+            if (changed) scroll.scrollTo(0, 0)
             scroll.requestLayout()
         }
         maybeStartInlineSummary()
     }
 
     private fun reloadCurrent() {
+        clearNotation()
         hideIllustrationsControls()
         visualPreview.clear()
         val session = currentState.session ?: return
