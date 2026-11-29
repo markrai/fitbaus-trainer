@@ -67,6 +67,7 @@ internal class BooksReadAlong(
     private val details = label("", 14f)
     private val narrationModel = label("", 14f)
     private val illustrationsButton = flatAction("Illustrations")
+    private val stemButton = flatAction("STEM")
     private var illustrationsDialog: AlertDialog? = null
     private val scroll = ScrollView(context)
     private var previewAvailable = false
@@ -102,6 +103,7 @@ internal class BooksReadAlong(
     private var narrationPresentation = BooksNarrationPresentation.COVER
     private val readingPrefs = context.applicationContext.getSharedPreferences("fitbaus_books_read_along", Context.MODE_PRIVATE)
     private var previewEnabled = readingPrefs.getBoolean("illustrations_enabled", true)
+    private var stemEnabled = readingPrefs.getBoolean("stem_enabled", true)
     private var visualPreferences = BooksVisualPreferences(
         mode = BooksVisualMode.fromKey(readingPrefs.getString("illustrations_mode", null)),
         size = BooksVisualPreset.fromKey(readingPrefs.getString("illustrations_size", null)),
@@ -213,6 +215,13 @@ internal class BooksReadAlong(
         illustrationsButton.visibility = GONE
         illustrationsButton.setOnClickListener { openIllustrationsSettings() }
         actions.addView(illustrationsButton, LayoutParams(WRAP, dp(44)))
+        stemButton.textSize = 16f
+        stemButton.minWidth = 0
+        stemButton.minimumWidth = 0
+        stemButton.setPadding(dp(12), 0, dp(12), 0)
+        stemButton.visibility = GONE
+        stemButton.setOnClickListener { setStemEnabled(!stemEnabled) }
+        actions.addView(stemButton, LayoutParams(WRAP, dp(44)))
         actions.addView(fullscreenButton, LayoutParams(dp(48), dp(44)))
         addView(actions, LayoutParams(MATCH, WRAP))
         footer.apply {
@@ -378,6 +387,7 @@ internal class BooksReadAlong(
         cover.visibility = if (showNarration && !hasNarration) VISIBLE else GONE
         scroll.visibility = if (showNarration && hasNarration) VISIBLE else GONE
         if (!showNarration || !hasNarration) clearNotation()
+        updateStemButton()
         updateVisualPreview()
         summaryPanel.visibility = if (showSummary) VISIBLE else GONE
         if (!showConcepts) {
@@ -428,7 +438,27 @@ internal class BooksReadAlong(
     fun setPreviewSurfaceActive(value: Boolean) {
         previewSurfaceActive = value
         if (!value) clearNotation()
+        updateStemButton()
         updateVisualPreview()
+    }
+
+    private fun updateStemButton() {
+        val eligible = fullscreen && hasNarration && !localMode && previewSurfaceActive &&
+            !destroyed && visibility == VISIBLE && isShown && windowVisibility == VISIBLE &&
+            recapSelection == null && readingSelection.visibleMode(fullscreen) == BooksReadingMode.NARRATION
+        stemButton.visibility = if (eligible) VISIBLE else GONE
+        stemButton.isSelected = stemEnabled
+        stemButton.setTextColor(if (stemEnabled) 0xffffce1b.toInt() else 0xffaaaaaa.toInt())
+        stemButton.contentDescription = if (stemEnabled) "STEM on, turn off" else "STEM off, turn on"
+    }
+
+    private fun setStemEnabled(enabled: Boolean) {
+        if (stemEnabled == enabled) return
+        stemEnabled = enabled
+        readingPrefs.edit().putBoolean("stem_enabled", enabled).apply()
+        if (!enabled) clearNotation()
+        updateStemButton()
+        refreshNotation()
     }
 
     private fun setIllustrationsEnabled(enabled: Boolean) {
@@ -921,6 +951,7 @@ internal class BooksReadAlong(
     }
 
     override fun onDetachedFromWindow() {
+        stemButton.visibility = GONE
         clearNotation()
         hideIllustrationsControls()
         visualPreview.clear()
@@ -987,7 +1018,7 @@ internal class BooksReadAlong(
         reload.isEnabled = pending == null
         updateReadingChrome()
         val text = if (hasNarration) document?.cueAt(state.positionMs)?.text ?: "…" else null
-        val notationEligible = !localMode && hasNarration && previewSurfaceActive && !destroyed &&
+        val notationEligible = stemEnabled && !localMode && hasNarration && previewSurfaceActive && !destroyed &&
             isShown && windowVisibility == VISIBLE && scroll.visibility == VISIBLE &&
             recapSelection == null && readingSelection.visibleMode(fullscreen) == BooksReadingMode.NARRATION
         val overlays = notationPanel.update(state, window?.notationSource?.takeIf { notationEligible }, books)
