@@ -67,7 +67,7 @@ internal class BooksNotationPanel(
     }
 
     private sealed class Result {
-        data class Loaded(val manifest: BooksNotationManifest?) : Result()
+        data class Loaded(val state: BooksNotationLoad) : Result()
         data class Decoded(val manifest: BooksNotationManifest, val key: String, val bitmap: Bitmap?) : Result()
     }
 
@@ -88,7 +88,7 @@ internal class BooksNotationPanel(
         if (manifest == null) {
             if (active.manifest != null) active.retireImages()
             if (job == null && SystemClock.elapsedRealtime() >= active.retryAt) {
-                submit(active) { Result.Loaded(active.remote().load(source)) }
+                submit(active) { Result.Loaded(active.remote().loadState(source)) }
             }
             return emptyList()
         }
@@ -151,11 +151,12 @@ internal class BooksNotationPanel(
         when (result) {
             is Result.Loaded -> {
                 active.retireImages()
-                val manifest = result.manifest
+                val manifest = result.state.manifest
                 if (manifest != null) {
                     active.cache.install(manifest)
                     active.manifest = active.cache.manifest()
-                } else active.retryAt = SystemClock.elapsedRealtime() + BooksNotationCache.LEASE_MS
+                } else active.retryAt = SystemClock.elapsedRealtime() +
+                    (if (result.state.pending) PENDING_RETRY_MS else BooksNotationCache.LEASE_MS)
             }
             is Result.Decoded -> {
                 if (active.cache.manifest() !== result.manifest || result.key !in active.targets) {
@@ -211,6 +212,7 @@ internal class BooksNotationPanel(
     }
 
     private companion object {
+        const val PENDING_RETRY_MS = 5_000L
         const val RETRY_MS = 15_000L
         const val MAX_BITMAP_BYTES = 512 * 300 * 4
     }

@@ -87,6 +87,29 @@ class RemoteBooksTranscriptTest {
     }
 
     @Test
+    fun notationSourceRequiresAdvertisedJobSupportForCpuModels() {
+        val caps = JSONObject(capabilities).put("job_notation_preview_api", true).toString()
+        val legacy = JSONObject(capabilities).put("notation_preview_api", true).toString()
+        for (name in listOf("tiny", "base", "small")) {
+            val profile = "faster-whisper-1.2.1-$name-int8-${"a".repeat(40)}-segments-v1:en"
+            val metadata = JSONObject(job.toString()).put("profile", profile).put("prepared", name != "tiny")
+            val source = requireNotNull(client(capabilityBody = caps, jobMetadata = metadata)
+                .load("book", playback, 301500, null, false).notationSource)
+            assertEquals(jobId, source.jobId)
+            assertEquals(profile, source.profile)
+            assertFalse(source.stagedEligible)
+            assertNull(client(capabilityBody = legacy, jobMetadata = metadata)
+                .load("book", playback, 301500, null, false).notationSource)
+        }
+        val heavy = JSONObject(job.toString()).put("prepared", true)
+            .put("profile", "faster-whisper-1.2.1-large-v3-fp16-${"a".repeat(40)}-beam5-segments-v1:auto")
+        val old = requireNotNull(client(capabilityBody = legacy, jobMetadata = heavy)
+            .load("book", playback, 301500, null, false).notationSource)
+        assertTrue(old.stagedEligible)
+        assertNull(old.jobId)
+    }
+
+    @Test
     fun summaryAvailabilityRequiresBothApiAndSupportedProvider() {
         val configured = JSONObject(capabilities).put("summary_api", true).put("summary_provider",
             JSONObject().put("configured", true).put("protocol", "openai-chat/v1").put("model", "test-model"))

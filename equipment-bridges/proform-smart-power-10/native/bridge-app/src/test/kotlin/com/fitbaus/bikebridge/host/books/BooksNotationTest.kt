@@ -291,4 +291,130 @@ class BooksNotationTest {
         current = false
         assertThrows(InterruptedIOException::class.java) { remote.load(source) }
     }
+    private val jobId = "9".repeat(64)
+
+    private fun localSource(model: String = "tiny"): BooksNotationSource {
+        val localProfile = if (model == "large-v3") profile
+            else "faster-whisper-1.2.1-$model-int8-${"a".repeat(40)}-segments-v1:auto"
+        return BooksNotationSource("home", "book", revision, localProfile, 3000, 0, 3000,
+            BooksTranscript(source.cues), jobId = jobId)
+    }
+
+    private fun localManifest(local: BooksNotationSource): JSONObject = manifest().apply {
+        remove("transcript_sha256")
+        put("schema", "fitbaus.job-notation-window/v1")
+        put("state", "local_preview")
+        put("job_id", jobId)
+        put("profile", local.profile)
+        put("window_sha256", local.windowSha256)
+        getJSONObject("policy").put("recognition", "explicit-notation-v9")
+            .put("narration", "explicit-narration-v10").put("latex", "explicit-ast-latex-v8")
+        getJSONArray("annotations").getJSONObject(0).put("annotation_index", 0)
+    }
+
+    private fun pending(local: BooksNotationSource): JSONObject = JSONObject()
+        .put("schema", "fitbaus.job-notation-window/v1").put("source_id", "home").put("item_id", "book")
+        .put("audio_revision", revision).put("window_start_ms", 0).put("window_end_ms", 3000)
+        .put("playback_qualified", false).put("state", "pending").put("available", false)
+        .put("job_id", jobId).put("duration_ms", 3000).put("profile", local.profile)
+        .put("window_sha256", local.windowSha256).put("cue_count", 3)
+
+    @Test
+    fun jobBoundManifestSupportsAllModelsAndDistinguishesPendingAndEmpty() {
+        for (model in listOf("tiny", "base", "small", "large-v3")) {
+            val local = localSource(model)
+            assertEquals(source.windowSha256, local.windowSha256)
+            val value = requireNotNull(BooksNotationManifest.parseLocal(localManifest(local).toString(), local))
+            assertTrue(value.local)
+            assertNull(value.transcriptSha256)
+            assertEquals("E equals", value.forCue(0).single().spans.first().sourceText)
+            assertNull(BooksNotationManifest.parseLocal(pending(local).toString(), local))
+            val empty = localManifest(local).put("available", false)
+                .put("annotations", JSONArray()).put("images", JSONArray())
+            assertTrue(requireNotNull(BooksNotationManifest.parseLocal(empty.toString(), local)).annotations.isEmpty())
+        }
+    }
+
+    @Test
+    fun rejectsWrongJobProfileDigestAndUnsupportedLocalPolicy() {
+        val local = localSource()
+        val changes: List<(JSONObject) -> Unit> = listOf(
+            { it.put("job_id", "0".repeat(64)) },
+            { it.put("window_sha256", "0".repeat(64)) },
+            { it.put("profile", profile) },
+            { it.put("transcript_sha256", "0".repeat(64)) },
+            { it.getJSONObject("policy").put("narration", "explicit-narration-v9") },
+            { it.getJSONArray("annotations").getJSONObject(0).put("annotation_index", 7) }
+        )
+        for (change in changes) assertThrows(IllegalArgumentException::class.java) {
+            BooksNotationManifest.parseLocal(localManifest(local).also(change).toString(), local)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BooksNotationManifest.parseLocal(pending(local).put("job_id", "0".repeat(64)).toString(), local)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BooksNotationManifest.parse(manifest().toString(), local)
+        }
+    }
+
+    @Test
+    fun stagedPrecedenceAndLocalImageRouteRemainBoundToManifestKind() {
+        val address = "http://192.168.1.20:13378"
+        val transcriber = TranscriberConnection("http://192.168.1.21:8765", "a".repeat(64))
+        val books = BooksConnection(address, "source-token")
+        val local = localSource("large-v3")
+        val stagedPath = "/v1/items/book/notation/$revision/0"
+        val localPath = "/v1/jobs/$jobId/notation/${local.windowSha256}"
+        val requests = mutableListOf<String>()
+        var staged = true
+        var ready = false
+        var localCapability: Any = true
+        val remote = RemoteBooksNotation(transcriber, books, BooksHttp { _, _ ->
+            BooksHttpResponse(200, JSONObject().put("api_version", 1).put("transcript_schema", "fitbaus.transcript/v1")
+                .put("job_api", true).put("source_configured", true).put("source_id", "home")
+                .put("source_url", address).put("transcription", true).put("engine_ready", true)
+                .put("max_window_ms", 300000).put("notation_preview_api", true)
+                .put("job_notation_preview_api", localCapability).toString())
+        }, BooksVisualHttp { url, headers, _, mime ->
+            assertEquals("Bearer ${transcriber.token}", headers["Authorization"])
+            assertEquals("source-token", headers["X-Audiobookshelf-Token"])
+            val path = url.removePrefix(transcriber.address)
+            requests.add(path)
+            if (mime == "image/png") {
+                assertTrue(path == "$stagedPath/$candidate/png/$hash" || path == "$localPath/$candidate/png/$hash")
+                BooksVisualResponse(200, mime, png)
+            } else {
+                val json = when (path) {
+                    stagedPath -> if (staged) manifest() else JSONObject()
+                        .put("schema", "fitbaus.notation-window/v1").put("source_id", "home").put("item_id", "book")
+                        .put("audio_revision", revision).put("window_start_ms", 0).put("window_end_ms", 3000)
+                        .put("playback_qualified", false).put("state", "unavailable").put("available", false)
+                    localPath -> if (ready) localManifest(local) else pending(local)
+                    else -> error("Unexpected notation path")
+                }
+                BooksVisualResponse(200, mime, json.toString().toByteArray(Charsets.UTF_8))
+            }
+        }, current = { true })
+        val old = requireNotNull(remote.loadState(local).manifest)
+        assertFalse(old.local)
+        assertEquals(listOf(stagedPath), requests)
+        staged = false
+        requests.clear()
+        val waiting = remote.loadState(local)
+        assertTrue(waiting.pending)
+        assertNull(waiting.manifest)
+        assertEquals(listOf(stagedPath, localPath), requests)
+        ready = true
+        val value = requireNotNull(remote.loadState(local).manifest)
+        assertTrue(value.local)
+        assertArrayEquals(png, remote.fetch(value, hash))
+        assertEquals("$localPath/$candidate/png/$hash", requests.last())
+        assertArrayEquals(png, remote.fetch(old, hash))
+        assertEquals("$stagedPath/$candidate/png/$hash", requests.last())
+        localCapability = "true"
+        val unavailable = remote.loadState(local)
+        assertFalse(unavailable.pending)
+        assertNull(unavailable.manifest)
+    }
+
 }
