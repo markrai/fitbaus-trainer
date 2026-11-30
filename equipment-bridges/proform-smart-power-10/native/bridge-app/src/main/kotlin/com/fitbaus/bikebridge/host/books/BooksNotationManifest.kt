@@ -13,14 +13,18 @@ internal class BooksNotationSource(
     val startMs: Long,
     val endMs: Long,
     transcript: BooksTranscript,
+    val jobId: String? = null,
 ) {
     val cues: List<BooksCue> = Collections.unmodifiableList(transcript.overlappingCues(startMs, endMs))
     val windowSha256: String
+    val stagedEligible = BooksNarrationModel.fromProfile(profile, true) == BooksNarrationModel.LARGE_V3
 
     init {
         require(BooksIdentifier.isValid(sourceId) && BooksIdentifier.isValid(itemId))
         require(BooksVisualManifest.DIGEST.matches(revision))
-        require(BooksNarrationModel.fromProfile(profile, true) == BooksNarrationModel.LARGE_V3)
+        require(jobId == null || BooksVisualManifest.DIGEST.matches(jobId))
+        require(stagedEligible || (jobId != null && BooksNarrationModel.fromProfile(profile, true) in
+            setOf(BooksNarrationModel.TINY, BooksNarrationModel.BASE, BooksNarrationModel.SMALL)))
         require(durationMs in 1..360_000_000L && startMs in 0 until durationMs &&
             startMs % RemoteBooksTranscript.WINDOW_MS == 0L &&
             endMs == minOf(startMs + RemoteBooksTranscript.WINDOW_MS, durationMs))
@@ -80,9 +84,10 @@ internal data class BooksNotationAnnotation(val index: Int, val pngSha256: Strin
 internal class BooksNotationManifest private constructor(
     val source: BooksNotationSource,
     val candidateId: String,
-    val transcriptSha256: String,
+    val transcriptSha256: String?,
     val annotations: List<BooksNotationAnnotation>,
     val images: Map<String, BooksVisualImage>,
+    val local: Boolean,
 ) {
     fun forCue(cueIndex: Int): List<BooksNotationAnnotation> =
         annotations.filter { annotation -> annotation.spans.any { it.cueIndex == cueIndex } }
@@ -105,22 +110,45 @@ internal class BooksNotationManifest private constructor(
             (json.get(key) as? String ?: throw IllegalArgumentException("Invalid notation digest"))
                 .also { require(BooksVisualManifest.DIGEST.matches(it)) }
 
-        fun parse(body: String, source: BooksNotationSource): BooksNotationManifest? {
+        fun parse(body: String, source: BooksNotationSource): BooksNotationManifest? =
+            parseManifest(body, source, local = false)
+
+        fun parseLocal(body: String, source: BooksNotationSource): BooksNotationManifest? =
+            parseManifest(body, source, local = true)
+
+        private fun parseManifest(body: String, source: BooksNotationSource, local: Boolean): BooksNotationManifest? {
             require(body.length <= MAX_BYTES)
             val json = JSONObject(body)
-            require(json.opt("schema") == "fitbaus.notation-window/v1" &&
+            require(if (local) source.jobId != null else source.stagedEligible)
+            val schema = if (local) "fitbaus.job-notation-window/v1" else "fitbaus.notation-window/v1"
+            require(json.opt("schema") == schema &&
                 json.opt("source_id") == source.sourceId && json.opt("item_id") == source.itemId &&
                 json.opt("audio_revision") == source.revision && json.opt("playback_qualified") == false &&
                 number(json, "window_start_ms", 0, source.durationMs - 1) == source.startMs &&
                 number(json, "window_end_ms", 1, source.durationMs) == source.endMs)
             val common = "schema source_id item_id audio_revision window_start_ms window_end_ms playback_qualified state available"
-            if (json.opt("state") == "unavailable") {
-                keys(json, common)
-                require(json.opt("available") == false)
-                return null
+            val provenance = "duration_ms profile window_sha256 cue_count"
+            if (local) {
+                require(json.opt("job_id") == source.jobId && json.opt("profile") == source.profile &&
+                    number(json, "duration_ms", 1, 360_000_000L) == source.durationMs &&
+                    digest(json, "window_sha256") == source.windowSha256 &&
+                    number(json, "cue_count", 0, 5000) == source.cues.size.toLong())
+                if (json.opt("state") == "pending") {
+                    keys(json, "$common job_id $provenance")
+                    require(json.opt("available") == false)
+                    return null
+                }
+                keys(json, "$common job_id $provenance candidate_id policy render_qualified edition_verified annotations images")
+            } else {
+                if (json.opt("state") == "unavailable") {
+                    keys(json, common)
+                    require(json.opt("available") == false)
+                    return null
+                }
+                keys(json, "$common candidate_id $provenance transcript_sha256 policy render_qualified edition_verified annotations images")
             }
-            keys(json, "$common candidate_id duration_ms profile transcript_sha256 window_sha256 cue_count policy render_qualified edition_verified annotations images")
-            require(json.opt("state") == "staged_preview" && json.opt("render_qualified") == false &&
+            val state = if (local) "local_preview" else "staged_preview"
+            require(json.opt("state") == state && json.opt("render_qualified") == false &&
                 json.opt("edition_verified") == false && json.opt("profile") == source.profile &&
                 number(json, "duration_ms", 1, 360_000_000L) == source.durationMs &&
                 digest(json, "window_sha256") == source.windowSha256 &&
@@ -149,6 +177,7 @@ internal class BooksNotationManifest private constructor(
                 policy.opt("narration") == "explicit-narration-v10" && policy.opt("latex") == "explicit-ast-latex-v8"
             require((policy.opt("latex") == "explicit-ast-latex-v1" && (legacyPolicy || namedSymbolPolicy)) ||
                 expandedPolicy || numericPolicy || completenessPolicy || scopePolicy || functionPolicy || calculusPolicy || precisionPolicy || boundedAdditionsPolicy)
+            require(!local || boundedAdditionsPolicy)
             val rules = setOf("literal_expression", "mass_energy_recitation") +
                 if (namedSymbolPolicy || expandedPolicy || numericPolicy || completenessPolicy || scopePolicy ||
                     functionPolicy || calculusPolicy || precisionPolicy || boundedAdditionsPolicy) {
@@ -162,7 +191,8 @@ internal class BooksNotationManifest private constructor(
             val images = linkedMapOf<String, BooksVisualImage>()
             val imageRows = json.getJSONArray("images")
             val rows = json.getJSONArray("annotations")
-            require(imageRows.length() <= MAX_COUNT && rows.length() <= MAX_COUNT &&
+            val countLimit = if (local) 128 else MAX_COUNT
+            require(imageRows.length() <= countLimit && rows.length() <= countLimit &&
                 json.opt("available") == (rows.length() > 0))
             var previousDigest = ""
             var total = 0L
@@ -189,7 +219,7 @@ internal class BooksNotationManifest private constructor(
                 keys(row, "annotation_index start_ms end_ms spans png_sha256 rule")
                 val index = number(row, "annotation_index", 0, (MAX_COUNT - 1).toLong()).toInt()
                 val key = digest(row, "png_sha256")
-                require(index > previousIndex && key in images &&
+                require(index > previousIndex && (!local || index == i) && key in images &&
                     row.opt("rule") in rules)
                 previousIndex = index
                 references.add(key)
@@ -231,8 +261,9 @@ internal class BooksNotationManifest private constructor(
                 annotations.add(BooksNotationAnnotation(index, key, start, end, Collections.unmodifiableList(spans)))
             }
             require(references == images.keys)
-            return BooksNotationManifest(source, digest(json, "candidate_id"), digest(json, "transcript_sha256"),
-                Collections.unmodifiableList(annotations), Collections.unmodifiableMap(images))
+            return BooksNotationManifest(source, digest(json, "candidate_id"),
+                if (local) null else digest(json, "transcript_sha256"),
+                Collections.unmodifiableList(annotations), Collections.unmodifiableMap(images), local)
         }
     }
 }

@@ -120,9 +120,13 @@ internal class RemoteBooksTranscript(
         val transcript = BooksTranscript(cues, allowEmpty = true)
         val profile = job.opt("profile") as? String
         val model = BooksNarrationModel.fromProfile(profile, job.opt("prepared") == true)
-        val notation = if (capabilities.notationPreviewApi && model == BooksNarrationModel.LARGE_V3 && profile != null) {
+        val stagedNotation = capabilities.notationPreviewApi && model == BooksNarrationModel.LARGE_V3
+        val jobNotation = capabilities.jobNotationPreviewApi && model in setOf(
+            BooksNarrationModel.TINY, BooksNarrationModel.BASE, BooksNarrationModel.SMALL, BooksNarrationModel.LARGE_V3)
+        val notation = if ((stagedNotation || jobNotation) && profile != null) {
             try {
-                BooksNotationSource(sourceId, itemId, revision, profile, duration, start, end, transcript)
+                BooksNotationSource(sourceId, itemId, revision, profile, duration, start, end, transcript,
+                    jobId = jobId.takeIf { jobNotation })
             } catch (_: IllegalArgumentException) {
                 null
             }
