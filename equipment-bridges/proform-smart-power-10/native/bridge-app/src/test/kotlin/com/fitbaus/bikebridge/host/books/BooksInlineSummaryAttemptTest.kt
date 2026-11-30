@@ -138,8 +138,11 @@ class BooksInlineSummaryAttemptTest {
         assertTrue(actions.contains("stemButton.setOnClickListener { setStemEnabled(!stemEnabled) }"))
         val toggle = source.substringAfter("private fun setStemEnabled(enabled: Boolean) {")
             .substringBefore("private fun setIllustrationsEnabled")
-        assertTrue(toggle.contains("readingPrefs.edit().putBoolean(\"stem_enabled\", enabled).apply()"))
-        assertTrue(toggle.indexOf("stemEnabled = enabled") < toggle.indexOf("if (!enabled) clearNotation()"))
+        assertTrue(source.contains("private val stemEnabled: Boolean get() = stemSelection.enabled"))
+        assertTrue(toggle.contains("!connectionCurrent(connection)"))
+        val choice = toggle.indexOf("!stemSelection.choose(enabled)")
+        assertTrue(choice >= 0 && choice < toggle.indexOf("if (!enabled) clearNotation()"))
+        assertFalse(source.contains("putBoolean(\"stem_enabled\""))
         assertTrue(toggle.contains("refreshNotation()"))
         assertFalse(toggle.contains("visualPreview"))
         assertFalse(toggle.contains("previewEnabled"))
@@ -156,6 +159,10 @@ class BooksInlineSummaryAttemptTest {
         assertFalse(chrome.contains("&& stemEnabled"))
         val close = source.substringAfter("fun close() {").substringBefore("override fun onDetachedFromWindow()")
         assertFalse(close.contains("stemEnabled ="))
+        assertTrue(close.contains("stemSelection.close()"))
+        val open = source.substringAfter("fun open(next: BooksTranscriptRequest").substringBefore("fun close()")
+        val restore = open.indexOf("stemSelection.open(BooksStemPreferenceKey.forBook(")
+        assertTrue(restore >= 0 && restore < open.indexOf("render(state)"))
     }
 
 }
