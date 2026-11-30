@@ -210,4 +210,22 @@ class RemoteBooksTranscriptTest {
             RemoteBooksTranscript(paired, BooksConnection("https://books.example", "source-token"))
         }
     }
+
+    @Test
+    fun relevanceAvailabilityRequiresNegotiatedCapabilityAndExactJobBoundNotationSource() {
+        val metadata = JSONObject(job.toString()).put("profile",
+            "faster-whisper-1.2.1-tiny-int8-${"a".repeat(40)}-segments-v1:en")
+        val supported = JSONObject(capabilities).put("job_notation_preview_api", true).put("stem_relevance_api", true)
+        assertTrue(client(capabilityBody = supported.toString(), jobMetadata = metadata)
+            .load("book", playback, 301500, null, false).stemRelevanceAvailable)
+        for (caps in listOf(JSONObject(supported.toString()).put("stem_relevance_api", false),
+            JSONObject(supported.toString()).put("job_notation_preview_api", false),
+            JSONObject(supported.toString()).put("stem_relevance_api", "true"))) {
+            assertFalse(client(capabilityBody = caps.toString(), jobMetadata = metadata)
+                .load("book", playback, 301500, null, false).stemRelevanceAvailable)
+        }
+        assertFalse(client(capabilityBody = supported.toString(), jobMetadata = JSONObject(job.toString()))
+            .load("book", playback, 301500, null, false).stemRelevanceAvailable)
+    }
+
 }

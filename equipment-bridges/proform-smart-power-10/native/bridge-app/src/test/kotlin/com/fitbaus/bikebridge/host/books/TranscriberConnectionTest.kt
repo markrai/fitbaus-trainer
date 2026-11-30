@@ -120,4 +120,16 @@ class TranscriberConnectionTest {
         assertThrows(IllegalArgumentException::class.java) { TranscriberConnection("https://host", "short") }
         assertThrows(IllegalArgumentException::class.java) { TranscriberConnection("https://host", token + "\n") }
     }
+
+    @Test
+    fun stemRelevanceCapabilityRequiresExplicitBoolean() {
+        for (value in listOf(true, false, "true", 1, JSONObject.NULL)) {
+            val caps = connection.test(BooksHttp { _, _ ->
+                BooksHttpResponse(200, JSONObject(response).put("stem_relevance_api", value).toString())
+            })
+            assertEquals(value == true, caps.stemRelevanceApi)
+        }
+        assertFalse(connection.test(BooksHttp { _, _ -> BooksHttpResponse(200, response) }).stemRelevanceApi)
+    }
+
 }

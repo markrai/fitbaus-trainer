@@ -74,4 +74,58 @@ class BooksStemPreferencesTest {
         assertEquals(BooksStemPreference.AUTO, selection.preference)
         assertFalse(selection.enabled)
     }
+
+    @Test
+    fun recommendationResolvesOnlyOnceAndIsNeverPersistedAsManualChoice() {
+        val saved = mutableMapOf<String, String>()
+        for (legacy in listOf(true, false)) {
+            val selection = BooksStemSelection(legacy, saved::get) { k, v -> saved[k] = v }
+            for ((recommendation, enabled) in listOf(
+                BooksStemRelevance.HIGH to true,
+                BooksStemRelevance.VERY_LOW to false,
+                BooksStemRelevance.UNCERTAIN to legacy,
+                null to legacy,
+            )) {
+                selection.open(key("first"))
+                assertTrue(selection.needsInitialRecommendation)
+                selection.resolveInitial(recommendation)
+                assertEquals(enabled, selection.enabled)
+                assertFalse(selection.needsInitialRecommendation)
+                assertEquals(BooksStemPreference.AUTO, selection.preference)
+                selection.resolveInitial(if (enabled) BooksStemRelevance.VERY_LOW else BooksStemRelevance.HIGH)
+                assertEquals(enabled, selection.enabled)
+                assertTrue(saved.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun manualChoiceBeforeOrAfterRecommendationAlwaysWins() {
+        val saved = mutableMapOf<String, String>()
+        val selection = BooksStemSelection(true, saved::get) { k, v -> saved[k] = v }
+        selection.open(key("first"))
+        selection.choose(false)
+        selection.resolveInitial(BooksStemRelevance.HIGH)
+        assertFalse(selection.enabled)
+        assertFalse(selection.needsInitialRecommendation)
+        selection.open(key("second"))
+        selection.resolveInitial(BooksStemRelevance.VERY_LOW)
+        assertFalse(selection.enabled)
+        selection.choose(true)
+        selection.resolveInitial(BooksStemRelevance.VERY_LOW)
+        assertTrue(selection.enabled)
+        selection.close()
+        selection.resolveInitial(BooksStemRelevance.VERY_LOW)
+        assertTrue(selection.enabled)
+        selection.open(key("first"))
+        assertFalse(selection.enabled)
+        assertFalse(selection.needsInitialRecommendation)
+        selection.open(key("second"))
+        assertTrue(selection.enabled)
+        assertFalse(selection.needsInitialRecommendation)
+        selection.open(key("third"))
+        assertTrue(selection.needsInitialRecommendation)
+        assertTrue(selection.enabled)
+    }
+
 }

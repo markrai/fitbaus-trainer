@@ -165,4 +165,23 @@ class BooksInlineSummaryAttemptTest {
         assertTrue(restore >= 0 && restore < open.indexOf("render(state)"))
     }
 
+
+    @Test
+    fun automaticStemDecisionIsBoundToInitialCurrentNarrationAndNeverRetriedAfterPresentation() {
+        val source = File("src/main/kotlin/com/fitbaus/bikebridge/host/books/BooksReadAlong.kt").readText()
+        val load = source.substringAfter("private fun load(target: ReadAlongWindowRequest)")
+            .substringBefore("private fun label")
+        assertTrue(load.contains("val initialStem = stemSelection.needsInitialRecommendation"))
+        assertTrue(load.contains("if (initialStem && remote.stemRelevanceAvailable)"))
+        assertTrue(load.contains("currentState.session === session"))
+        assertTrue(load.contains("currentState.seekGeneration == seek"))
+        assertTrue(load.contains("books === connection"))
+        assertTrue(load.contains("loaded.pairedSnapshot?.isCurrent() == true"))
+        assertTrue(load.contains("windows.current(currentState.positionMs, session.durationMs) === remote"))
+        val resolve = load.indexOf("stemSelection.resolveInitial(loaded.stemRecommendation)")
+        assertTrue(resolve >= 0 && resolve < load.lastIndexOf("render(currentState)"))
+        val render = source.substringAfter("fun render(state: BooksPlayerState)").substringBefore("private fun reloadCurrent()")
+        assertTrue(render.indexOf("if (hasNarration) stemSelection.resolveInitial(null)") in 0 until render.indexOf("updateReadingChrome()"))
+    }
+
 }
