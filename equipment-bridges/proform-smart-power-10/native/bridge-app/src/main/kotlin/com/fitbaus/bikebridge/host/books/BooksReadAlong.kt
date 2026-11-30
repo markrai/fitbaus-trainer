@@ -103,7 +103,12 @@ internal class BooksReadAlong(
     private var narrationPresentation = BooksNarrationPresentation.COVER
     private val readingPrefs = context.applicationContext.getSharedPreferences("fitbaus_books_read_along", Context.MODE_PRIVATE)
     private var previewEnabled = readingPrefs.getBoolean("illustrations_enabled", true)
-    private var stemEnabled = readingPrefs.getBoolean("stem_enabled", true)
+    private val stemSelection = BooksStemSelection(
+        legacyDefault = readingPrefs.getBoolean("stem_enabled", true),
+        read = { readingPrefs.getString(it, null) },
+        write = { key, value -> readingPrefs.edit().putString(key, value).apply() },
+    )
+    private val stemEnabled: Boolean get() = stemSelection.enabled
     private var visualPreferences = BooksVisualPreferences(
         mode = BooksVisualMode.fromKey(readingPrefs.getString("illustrations_mode", null)),
         size = BooksVisualPreset.fromKey(readingPrefs.getString("illustrations_size", null)),
@@ -453,9 +458,9 @@ internal class BooksReadAlong(
     }
 
     private fun setStemEnabled(enabled: Boolean) {
-        if (stemEnabled == enabled) return
-        stemEnabled = enabled
-        readingPrefs.edit().putBoolean("stem_enabled", enabled).apply()
+        val connection = books ?: return
+        if (request == null || !connectionCurrent(connection) || stemButton.visibility != VISIBLE) return
+        if (stemEnabled == enabled || !stemSelection.choose(enabled)) return
         if (!enabled) clearNotation()
         updateStemButton()
         refreshNotation()
@@ -914,6 +919,7 @@ internal class BooksReadAlong(
         close()
         request = next
         books = connection
+        stemSelection.open(BooksStemPreferenceKey.forBook(connection.address, connection.preferenceScope, next.itemId))
         currentState = state
         visibility = VISIBLE
         render(state)
@@ -931,6 +937,7 @@ internal class BooksReadAlong(
         pending = null
         request = null
         books = null
+        stemSelection.close()
         windows.clear()
         sectionPlans.clear()
         localMode = false

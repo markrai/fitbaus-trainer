@@ -19,16 +19,28 @@ internal class BooksConnectionStore(context: Context) {
         if (cachedEnvelope == envelope) cached?.let { return@synchronized it }
         val json = JSONObject(credentialsEnvelope.decrypt(envelope))
         val refresh = if (json.isNull("refreshToken")) null else json.getString("refreshToken")
-        val connection = BooksConnection(json.getString("address"), BooksCredentials(json.getString("token"), refresh))
-        bind(connection, envelope)
+        val accountId = json.opt("accountId") as? String
+        val credentials = BooksCredentials(json.getString("token"), refresh, accountId)
+        val scope = json.opt("preferenceScope") as? String
+        val address = json.getString("address")
+        val connection = if (scope == null) BooksConnection(address, credentials)
+            else BooksConnection(address, credentials, scope)
+        val stored = if (scope == null) {
+            val replacement = prepare(connection)
+            check(prefs.edit().putString(RECORD, replacement).commit())
+            replacement
+        } else envelope
+        bind(connection, stored)
         connection
     }
 
-    fun prepare(connection: BooksConnection): String = prepare(connection.address, connection.session.credentials())
+    fun prepare(connection: BooksConnection): String = prepare(connection, connection.session.credentials())
 
-    private fun prepare(address: String, credentials: BooksCredentials): String {
-        val clear = JSONObject().put("address", address).put("token", credentials.accessToken)
-            .put("refreshToken", credentials.refreshToken ?: JSONObject.NULL).toString()
+    private fun prepare(connection: BooksConnection, credentials: BooksCredentials): String {
+        val clear = JSONObject().put("address", connection.address).put("token", credentials.accessToken)
+            .put("refreshToken", credentials.refreshToken ?: JSONObject.NULL)
+            .put("accountId", credentials.accountId ?: JSONObject.NULL)
+            .put("preferenceScope", connection.preferenceScope).toString()
         return credentialsEnvelope.encrypt(clear)
     }
 
@@ -42,7 +54,7 @@ internal class BooksConnectionStore(context: Context) {
         cachedEnvelope = envelope
         var expected = envelope
         connection.session.onRefresh { credentials ->
-            val replacement = prepare(connection.address, credentials)
+            val replacement = prepare(connection, credentials)
             synchronized(LOCK) {
                 check(prefs.getString(RECORD, null) == expected)
                 check(prefs.edit().putString(RECORD, replacement).commit())
