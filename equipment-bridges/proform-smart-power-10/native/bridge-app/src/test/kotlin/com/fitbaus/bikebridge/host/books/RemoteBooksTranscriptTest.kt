@@ -228,4 +228,112 @@ class RemoteBooksTranscriptTest {
             .load("book", playback, 301500, null, false).stemRelevanceAvailable)
     }
 
+
+    private val superiorId = "d".repeat(64)
+    private val superiorProfile = "faster-whisper-1.2.1-large-v3-fp16-${"a".repeat(40)}-beam5-segments-v1:auto"
+
+    private fun superiorJob(): JSONObject = JSONObject(job.toString()).put("job_id", superiorId)
+        .put("state", "ready").put("prepared", true).put("profile", superiorProfile)
+
+    private fun supersedingClient(
+        conflictAtResult: Boolean,
+        replacement: JSONObject = superiorJob(),
+        conflict: String = """{"error":"superior_transcript_available"}""",
+        requests: MutableList<String> = mutableListOf(),
+        repeatConflict: Boolean = false,
+    ): RemoteBooksTranscript {
+        var submissions = 0
+        return RemoteBooksTranscript(paired, books, TranscriberHttp { url, _, body ->
+            val path = url.removePrefix(paired.address)
+            requests.add(path)
+            when (path) {
+                "/v1/capabilities" -> BooksHttpResponse(200,
+                    JSONObject(capabilities).put("job_notation_preview_api", true).toString())
+                "/v1/items/book/manifest" -> BooksHttpResponse(200, manifest.toString())
+                "/v1/jobs" -> {
+                    val sent = JSONObject(requireNotNull(body))
+                    assertEquals(identity.getString("source_id"), sent.getString("source_id"))
+                    assertEquals("book", sent.getString("item_id"))
+                    assertEquals(revision, sent.getString("audio_revision"))
+                    assertEquals(300000L, sent.getLong("start_ms"))
+                    assertEquals(600000L, sent.getLong("end_ms"))
+                    assertEquals(submissions == 0, sent.getBoolean("retry"))
+                    submissions++
+                    if (submissions == 1) {
+                        BooksHttpResponse(202, JSONObject(job.toString())
+                            .put("state", if (conflictAtResult) "ready" else "running").toString())
+                    } else BooksHttpResponse(200, replacement.toString())
+                }
+                "/v1/jobs/$jobId", "/v1/jobs/$jobId/transcript" -> BooksHttpResponse(409, conflict)
+                "/v1/jobs/$superiorId/transcript" -> if (repeatConflict) BooksHttpResponse(409, conflict)
+                    else BooksHttpResponse(200, JSONObject(result.toString()).put("cues",
+                        org.json.JSONArray().put(JSONObject().put("start_ms", 301000)
+                            .put("end_ms", 303000).put("text", "Superior narration"))).toString())
+                else -> error("Unexpected request: $path")
+            }
+        }, pause = {})
+    }
+
+    @Test
+    fun supersessionDuringPollingOrResultRetrievalReacquiresExactWindowWithoutRetryingOldModel() {
+        for (conflictAtResult in listOf(false, true)) {
+            val requests = mutableListOf<String>()
+            val window = supersedingClient(conflictAtResult, requests = requests)
+                .load("book", playback, 301500, revision, true)
+            assertEquals("Superior narration", window.transcript.cueAt(301500)?.text)
+            assertEquals(BooksNarrationModel.LARGE_V3, window.narrationModel)
+            assertEquals(superiorId, window.notationSource?.jobId)
+            assertEquals(superiorProfile, window.notationSource?.profile)
+            assertEquals(2, requests.count { it == "/v1/jobs" })
+            assertEquals(1, requests.count { it == if (conflictAtResult)
+                "/v1/jobs/$jobId/transcript" else "/v1/jobs/$jobId" })
+        }
+    }
+
+    @Test
+    fun supersessionRejectsUnreadyMismatchedOrPreviouslySeenReplacement() {
+        for (invalid in listOf(
+            superiorJob().put("prepared", "true"),
+            superiorJob().put("prepared", false),
+            superiorJob().put("state", "queued"),
+            superiorJob().put("source_id", "other"),
+            superiorJob().put("item_id", "other"),
+            superiorJob().put("audio_revision", "f".repeat(64)),
+            superiorJob().put("start_ms", 300001),
+            superiorJob().put("end_ms", 599999),
+            superiorJob().put("job_id", jobId),
+            superiorJob().put("job_id", "invalid")
+        )) {
+            val requests = mutableListOf<String>()
+            assertThrows(IllegalArgumentException::class.java) {
+                supersedingClient(true, invalid, requests = requests).load("book", playback, 301500, revision, true)
+            }
+            assertFalse(requests.contains("/v1/jobs/$superiorId/transcript"))
+        }
+    }
+
+    @Test
+    fun unrelatedOrMalformedConflictsNeverTriggerSupersessionRecovery() {
+        for (body in listOf("""{"error":"stale_revision"}""", """{"error":"profile_changed"}""",
+            """{"error":"job_not_ready"}""", """{"error":true}""", "", "invalid")) {
+            val requests = mutableListOf<String>()
+            assertThrows(IOException::class.java) {
+                supersedingClient(true, conflict = body, requests = requests)
+                    .load("book", playback, 301500, revision, true)
+            }
+            assertEquals(1, requests.count { it == "/v1/jobs" })
+        }
+    }
+
+    @Test
+    fun repeatedConflictCannotCycleBackToPreviouslySeenPreparedId() {
+        val requests = mutableListOf<String>()
+        assertThrows(IllegalArgumentException::class.java) {
+            supersedingClient(true, requests = requests, repeatConflict = true)
+                .load("book", playback, 301500, revision, true)
+        }
+        assertEquals(3, requests.count { it == "/v1/jobs" })
+        assertEquals(1, requests.count { it == "/v1/jobs/$superiorId/transcript" })
+    }
+
 }
