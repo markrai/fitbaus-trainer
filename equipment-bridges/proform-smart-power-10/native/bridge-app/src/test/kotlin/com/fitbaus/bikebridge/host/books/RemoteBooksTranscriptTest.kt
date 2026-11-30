@@ -336,4 +336,30 @@ class RemoteBooksTranscriptTest {
         assertEquals(1, requests.count { it == "/v1/jobs/$superiorId/transcript" })
     }
 
+    @Test
+    fun distinctSupersessionsShareFiniteRecoveryBudget() {
+        val ids = listOf(jobId, "d".repeat(64), "e".repeat(64), "f".repeat(64))
+        var submissions = 0
+        var reads = 0
+        val client = RemoteBooksTranscript(paired, books, TranscriberHttp { url, _, body ->
+            when {
+                url.endsWith("/v1/capabilities") -> BooksHttpResponse(200, capabilities)
+                url.endsWith("/manifest") -> BooksHttpResponse(200, manifest.toString())
+                url.endsWith("/v1/jobs") -> {
+                    assertEquals(false, JSONObject(requireNotNull(body)).getBoolean("retry"))
+                    val id = ids[submissions++]
+                    BooksHttpResponse(200, superiorJob().put("job_id", id).toString())
+                }
+                url.endsWith("/transcript") -> {
+                    reads++
+                    BooksHttpResponse(409, """{"error":"superior_transcript_available"}""")
+                }
+                else -> error("Unexpected request: $url")
+            }
+        }, pause = {})
+        assertThrows(IOException::class.java) { client.load("book", playback, 301500, revision, false) }
+        assertEquals(4, submissions)
+        assertEquals(4, reads)
+    }
+
 }
