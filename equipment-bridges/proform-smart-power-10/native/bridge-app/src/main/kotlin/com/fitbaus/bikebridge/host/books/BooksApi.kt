@@ -136,6 +136,7 @@ internal class BooksUrlConnectionHttp(
     private val openConnection: (String) -> HttpURLConnection = { BooksServer.openConnection(it) },
     private val readErrorBody: Boolean = false,
     private val maxResponseBytes: Int = MAX_RESPONSE_BYTES,
+    private val connectTimeoutMs: Int = 10_000,
 ) : BooksHttp, BooksAuthHttp {
     override fun get(url: String, token: String): BooksHttpResponse =
         request(url, "GET", mapOf("Authorization" to "Bearer $token"), null)
@@ -150,7 +151,7 @@ internal class BooksUrlConnectionHttp(
         val connection = openConnection(url)
         try {
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = 10_000
+            connection.connectTimeout = connectTimeoutMs
             connection.readTimeout = readTimeoutMs
             connection.requestMethod = method
             connection.setRequestProperty("Accept", "application/json")
