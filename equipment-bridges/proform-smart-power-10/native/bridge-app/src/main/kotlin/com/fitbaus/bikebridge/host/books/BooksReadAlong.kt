@@ -42,7 +42,12 @@ internal class BooksReadAlong(
     private var books: BooksConnection? = null
     private val windows = ReadAlongWindowBuffer()
     private var localMode = false
-    private data class Loaded(val local: BooksTranscriptLoad?, val remote: RemoteBooksWindow?)
+    private data class Loaded(
+        val local: BooksTranscriptLoad?,
+        val remote: RemoteBooksWindow?,
+        val stemRecommendation: BooksStemRelevance? = null,
+        val pairedSnapshot: TranscriberConnectionStore.RecordSnapshot? = null,
+    )
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -1011,6 +1016,7 @@ internal class BooksReadAlong(
         val presentation = BooksNarrationPresentation.resolve(document != null, ready, localMode, failed)
         narrationPresentation = presentation
         hasNarration = presentation == BooksNarrationPresentation.NARRATION
+        if (hasNarration) stemSelection.resolveInitial(null)
         previewAvailable = hasNarration && !localMode && window?.visualPreviewAvailable == true
         val model = if (localMode) BooksNarrationModel.LOCAL else window?.narrationModel ?: BooksNarrationModel.UNKNOWN
         val modelLabel = if (hasNarration) model.label else ""
@@ -1062,18 +1068,29 @@ internal class BooksReadAlong(
         val session = currentState.session ?: return
         if (destroyed || currentState.failed) return
         val revision = windows.revision
+        val initialStem = stemSelection.needsInitialRecommendation
+        val seek = currentState.seekGeneration
         pending?.cancel(true)
         val ticket = ++generation
         windows.begin(target)
         pending = worker.submit {
             val result = runCatching {
-                val paired = transcriberStore.load()
+                val pairedSnapshot = transcriberStore.snapshot()
+                val paired = pairedSnapshot?.connection()
                 if (paired == null) {
                     check(revision == null)
                     Loaded(source.load(key), null)
                 } else {
-                    Loaded(null, RemoteBooksTranscript(paired, connection).load(
-                        key.itemId, session, target.startMs, revision, target.retry))
+                    val remote = RemoteBooksTranscript(paired, connection).load(
+                        key.itemId, session, target.startMs, revision, target.retry)
+                    val recommendation = if (initialStem && remote.stemRelevanceAvailable) {
+                        runCatching {
+                            RemoteBooksStemRelevance(paired, connection, current = {
+                                pairedSnapshot?.isCurrent() == true && connectionCurrent(connection)
+                            }).load(remote)
+                        }.getOrNull()
+                    } else null
+                    Loaded(null, remote, recommendation, pairedSnapshot)
                 }
             }
             main.post {
@@ -1084,6 +1101,13 @@ internal class BooksReadAlong(
                             val remote = loaded.remote
                             if (remote != null) {
                                 windows.complete(remote, currentState.positionMs, session.durationMs)
+                                if (stemSelection.needsInitialRecommendation && currentState.session === session &&
+                                    currentState.seekGeneration == seek && books === connection &&
+                                    connectionCurrent(connection) && loaded.pairedSnapshot?.isCurrent() == true &&
+                                    RemoteBooksTranscript.windowStart(livePosition(), session.durationMs) == remote.startMs &&
+                                    windows.current(currentState.positionMs, session.durationMs) === remote) {
+                                    stemSelection.resolveInitial(loaded.stemRecommendation)
+                                }
                             } else {
                                 windows.clear()
                                 localMode = true

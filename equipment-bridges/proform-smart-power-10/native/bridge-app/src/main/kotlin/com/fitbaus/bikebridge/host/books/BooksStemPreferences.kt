@@ -44,12 +44,21 @@ internal class BooksStemSelection(
     private val write: (String, String) -> Unit,
 ) {
     private var activeKey: String? = null
+    private var initialResolved = false
+    private var recommendation: BooksStemRelevance? = null
+
+    val needsInitialRecommendation: Boolean
+        get() = activeKey != null && preference == BooksStemPreference.AUTO && !initialResolved
     var preference = BooksStemPreference.AUTO
         private set
 
     val enabled: Boolean
         get() = when (preference) {
-            BooksStemPreference.AUTO -> legacyDefault
+            BooksStemPreference.AUTO -> when (recommendation) {
+                BooksStemRelevance.HIGH -> true
+                BooksStemRelevance.VERY_LOW -> false
+                else -> legacyDefault
+            }
             BooksStemPreference.FORCE_ON -> true
             BooksStemPreference.FORCE_OFF -> false
         }
@@ -57,6 +66,14 @@ internal class BooksStemSelection(
     fun open(key: String) {
         preference = BooksStemPreference.fromKey(read(key))
         activeKey = key
+        initialResolved = false
+        recommendation = null
+    }
+
+    fun resolveInitial(value: BooksStemRelevance?) {
+        if (!needsInitialRecommendation) return
+        initialResolved = true
+        recommendation = value
     }
 
     fun choose(enabled: Boolean): Boolean {
@@ -64,11 +81,15 @@ internal class BooksStemSelection(
         val next = if (enabled) BooksStemPreference.FORCE_ON else BooksStemPreference.FORCE_OFF
         write(key, next.key)
         preference = next
+        initialResolved = true
+        recommendation = null
         return true
     }
 
     fun close() {
         activeKey = null
         preference = BooksStemPreference.AUTO
+        initialResolved = false
+        recommendation = null
     }
 }
