@@ -30,7 +30,7 @@ internal class RemoteBooksTranscript(
     private val transcriber: TranscriberConnection,
     private val books: BooksConnection,
     private val http: TranscriberHttp = TranscriberHttp { url, headers, body ->
-        val client = BooksUrlConnectionHttp()
+        val client = BooksUrlConnectionHttp(readConflictBody = true)
         if (body == null) client.getWithHeaders(url, headers) else client.post(url, headers, body)
     },
     private val pause: () -> Unit = { Thread.sleep(2000) },
@@ -81,30 +81,52 @@ internal class RemoteBooksTranscript(
         val deadline = System.nanoTime() + 120_000_000_000L
         var job = submitted
         var resubmitted = false
+        var supersessionRecoveries = 0
+        val seenIds = mutableSetOf(jobId)
+        lateinit var result: JSONObject
         while (true) {
-            validateJob(job)
-            when (job.getString("state")) {
-                "ready" -> break
-                "failed" -> throw IOException("Transcription failed; tap Reload to retry")
-                "queued", "running" -> Unit
-                else -> throw IOException("Invalid transcription job state")
-            }
-            if (System.nanoTime() >= deadline) throw IOException("Transcription is taking longer than expected; tap Reload")
-            pause()
-            job = if (!resubmitted && job.optString("dispatch") == "awaiting_credentials") {
-                resubmitted = true
-                val replacement = request("/v1/jobs", body.toString())
-                val replacementId = replacement.getString("job_id")
-                if (replacementId != jobId) {
-                    require(replacementId.matches(Regex("[0-9a-f]{64}")))
-                    require(replacement.getString("state") == "ready" && replacement.optBoolean("prepared"))
-                    validateJob(replacement, replacementId)
-                    jobId = replacementId
+            try {
+                while (true) {
+                    validateJob(job)
+                    when (job.getString("state")) {
+                        "ready" -> break
+                        "failed" -> throw IOException("Transcription failed; tap Reload to retry")
+                        "queued", "running" -> Unit
+                        else -> throw IOException("Invalid transcription job state")
+                    }
+                    if (System.nanoTime() >= deadline) throw IOException("Transcription is taking longer than expected; tap Reload")
+                    pause()
+                    job = if (!resubmitted && job.optString("dispatch") == "awaiting_credentials") {
+                        resubmitted = true
+                        val replacement = request("/v1/jobs", body.toString())
+                        val replacementId = replacement.getString("job_id")
+                        if (replacementId != jobId) {
+                            require(replacementId.matches(Regex("[0-9a-f]{64}")))
+                            require(replacement.getString("state") == "ready" && replacement.opt("prepared") == true)
+                            validateJob(replacement, replacementId)
+                            require(seenIds.add(replacementId))
+                            jobId = replacementId
+                        }
+                        replacement
+                    } else request("/v1/jobs/$jobId")
                 }
-                replacement
-            } else request("/v1/jobs/$jobId")
+                result = request("/v1/jobs/$jobId/transcript")
+                break
+            } catch (_: TranscriptSuperseded) {
+                if (supersessionRecoveries >= MAX_SUPERSESSION_RECOVERIES || System.nanoTime() >= deadline) {
+                    throw IOException("Transcript changed repeatedly; tap Reload")
+                }
+                supersessionRecoveries++
+                val replacement = request("/v1/jobs", JSONObject(body.toString()).put("retry", false).toString())
+                val replacementId = replacement.getString("job_id")
+                require(replacementId.matches(Regex("[0-9a-f]{64}")))
+                validateJob(replacement, replacementId)
+                require(replacement.getString("state") == "ready" && replacement.opt("prepared") == true)
+                require(seenIds.add(replacementId))
+                jobId = replacementId
+                job = replacement
+            }
         }
-        val result = request("/v1/jobs/$jobId/transcript")
         require(result.getString("schema") == "fitbaus.transcript/v1" &&
             result.getString("source_id") == sourceId && result.getString("item_id") == itemId &&
             result.getString("audio_revision") == revision)
@@ -148,6 +170,8 @@ internal class RemoteBooksTranscript(
         }
     }
 
+    private class TranscriptSuperseded : IOException("Superior transcript available")
+
     private fun request(path: String, body: String? = null): JSONObject = books.session.authorized { sourceToken ->
         if (Thread.currentThread().isInterrupted) throw InterruptedIOException("Transcript request cancelled")
         val headers = mapOf("Authorization" to "Bearer ${transcriber.token}", "X-Audiobookshelf-Token" to sourceToken)
@@ -159,12 +183,17 @@ internal class RemoteBooksTranscript(
             requireMatchingSource(JSONObject(check.body).optString("source_url", "").takeIf { it.isNotBlank() })
             throw BooksHttpFailure(401)
         }
+        if (response.status == 409 && path.startsWith("/v1/jobs/") && response.body.length in 1..4096 &&
+            runCatching { JSONObject(response.body).opt("error") == "superior_transcript_available" }.getOrDefault(false)) {
+            throw TranscriptSuperseded()
+        }
         if (response.status !in 200..299) throw IOException("Transcriber request failed (HTTP ${response.status})")
         JSONObject(response.body)
     }
 
     companion object {
         const val WINDOW_MS = 300_000L
+        private const val MAX_SUPERSESSION_RECOVERIES = 3
 
         fun windowStart(positionMs: Long, durationMs: Long): Long {
             require(durationMs > 0)
