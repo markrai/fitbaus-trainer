@@ -95,6 +95,26 @@ internal class BooksNotationManifest private constructor(
     companion object {
         const val MAX_BYTES = 1024 * 1024
         private const val MAX_COUNT = 2048
+        private val NOTATION_POLICIES = listOf(
+            Triple("explicit-notation-v1", "explicit-ast-latex-v1", "explicit-narration-v1"),
+            Triple("explicit-notation-v2", "explicit-ast-latex-v1", "explicit-narration-v2"),
+            Triple("explicit-notation-v3", "explicit-ast-latex-v2", "explicit-narration-v3"),
+            Triple("explicit-notation-v4", "explicit-ast-latex-v3", "explicit-narration-v4"),
+            Triple("explicit-notation-v5", "explicit-ast-latex-v4", "explicit-narration-v5"),
+            Triple("explicit-notation-v6", "explicit-ast-latex-v5", "explicit-narration-v6"),
+            Triple("explicit-notation-v7", "explicit-ast-latex-v6", "explicit-narration-v7"),
+            Triple("explicit-notation-v8", "explicit-ast-latex-v7", "explicit-narration-v8"),
+            Triple("explicit-notation-v8", "explicit-ast-latex-v7", "explicit-narration-v9"),
+            Triple("explicit-notation-v9", "explicit-ast-latex-v8", "explicit-narration-v10"),
+            Triple("explicit-notation-v10", "explicit-ast-latex-v8", "explicit-narration-v11"),
+            Triple("explicit-notation-v11", "explicit-ast-latex-v9", "explicit-narration-v12"),
+            Triple("explicit-notation-v12", "explicit-ast-latex-v10", "explicit-narration-v13"),
+            Triple("explicit-notation-v12", "explicit-ast-latex-v10", "explicit-narration-v14"),
+            Triple("explicit-notation-v13", "explicit-ast-latex-v11", "explicit-narration-v15"),
+            Triple("explicit-notation-v14", "explicit-ast-latex-v11", "explicit-narration-v16"),
+            Triple("explicit-notation-v15", "explicit-ast-latex-v12", "explicit-narration-v17"),
+            Triple("explicit-notation-v16", "explicit-ast-latex-v12", "explicit-narration-v18")
+        )
 
         private fun keys(json: JSONObject, expected: String) {
             require(json.keys().asSequence().toSet() == expected.split(' ').toSet())
@@ -155,34 +175,11 @@ internal class BooksNotationManifest private constructor(
                 number(json, "cue_count", 0, 5000) == source.cues.size.toLong())
             val policy = json.getJSONObject("policy")
             keys(policy, "recognition latex narration renderer")
-            val legacyPolicy = policy.opt("recognition") == "explicit-notation-v1" &&
-                policy.opt("narration") == "explicit-narration-v1"
-            val namedSymbolPolicy = policy.opt("recognition") == "explicit-notation-v2" &&
-                policy.opt("narration") == "explicit-narration-v2"
-            val expandedPolicy = policy.opt("recognition") == "explicit-notation-v3" &&
-                policy.opt("narration") == "explicit-narration-v3" && policy.opt("latex") == "explicit-ast-latex-v2"
-            val numericPolicy = policy.opt("recognition") == "explicit-notation-v4" &&
-                policy.opt("narration") == "explicit-narration-v4" && policy.opt("latex") == "explicit-ast-latex-v3"
-            val completenessPolicy = policy.opt("recognition") == "explicit-notation-v5" &&
-                policy.opt("narration") == "explicit-narration-v5" && policy.opt("latex") == "explicit-ast-latex-v4"
-            val scopePolicy = policy.opt("recognition") == "explicit-notation-v6" &&
-                policy.opt("narration") == "explicit-narration-v6" && policy.opt("latex") == "explicit-ast-latex-v5"
-            val functionPolicy = policy.opt("recognition") == "explicit-notation-v7" &&
-                policy.opt("narration") == "explicit-narration-v7" && policy.opt("latex") == "explicit-ast-latex-v6"
-            val calculusPolicy = policy.opt("recognition") == "explicit-notation-v8" &&
-                policy.opt("narration") == "explicit-narration-v8" && policy.opt("latex") == "explicit-ast-latex-v7"
-            val precisionPolicy = policy.opt("recognition") == "explicit-notation-v8" &&
-                policy.opt("narration") == "explicit-narration-v9" && policy.opt("latex") == "explicit-ast-latex-v7"
-            val boundedAdditionsPolicy = policy.opt("recognition") == "explicit-notation-v9" &&
-                policy.opt("narration") == "explicit-narration-v10" && policy.opt("latex") == "explicit-ast-latex-v8"
-            require((policy.opt("latex") == "explicit-ast-latex-v1" && (legacyPolicy || namedSymbolPolicy)) ||
-                expandedPolicy || numericPolicy || completenessPolicy || scopePolicy || functionPolicy || calculusPolicy || precisionPolicy || boundedAdditionsPolicy)
-            require(!local || boundedAdditionsPolicy)
+            val version = Triple(policy.opt("recognition"), policy.opt("latex"), policy.opt("narration"))
+            val policyIndex = NOTATION_POLICIES.indexOf(version)
+            require(policyIndex >= 0 && (!local || policyIndex >= 9))
             val rules = setOf("literal_expression", "mass_energy_recitation") +
-                if (namedSymbolPolicy || expandedPolicy || numericPolicy || completenessPolicy || scopePolicy ||
-                    functionPolicy || calculusPolicy || precisionPolicy || boundedAdditionsPolicy) {
-                    setOf("named_math_symbol")
-                } else emptySet()
+                if (policyIndex >= 1) setOf("named_math_symbol") else emptySet()
             val renderer = policy.getJSONObject("renderer")
             keys(renderer, "policy lock_sha256 worker_sha256")
             require(renderer.opt("policy") == "explicit-notation-transparent-f5f5f5/v1")
