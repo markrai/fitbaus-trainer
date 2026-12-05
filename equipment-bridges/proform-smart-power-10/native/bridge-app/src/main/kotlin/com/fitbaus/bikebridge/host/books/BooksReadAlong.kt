@@ -82,6 +82,8 @@ internal class BooksReadAlong(
     private val notationPanel = BooksNotationPanel(transcriberStore, connectionCurrent, ::refreshNotation)
     private var displayedNotation = emptyList<BooksNotationOverlay>()
     private var displayedNotationWidth = 0
+    private var lastNotationGate: String? = null
+    private var loggedNotationOverlayWindow: Long? = null
     private val readingSelection = BooksReadingSelection()
     private val modeButtons = BooksReadingMode.values().associateWith { flatAction(it.label) }
     private val selectors = LinearLayout(context)
@@ -1034,10 +1036,31 @@ internal class BooksReadAlong(
         val notationEligible = stemEnabled && !localMode && hasNarration && previewSurfaceActive && !destroyed &&
             isShown && windowVisibility == VISIBLE && scroll.visibility == VISIBLE &&
             recapSelection == null && readingSelection.visibleMode(fullscreen) == BooksReadingMode.NARRATION
+        if (hasNarration) {
+            val gate = "gate window=${window?.startMs ?: -1} model=${model.name} enabled=$stemEnabled " +
+                "eligible=$notationEligible bound=${window?.notationSource != null} local=$localMode " +
+                "surface=$previewSurfaceActive mode=${readingSelection.visibleMode(fullscreen).name}"
+            if (gate != lastNotationGate) {
+                lastNotationGate = gate
+                BooksNotationDiagnostics.report(gate)
+            }
+        } else {
+            lastNotationGate = null
+        }
         val overlays = notationPanel.update(state, window?.notationSource?.takeIf { notationEligible }, books)
         val width = (narration.width - narration.paddingLeft - narration.paddingRight).coerceAtLeast(0)
         val visibleOverlays = if (width > 0) overlays else emptyList()
         val notationWidth = if (visibleOverlays.isEmpty()) 0 else width
+        if (visibleOverlays.isNotEmpty() && loggedNotationOverlayWindow != window?.startMs) {
+            loggedNotationOverlayWindow = window?.startMs
+            val matches = visibleOverlays.count { overlay ->
+                val span = overlay.span
+                text != null && span.start >= 0 && span.end <= text.length && span.start < span.end &&
+                    text.substring(span.start, span.end) == span.sourceText
+            }
+            BooksNotationDiagnostics.report("overlay window=${window?.startMs} count=${visibleOverlays.size} " +
+                "matching=$matches width=$notationWidth")
+        }
         val changed = text != displayed
         if (changed || visibleOverlays != displayedNotation || notationWidth != displayedNotationWidth) {
             displayed = text

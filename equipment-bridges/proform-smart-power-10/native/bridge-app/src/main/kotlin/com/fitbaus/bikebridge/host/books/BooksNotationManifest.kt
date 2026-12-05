@@ -117,18 +117,18 @@ internal class BooksNotationManifest private constructor(
         )
 
         private fun keys(json: JSONObject, expected: String) {
-            require(json.keys().asSequence().toSet() == expected.split(' ').toSet())
+            require(json.keys().asSequence().toSet() == expected.split(' ').toSet()) { "notation_fields" }
         }
 
         private fun number(json: JSONObject, key: String, min: Long, max: Long): Long {
             val raw = json.get(key)
-            require(raw is Int || raw is Long)
-            return (raw as Number).toLong().also { require(it in min..max) }
+            require(raw is Int || raw is Long) { "notation_number" }
+            return (raw as Number).toLong().also { require(it in min..max) { "notation_number" } }
         }
 
         private fun digest(json: JSONObject, key: String): String =
             (json.get(key) as? String ?: throw IllegalArgumentException("Invalid notation digest"))
-                .also { require(BooksVisualManifest.DIGEST.matches(it)) }
+                .also { require(BooksVisualManifest.DIGEST.matches(it)) { "notation_digest" } }
 
         fun parse(body: String, source: BooksNotationSource): BooksNotationManifest? =
             parseManifest(body, source, local = false)
@@ -145,14 +145,14 @@ internal class BooksNotationManifest private constructor(
                 json.opt("source_id") == source.sourceId && json.opt("item_id") == source.itemId &&
                 json.opt("audio_revision") == source.revision && json.opt("playback_qualified") == false &&
                 number(json, "window_start_ms", 0, source.durationMs - 1) == source.startMs &&
-                number(json, "window_end_ms", 1, source.durationMs) == source.endMs)
+                number(json, "window_end_ms", 1, source.durationMs) == source.endMs) { "notation_identity" }
             val common = "schema source_id item_id audio_revision window_start_ms window_end_ms playback_qualified state available"
             val provenance = "duration_ms profile window_sha256 cue_count"
             if (local) {
                 require(json.opt("job_id") == source.jobId && json.opt("profile") == source.profile &&
                     number(json, "duration_ms", 1, 360_000_000L) == source.durationMs &&
                     digest(json, "window_sha256") == source.windowSha256 &&
-                    number(json, "cue_count", 0, 5000) == source.cues.size.toLong())
+                    number(json, "cue_count", 0, 5000) == source.cues.size.toLong()) { "notation_window_binding" }
                 if (json.opt("state") == "pending") {
                     keys(json, "$common job_id $provenance")
                     require(json.opt("available") == false)
@@ -172,17 +172,17 @@ internal class BooksNotationManifest private constructor(
                 json.opt("edition_verified") == false && json.opt("profile") == source.profile &&
                 number(json, "duration_ms", 1, 360_000_000L) == source.durationMs &&
                 digest(json, "window_sha256") == source.windowSha256 &&
-                number(json, "cue_count", 0, 5000) == source.cues.size.toLong())
+                number(json, "cue_count", 0, 5000) == source.cues.size.toLong()) { "notation_window_binding" }
             val policy = json.getJSONObject("policy")
             keys(policy, "recognition latex narration renderer")
             val version = Triple(policy.opt("recognition"), policy.opt("latex"), policy.opt("narration"))
             val policyIndex = NOTATION_POLICIES.indexOf(version)
-            require(policyIndex >= 0 && (!local || policyIndex >= 9))
+            require(policyIndex >= 0 && (!local || policyIndex >= 9)) { "notation_policy" }
             val rules = setOf("literal_expression", "mass_energy_recitation") +
                 if (policyIndex >= 1) setOf("named_math_symbol") else emptySet()
             val renderer = policy.getJSONObject("renderer")
             keys(renderer, "policy lock_sha256 worker_sha256")
-            require(renderer.opt("policy") == "explicit-notation-transparent-f5f5f5/v1")
+            require(renderer.opt("policy") == "explicit-notation-transparent-f5f5f5/v1") { "notation_renderer" }
             digest(renderer, "lock_sha256")
             digest(renderer, "worker_sha256")
             val images = linkedMapOf<String, BooksVisualImage>()
@@ -217,7 +217,7 @@ internal class BooksNotationManifest private constructor(
                 val index = number(row, "annotation_index", 0, (MAX_COUNT - 1).toLong()).toInt()
                 val key = digest(row, "png_sha256")
                 require(index > previousIndex && (!local || index == i) && key in images &&
-                    row.opt("rule") in rules)
+                    row.opt("rule") in rules) { "notation_annotation" }
                 previousIndex = index
                 references.add(key)
                 val spanRows = row.getJSONArray("spans")
@@ -237,15 +237,15 @@ internal class BooksNotationManifest private constructor(
                     require(text == cue.text.substring(from, to) && text.trim(' ', '\t') == text &&
                         number(span, "start_ms", source.startMs, source.endMs - 1) == cue.startMs &&
                         number(span, "end_ms", cue.startMs + 1, source.endMs) == cue.endMs &&
-                        (cueIndex > previousCue || cueIndex == previousCue && from >= previousEnd))
+                        (cueIndex > previousCue || cueIndex == previousCue && from >= previousEnd)) { "notation_span_binding" }
                     if (j > 0) {
                         val last = spans.last()
                         require(cueIndex == last.cueIndex + 1 && cue.startMs - last.endMs in 0L..1000L &&
-                            cue.text.substring(0, from).trim(' ', '\t').isEmpty())
+                            cue.text.substring(0, from).trim(' ', '\t').isEmpty()) { "notation_span_join" }
                     }
                     if (j + 1 < spanRows.length()) {
                         require(cue.text.substring(to).trim(' ', '\t').isEmpty() &&
-                            cue.text.trimEnd().last() !in ".!?;…")
+                            cue.text.trimEnd().last() !in ".!?;…") { "notation_span_join" }
                     }
                     previousCue = cueIndex
                     previousEnd = to
@@ -257,7 +257,7 @@ internal class BooksNotationManifest private constructor(
                     (spans.size == 1 || end - start <= 30_000))
                 annotations.add(BooksNotationAnnotation(index, key, start, end, Collections.unmodifiableList(spans)))
             }
-            require(references == images.keys)
+            require(references == images.keys) { "notation_image_refs" }
             return BooksNotationManifest(source, digest(json, "candidate_id"),
                 if (local) null else digest(json, "transcript_sha256"),
                 Collections.unmodifiableList(annotations), Collections.unmodifiableMap(images), local)
