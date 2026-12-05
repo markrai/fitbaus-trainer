@@ -113,7 +113,8 @@ internal class BooksNotationManifest private constructor(
             Triple("explicit-notation-v13", "explicit-ast-latex-v11", "explicit-narration-v15"),
             Triple("explicit-notation-v14", "explicit-ast-latex-v11", "explicit-narration-v16"),
             Triple("explicit-notation-v15", "explicit-ast-latex-v12", "explicit-narration-v17"),
-            Triple("explicit-notation-v16", "explicit-ast-latex-v12", "explicit-narration-v18")
+            Triple("explicit-notation-v16", "explicit-ast-latex-v12", "explicit-narration-v18"),
+            Triple("explicit-notation-v16", "explicit-ast-latex-v12", "explicit-narration-v19")
         )
 
         private fun keys(json: JSONObject, expected: String) {
