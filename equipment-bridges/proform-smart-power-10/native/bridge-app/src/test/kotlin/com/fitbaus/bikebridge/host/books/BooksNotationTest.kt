@@ -190,6 +190,41 @@ class BooksNotationTest {
     }
 
     @Test
+    fun currentAndHistoricalServerPoliciesAreAcceptedWithoutRelaxingManifestChecks() {
+        val versions = listOf(
+            Triple(10, 8, 11), Triple(11, 9, 12), Triple(12, 10, 13), Triple(12, 10, 14),
+            Triple(13, 11, 15), Triple(14, 11, 16), Triple(15, 12, 17), Triple(16, 12, 18)
+        )
+        fun setPolicy(json: JSONObject, recognition: Int, latex: Int, narration: Int): JSONObject = json.apply {
+            getJSONObject("policy").put("recognition", "explicit-notation-v$recognition")
+                .put("latex", "explicit-ast-latex-v$latex").put("narration", "explicit-narration-v$narration")
+        }
+        for ((recognition, latex, narration) in versions) {
+            val staged = setPolicy(manifest(), recognition, latex, narration)
+            assertEquals(1, parse(staged).annotations.size)
+            for (model in listOf("tiny", "base", "small", "large-v3")) {
+                val local = localSource(model)
+                val json = setPolicy(localManifest(local), recognition, latex, narration)
+                val value = requireNotNull(BooksNotationManifest.parseLocal(json.toString(), local))
+                assertTrue(value.local)
+                assertEquals("E equals", value.forCue(0).single().spans.first().sourceText)
+                json.put("window_sha256", "f".repeat(64))
+                assertThrows(IllegalArgumentException::class.java) {
+                    BooksNotationManifest.parseLocal(json.toString(), local)
+                }
+            }
+            staged.getJSONObject("policy").put("latex", "explicit-ast-latex-v99")
+            assertThrows(IllegalArgumentException::class.java) { parse(staged) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { parse(setPolicy(manifest(), 16, 12, 17)) }
+        assertThrows(IllegalArgumentException::class.java) { parse(setPolicy(manifest(), 17, 12, 19)) }
+        val local = localSource()
+        assertThrows(IllegalArgumentException::class.java) {
+            BooksNotationManifest.parseLocal(setPolicy(localManifest(local), 16, 11, 18).toString(), local)
+        }
+    }
+
+    @Test
     fun playbackPlanUsesExactCueAndKeepsFullEquationAcrossLinkedCues() {
         val value = parse()
         assertEquals(BooksNotationPlan(0, listOf(hash)), BooksNotationPresentation.plan(value, 0))
