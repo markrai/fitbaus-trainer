@@ -215,7 +215,7 @@ class BooksNotationTest {
     fun currentAndHistoricalServerPoliciesAreAcceptedWithoutRelaxingManifestChecks() {
         val versions = listOf(
             Triple(10, 8, 11), Triple(11, 9, 12), Triple(12, 10, 13), Triple(12, 10, 14),
-            Triple(13, 11, 15), Triple(14, 11, 16), Triple(15, 12, 17), Triple(16, 12, 18), Triple(16, 12, 19)
+            Triple(13, 11, 15), Triple(14, 11, 16), Triple(15, 12, 17), Triple(16, 12, 18), Triple(16, 12, 19), Triple(17, 12, 20)
         )
         fun setPolicy(json: JSONObject, recognition: Int, latex: Int, narration: Int): JSONObject = json.apply {
             getJSONObject("policy").put("recognition", "explicit-notation-v$recognition")
