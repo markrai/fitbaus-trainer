@@ -56,23 +56,43 @@ internal class RemoteBooksNotation(
     fun load(source: BooksNotationSource): BooksNotationManifest? = loadState(source).manifest
 
     fun loadState(source: BooksNotationSource): BooksNotationLoad {
-        val caps = capabilities(source) ?: return BooksNotationLoad(null)
+        val caps = capabilities(source) ?: run {
+            BooksNotationDiagnostics.report("capability_mismatch window=${source.startMs}")
+            return BooksNotationLoad(null)
+        }
         if (caps.notationPreviewApi && source.stagedEligible) {
             val staged = loadManifest(source, local = false)
             if (staged != null) return BooksNotationLoad(staged)
         }
-        if (!caps.jobNotationPreviewApi || source.jobId == null) return BooksNotationLoad(null)
+        if (!caps.jobNotationPreviewApi || source.jobId == null) {
+            BooksNotationDiagnostics.report("no_notation_route window=${source.startMs}")
+            return BooksNotationLoad(null)
+        }
         val manifest = loadManifest(source, local = true)
         return BooksNotationLoad(manifest, pending = manifest == null)
     }
 
     private fun loadManifest(source: BooksNotationSource, local: Boolean): BooksNotationManifest? {
-        val raw = request(source, local, path(source, local), BooksNotationManifest.MAX_BYTES, "application/json")
-        val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(raw)).toString()
-        val manifest = if (local) BooksNotationManifest.parseLocal(text, source)
-            else BooksNotationManifest.parse(text, source)
-        checkCurrent()
-        return manifest
+        val kind = if (local) "local" else "staged"
+        var phase = "http"
+        try {
+            val raw = request(source, local, path(source, local), BooksNotationManifest.MAX_BYTES, "application/json")
+            phase = "parse"
+            val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(raw)).toString()
+            val manifest = if (local) BooksNotationManifest.parseLocal(text, source)
+                else BooksNotationManifest.parse(text, source)
+            checkCurrent()
+            BooksNotationDiagnostics.report("manifest window=${source.startMs} kind=$kind " +
+                "state=${if (manifest != null) "ready" else if (local) "pending" else "unavailable"} " +
+                "annotations=${manifest?.annotations?.size ?: 0} images=${manifest?.images?.size ?: 0}")
+            return manifest
+        } catch (error: Exception) {
+            if (error !is InterruptedIOException || error is java.net.SocketTimeoutException) {
+                BooksNotationDiagnostics.report("manifest_failed window=${source.startMs} kind=$kind phase=$phase " +
+                    "reason=${BooksNotationDiagnostics.failure(error)}")
+            }
+            throw error
+        }
     }
 
     fun fetch(manifest: BooksNotationManifest, pngSha256: String): ByteArray {

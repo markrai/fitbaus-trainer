@@ -20,6 +20,7 @@ internal class BooksNotationPanel(
     private var binding: Binding? = null
     private var job: Job? = null
     private var destroyed = false
+    private var missingPairingWindow: Long? = null
 
     private class Binding(
         val source: BooksNotationSource,
@@ -81,14 +82,24 @@ internal class BooksNotationPanel(
         }
         val active = binding?.takeIf { it.matches(state, source, books) } ?: run {
             clear()
-            val paired = store.snapshot() ?: return emptyList()
-            Binding(source, session, state.seekGeneration, books, paired, sourceCurrent).also { binding = it }
+            val paired = store.snapshot() ?: run {
+                if (missingPairingWindow != source.startMs) {
+                    missingPairingWindow = source.startMs
+                    BooksNotationDiagnostics.report("pairing_missing window=${source.startMs}")
+                }
+                return emptyList()
+            }
+            Binding(source, session, state.seekGeneration, books, paired, sourceCurrent).also {
+                binding = it
+                missingPairingWindow = null
+                BooksNotationDiagnostics.report("binding window=${source.startMs} staged=${source.stagedEligible}")
+            }
         }
         val manifest = active.cache.manifest()
         if (manifest == null) {
             if (active.manifest != null) active.retireImages()
             if (job == null && SystemClock.elapsedRealtime() >= active.retryAt) {
-                submit(active) { Result.Loaded(active.remote().loadState(source)) }
+                submit(active, "manifest") { Result.Loaded(active.remote().loadState(source)) }
             }
             return emptyList()
         }
@@ -97,12 +108,15 @@ internal class BooksNotationPanel(
         active.decoded.keys.retainAll(plan.targets.toSet())
         if (job == null) {
             val key = plan.targets.firstOrNull { it !in active.decoded && it !in active.failed }
-            if (key != null) submit(active) {
+            if (key != null) submit(active, "image") {
                 if (active.cache.manifest() !== manifest) return@submit null
                 val bytes = active.cache.cached(key) ?: run {
                     val ticket = active.cache.beginImage(key) ?: return@submit null
                     val fetched = active.remote().fetch(manifest, key)
-                    if (!active.cache.complete(ticket, fetched)) return@submit null
+                    if (!active.cache.complete(ticket, fetched)) {
+                        BooksNotationDiagnostics.report("image_cache_rejected window=${source.startMs}")
+                        return@submit null
+                    }
                     fetched
                 }
                 val bitmap = decode(manifest.images.getValue(key), bytes)
@@ -114,7 +128,7 @@ internal class BooksNotationPanel(
         }
     }
 
-    private fun submit(active: Binding, work: () -> Result?) {
+    private fun submit(active: Binding, operation: String, work: () -> Result?) {
         val task = Job()
         job = task
         try {
@@ -122,7 +136,11 @@ internal class BooksNotationPanel(
                 var result: Result? = null
                 try {
                     if (task.begin() && active.current()) result = work()
-                } catch (_: Exception) {
+                } catch (error: Exception) {
+                    if (active.current() && !Thread.currentThread().isInterrupted) {
+                        BooksNotationDiagnostics.report("request_failed window=${active.source.startMs} " +
+                            "operation=$operation reason=${BooksNotationDiagnostics.failure(error)}")
+                    }
                     result = null
                 } finally {
                     task.finish()
@@ -163,8 +181,11 @@ internal class BooksNotationPanel(
                     result.bitmap?.recycle()
                 } else if (result.bitmap == null) {
                     active.failed.add(result.key)
+                    BooksNotationDiagnostics.report("image_decode_rejected window=${active.source.startMs}")
                 } else {
                     active.decoded[result.key] = result.bitmap
+                    BooksNotationDiagnostics.report("image_decoded window=${active.source.startMs} " +
+                        "width=${result.bitmap.width} height=${result.bitmap.height}")
                 }
             }
             null -> {

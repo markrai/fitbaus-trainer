@@ -40,6 +40,28 @@ class BooksNotationTest {
     private fun parse(json: JSONObject = manifest()) = requireNotNull(BooksNotationManifest.parse(json.toString(), source))
 
     @Test
+    fun diagnosticReasonsNeverExposeExceptionMessages() {
+        assertEquals("validation", BooksNotationDiagnostics.failure(IllegalArgumentException("private narration")))
+        assertEquals("io", BooksNotationDiagnostics.failure(java.io.IOException("private credential")))
+        assertEquals("http_403", BooksNotationDiagnostics.failure(BooksHttpFailure(403)))
+        assertEquals("timeout", BooksNotationDiagnostics.failure(java.net.SocketTimeoutException("private address")))
+        assertEquals("interrupted", BooksNotationDiagnostics.failure(InterruptedIOException("private detail")))
+        val wrongWindow = assertThrows(IllegalArgumentException::class.java) {
+            parse(manifest().put("window_sha256", "f".repeat(64)))
+        }
+        assertEquals("notation_window_binding", BooksNotationDiagnostics.failure(wrongWindow))
+        val wrongPolicy = manifest()
+        wrongPolicy.getJSONObject("policy").put("narration", "unknown")
+        val policyFailure = assertThrows(IllegalArgumentException::class.java) { parse(wrongPolicy) }
+        assertEquals("notation_policy", BooksNotationDiagnostics.failure(policyFailure))
+        val wrongSpan = manifest()
+        wrongSpan.getJSONArray("annotations").getJSONObject(0).getJSONArray("spans")
+            .getJSONObject(0).put("source_text", "private narration")
+        val spanFailure = assertThrows(IllegalArgumentException::class.java) { parse(wrongSpan) }
+        assertEquals("notation_span_binding", BooksNotationDiagnostics.failure(spanFailure))
+    }
+
+    @Test
     fun canonicalPythonDigestAndCodePointOffsetsMatch() {
         assertEquals("ea6833a11603cc7fd4ea29b655373f79e68ae2b7da159926b3f0856100cb7a7d", source.windowSha256)
         val value = parse()

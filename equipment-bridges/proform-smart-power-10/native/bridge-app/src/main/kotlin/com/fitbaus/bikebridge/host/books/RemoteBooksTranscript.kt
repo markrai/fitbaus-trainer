@@ -150,10 +150,14 @@ internal class RemoteBooksTranscript(
             try {
                 BooksNotationSource(sourceId, itemId, revision, profile, duration, start, end, transcript,
                     jobId = jobId.takeIf { jobNotation })
-            } catch (_: IllegalArgumentException) {
+            } catch (error: IllegalArgumentException) {
+                BooksNotationDiagnostics.report("source_rejected window=$start reason=${BooksNotationDiagnostics.failure(error)}")
                 null
             }
         } else null
+        BooksNotationDiagnostics.report("source window=$start model=${model.name} prepared=${job.opt("prepared") == true} " +
+            "staged_api=${capabilities.notationPreviewApi} local_api=${capabilities.jobNotationPreviewApi} " +
+            "bound=${notation != null} cues=${cues.size}")
         return RemoteBooksWindow(start, end, revision, transcript,
             capabilities.summaryApi && capabilities.summaryProvider != null, capabilities.sectionPlanApi,
             capabilities.recapApi && capabilities.summaryProvider != null,
