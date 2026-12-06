@@ -32,3 +32,15 @@ python -m unittest discover -s tv-receivers/roku -p test_demo.py
 The tests do not compile BrightScript or exercise a Roku device. Physical acceptance is required before integration. Next, attach the receiver to the authenticated live narration display session using a scoped read-only capability, with a transport suitable for the paired device and no raw audiobook service credentials. Do not extend the unauthenticated HTTP fixture to private narration. Launch manually initially; Roku's external-control restrictions make third-party ECP launching unsuitable as a product dependency.
 
 Official sideload guide: https://developer.roku.com/dev/docs/developer-setup
+
+## Live receiver (R.2B)
+
+Requires Transcriber with display_discovery_api and an updated paired Trainer bike build. Build the ZIP once using the exact configured Transcriber origin, not the TV IP. For HTTPS use the trusted certificate hostname. For an existing explicitly trusted private IPv4 HTTP deployment add --allow-cleartext. Example:
+
+```powershell
+python tv-receivers/roku/live.py --server http://192.168.1.10:8765 --allow-cleartext
+```
+
+Replace the example host with VEGA's actual Transcriber origin. Upload deploy/roku-readalong-live.zip to the development installer. Keep the credential-bearing ZIP private; rebuilding rotates the receiver identity. No Python server remains running. Launch the receiver on the Roku. It displays a nonsecret identifier while waiting. Open an audiobook on the bike; the TV button discovers active receivers automatically and shows the matching Roku label. Tap that label to share; if multiple displays are present select the correct one. Tap TV · Stop to stop. No separate login or pairing code. The TV uses the private receiver capability; the bike uses its existing paired Transcriber connection. Discovery cannot authenticate a physical Roku on an untrusted network. Use only on the trusted LAN; HTTP sends narration and receiver credentials without encryption. Do not expose the service to public networks or configure redirects. Roku HTTPS certificate validation uses the platform trust store; physical TLS and redirect behavior need qualification.
+
+The first live version shows the active plain-text cue and an already-available section summary (no additional summary requests). No STEM images or additional playback controls. Stop or leave a book, switch accounts, or disconnect to end sharing. Receiver status clears stale content; one-second polling/publishing plus network latency means cue transitions are not frame-perfect. Run the fixture and packaging tests using python -m unittest discover -s tv-receivers/roku -p "test_*.py". Physical integration is pending.

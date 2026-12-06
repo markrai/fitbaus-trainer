@@ -858,6 +858,9 @@ internal class BooksReadAlong(
 
     fun floatingNarration(): String? = if (visibility == VISIBLE && hasNarration) displayed else null
 
+    fun tvSummary(): String = if (currentSummaryReady(summarySelection(currentState.positionMs)))
+        (summaryState as? BooksSummaryState.Ready)?.summary.orEmpty() else ""
+
     fun currentSection(): BooksSectionTranscript? {
         if (visibility != VISIBLE || destroyed || currentState.failed) return null
         val session = currentState.session ?: return null

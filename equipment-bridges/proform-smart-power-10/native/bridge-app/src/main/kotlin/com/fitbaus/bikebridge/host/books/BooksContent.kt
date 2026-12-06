@@ -94,6 +94,8 @@ internal class BooksContent(
     private val pageLabel = text("", 16f)
     private val playerPanel = LinearLayout(context)
     private val prepareButton = playerHeaderAction("Transcription", accented = true)
+    private val tvButton = playerHeaderAction("TV", accented = false)
+    private val tvDisplay = BooksTvDisplay(context) { tvButton.text = it }
     private val playerTitle = text("", 26f)
     private val playerAuthor = text("", 18f)
     private val playerChapter = playerAction("Chapters").apply { gravity = Gravity.CENTER_VERTICAL or Gravity.LEFT }
@@ -187,6 +189,7 @@ internal class BooksContent(
         stop()
         preparationAuthorization.close()
         playback.destroy()
+        tvDisplay.destroy()
         readAlong.destroy()
         worker.shutdownNow()
     }
@@ -339,6 +342,8 @@ internal class BooksContent(
         }
         top.addView(back, LayoutParams(WRAP, dp(48)))
         top.addView(View(context), LayoutParams(0, 1, 1f))
+        tvButton.setOnClickListener { tvDisplay.choose() }
+        top.addView(tvButton, LayoutParams(WRAP, dp(48)))
         prepareButton.setOnClickListener { openPreparation() }
         top.addView(prepareButton, LayoutParams(WRAP, dp(48)))
         playerPanel.addView(top, LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) })
@@ -459,6 +464,7 @@ internal class BooksContent(
         }
         playerPanel.visibility = if (show) VISIBLE else GONE
         if (!show) {
+            tvDisplay.stop()
             floatingPlayer.visibility = GONE
             floatingPlayer.clearCover()
             if (active && connection != null) browse.visibility = VISIBLE
@@ -509,6 +515,16 @@ internal class BooksContent(
         playerChapter.ellipsize = TextUtils.TruncateAt.END
         playerChapter.isEnabled = session?.chapters?.isNotEmpty() == true && !state.failed
         val ready = session != null && !state.failed
+        tvButton.isEnabled = ready
+        val displayFrame = if (session != null && !state.failed && current != null && store.isCurrent(current)) {
+            val position = state.positionMs.coerceIn(0L, session.durationMs)
+            BooksTvFrame(item.title, item.author, clock(position) + " / " + clock(session.durationMs),
+                if (narrationAvailable) readAlong.floatingNarration().orEmpty() else "",
+                if (narrationAvailable) readAlong.tvSummary() else "",
+                if (state.playing) "PLAYING" else if (state.wantsPlay) "BUFFERING" else "PAUSED",
+                if (session.durationMs > 0) (position * 1000 / session.durationMs).toInt() else 0)
+        } else null
+        tvDisplay.update(session.takeIf { displayFrame != null }, displayFrame)
         progress.isEnabled = ready
         rewind.isEnabled = ready
         forward.isEnabled = ready
@@ -686,6 +702,7 @@ internal class BooksContent(
     }
 
     private fun resetConnection() {
+        tvDisplay.stop()
         setReadingFullscreen(false)
         floatingPlayer.clearCover()
         readAlong.close()

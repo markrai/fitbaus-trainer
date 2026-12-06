@@ -2,9 +2,9 @@ sub init()
     m.top.functionName = "poll"
 end sub
 
-function validFrame(frame as Dynamic) as Boolean
+function validFrame(frame as Dynamic, schema as String) as Boolean
     if type(frame) <> "roAssociativeArray" then return false
-    if frame.schema <> "fitbaus.roku.demo/v1" then return false
+    if frame.schema <> schema then return false
     for each key in ["title", "author", "clock", "narration", "summary", "status"]
         value = frame[key]
         if type(value) <> "roString" and type(value) <> "String" then return false
@@ -25,17 +25,42 @@ sub poll()
         m.top.frame = {state: "error", message: "Missing demo address"}
         return
     end if
+    live = false
+    if type(config.mode) = "roString" or type(config.mode) = "String"
+        live = config.mode = "live"
+    end if
+    schema = "fitbaus.roku.demo/v1"
+    waiting = "Demo disconnected. Reconnecting..."
+    if live
+        if type(config.token) <> "roString" and type(config.token) <> "String"
+            m.top.frame = {state: "error", message: "Missing receiver configuration"}
+            return
+        end if
+        schema = "fitbaus.display/v1"
+        waiting = "Waiting for Fitbaus Trainer | Roku " + config.label
+    end if
     while true
         port = CreateObject("roMessagePort")
         transfer = CreateObject("roUrlTransfer")
         transfer.SetMessagePort(port)
         transfer.SetUrl(config.url)
+        if Left(config.url, 8) = "https://"
+            transfer.SetCertificatesFile("common:/certs/ca-bundle.crt")
+            transfer.EnablePeerVerification(true)
+            transfer.EnableHostVerification(true)
+        end if
+        if live
+            transfer.AddHeader("Authorization", "Bearer " + config.token)
+            transfer.AddHeader("X-Fitbaus-Receiver", "roku-v1")
+        end if
         transfer.AddHeader("Accept", "application/json")
         transfer.AddHeader("Cache-Control", "no-cache")
         frame = invalid
+        waitingForTrainer = false
         if transfer.AsyncGetToString()
             event = wait(3000, port)
             if type(event) = "roUrlEvent"
+                if live and event.GetResponseCode() = 404 then waitingForTrainer = true
                 if event.GetResponseCode() = 200
                     body = event.GetString()
                     if Len(body) <= 8192 then frame = ParseJson(body)
@@ -44,11 +69,15 @@ sub poll()
                 transfer.AsyncCancel()
             end if
         end if
-        if validFrame(frame)
+        if validFrame(frame, schema)
             frame.state = "ready"
             m.top.frame = frame
         else
-            m.top.frame = {state: "error", message: "Demo disconnected. Reconnecting..."}
+            if waitingForTrainer or not live
+                m.top.frame = {state: "error", message: waiting}
+            else
+                m.top.frame = {state: "error", message: "Transcriber unavailable. Reconnecting..."}
+            end if
         end if
         sleep(1000)
     end while
