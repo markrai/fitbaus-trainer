@@ -516,7 +516,7 @@ internal class BooksContent(
         playerChapter.isEnabled = session?.chapters?.isNotEmpty() == true && !state.failed
         val ready = session != null && !state.failed
         tvButton.isEnabled = ready
-        val displayFrame = if (ready && session != null && current != null && store.isCurrent(current)) {
+        val displayFrame = if (session != null && !state.failed && current != null && store.isCurrent(current)) {
             val position = state.positionMs.coerceIn(0L, session.durationMs)
             BooksTvFrame(item.title, item.author, clock(position) + " / " + clock(session.durationMs),
                 if (narrationAvailable) readAlong.floatingNarration().orEmpty() else "",
