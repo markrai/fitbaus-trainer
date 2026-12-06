@@ -25,7 +25,10 @@ sub poll()
         m.top.frame = {state: "error", message: "Missing demo address"}
         return
     end if
-    live = config.mode = "live"
+    live = false
+    if type(config.mode) = "roString" or type(config.mode) = "String"
+        live = config.mode = "live"
+    end if
     schema = "fitbaus.roku.demo/v1"
     waiting = "Demo disconnected. Reconnecting..."
     if live
