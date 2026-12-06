@@ -17,7 +17,7 @@ class BooksTvFrameTest {
         assertEquals("Narration\nnext", body.getString("narration"))
         assertEquals(1000, body.getInt("progress"))
         assertEquals(setOf("title", "author", "clock", "narration", "summary", "status", "progress"),
-            body.keySet())
+            body.keys().asSequence().toSet())
     }
 
     @Test
