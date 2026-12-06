@@ -7,7 +7,7 @@ sub init()
     m.status = m.top.FindNode("status")
     m.progress = m.top.FindNode("progress")
     m.reader = m.top.FindNode("reader")
-    clearDisplay("Connecting to local demo...")
+    clearDisplay("Connecting to Fitbaus...")
     m.reader.ObserveField("frame", "onFrame")
     m.reader.control = "RUN"
 end sub
