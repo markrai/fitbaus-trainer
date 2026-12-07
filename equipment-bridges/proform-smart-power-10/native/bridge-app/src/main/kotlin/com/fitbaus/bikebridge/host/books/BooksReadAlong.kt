@@ -856,6 +856,19 @@ internal class BooksReadAlong(
         cancelSummary()
     }
 
+    fun tvCues(session: BooksPlaybackSession, revision: String, startMs: Long, endMs: Long): List<BooksCue> {
+        if (destroyed || currentState.session !== session || currentState.failed ||
+            startMs < 0 || endMs <= startMs || endMs > session.durationMs) return emptyList()
+        if (localMode) return transcript?.overlappingCues(startMs, endMs).orEmpty()
+        if (windows.revision != revision) return emptyList()
+        val first = RemoteBooksTranscript.windowStart(startMs, session.durationMs)
+        val last = RemoteBooksTranscript.windowStart(endMs - 1, session.durationMs)
+        return (first..last step RemoteBooksTranscript.WINDOW_MS).flatMap { position ->
+            val window = windows.current(position, session.durationMs)
+            if (window?.revision == revision) window.transcript.overlappingCues(startMs, endMs) else emptyList()
+        }
+    }
+
     fun floatingNarration(): String? = if (visibility == VISIBLE && hasNarration) displayed else null
 
     fun tvSummary(): String = if (currentSummaryReady(summarySelection(currentState.positionMs)))
