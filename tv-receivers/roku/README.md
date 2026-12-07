@@ -41,13 +41,23 @@ Requires Transcriber with display_discovery_api and an updated paired Trainer bi
 .\generate-roku.bat
 ```
 
+The launcher offers to upload the generated ZIP directly to the Roku. Press Enter to accept, enter the TV's private IPv4 address (the last successful address is remembered), and enter the developer password at the hidden prompt. The developer username is `rokudev`. Installation replaces any existing sideloaded development app on that TV. Developer mode and the installer must already be enabled. Only the TV IP is saved in the ignored `deploy/roku-install.json`; the password is not saved or passed on the command line. HTTP Digest is not TLS, so use only a trusted LAN. The upload uses the same `/plugin_install` endpoint as Roku's developer Makefile, without a proxy or redirects, and requires an explicit Install Success response rather than just HTTP 200. If upload fails or the response is ambiguous, the ZIP remains available for manual installation. The script does not retry ambiguous installations or delete an existing app separately.
+
+To generate without any upload prompt, run:
+
+```powershell
+.\generate-roku.bat --zip-only
+```
+
+On Linux use `python3 tv-receivers/roku/live.py --upload-prompt` for the same workflow. Direct Python invocation without that option remains ZIP-only.
+
 If `deploy/roku-readalong-live.zip` already exists, the generator reuses its server origin and private receiver identity automatically. On a fresh setup it asks for the exact configured Transcriber origin, not the TV IP, and confirmation if using trusted private LAN HTTP. For HTTPS use the trusted certificate hostname. Keep the previous ZIP private and retain it for subsequent rebuilds. An explicit server argument changes the configuration and generates a new receiver identity. Example:
 
 ```powershell
 .\generate-roku.bat --server http://192.168.1.10:8765 --allow-cleartext
 ```
 
-Replace the example host with VEGA's actual Transcriber origin. Upload deploy/roku-readalong-live.zip to the development installer. Keep the credential-bearing ZIP private; argument-free rebuilding preserves the receiver identity. On Linux use python3 tv-receivers/roku/live.py with the same options. No Python server remains running. Launch the receiver on the Roku. It displays a nonsecret identifier while waiting. Open an audiobook on the bike; the TV button discovers active receivers automatically and shows the matching Roku label. Tap that label to share; if multiple displays are present select the correct one. Tap TV · Stop to stop. No separate login or pairing code. The TV uses the private receiver capability; the bike uses its existing paired Transcriber connection. Discovery cannot authenticate a physical Roku on an untrusted network. Use only on the trusted LAN; HTTP sends narration and receiver credentials without encryption. Do not expose the service to public networks or configure redirects. Roku HTTPS certificate validation uses the platform trust store; physical TLS and redirect behavior need qualification.
+Replace the example host with VEGA's actual Transcriber origin. If skipping automatic installation, upload deploy/roku-readalong-live.zip to the development installer. Keep the credential-bearing ZIP private; argument-free rebuilding preserves the receiver identity. On Linux use python3 tv-receivers/roku/live.py with the same options. No Python server remains running. Launch the receiver on the Roku. It displays a nonsecret identifier while waiting. Open an audiobook on the bike; the TV button discovers active receivers automatically and shows the matching Roku label. Tap that label to share; if multiple displays are present select the correct one. Tap TV · Stop to stop. No separate login or pairing code. The TV uses the private receiver capability; the bike uses its existing paired Transcriber connection. Discovery cannot authenticate a physical Roku on an untrusted network. Use only on the trusted LAN; HTTP sends narration and receiver credentials without encryption. Do not expose the service to public networks or configure redirects. Roku HTTPS certificate validation uses the platform trust store; physical TLS and redirect behavior need qualification.
 
 The first live version shows the active plain-text cue and an already-available section summary (no additional summary requests). No STEM images or additional playback controls. Stop or leave a book, switch accounts, or disconnect to end sharing. Receiver status clears stale content; one-second polling/publishing plus network latency means cue transitions are not frame-perfect. Run the fixture and packaging tests using python -m unittest discover -s tv-receivers/roku -p "test_*.py". Physical integration is pending.
 
