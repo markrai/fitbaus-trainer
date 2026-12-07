@@ -123,7 +123,7 @@ internal class BooksContent(
     fun minimize(): Boolean {
         if (!active || !BooksFloatingPolicy.canFloat(playerState)) return false
         setReadingFullscreen(false)
-        readAlong.dismissSummary()
+        readAlong.dismissBikeSummary()
         dialog?.dismiss()
         dialog = null
         hideKeyboard()

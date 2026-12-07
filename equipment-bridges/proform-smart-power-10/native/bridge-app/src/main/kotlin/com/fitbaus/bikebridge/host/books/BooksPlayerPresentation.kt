@@ -3,6 +3,8 @@ package com.fitbaus.bikebridge.host.books
 internal object BooksPlayerPresentation {
     fun recapPanelVisible(fullscreen: Boolean, showing: Boolean): Boolean = fullscreen && showing
 
+    fun sectionSummaryDemand(fullscreen: Boolean, tvAudioActive: Boolean): Boolean = fullscreen || tvAudioActive
+
     fun status(value: String): String {
         if (value == "Playing" || value == "Paused" || value == "Finished") return ""
         if (value.startsWith("Playing · ") || value.startsWith("Paused · ") || value.startsWith("Finished · ")) {

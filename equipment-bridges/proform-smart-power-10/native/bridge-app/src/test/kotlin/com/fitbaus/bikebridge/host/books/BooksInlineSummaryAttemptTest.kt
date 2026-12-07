@@ -36,6 +36,44 @@ class BooksInlineSummaryAttemptTest {
     }
 
     @Test
+    fun tvSummaryUsesSharedSectionPipelineWithoutOpeningBikeUiOrRequestingConcepts() {
+        val source = File("src/main/kotlin/com/fitbaus/bikebridge/host/books/BooksReadAlong.kt").readText()
+        val content = File("src/main/kotlin/com/fitbaus/bikebridge/host/books/BooksContent.kt").readText()
+        assertTrue(source.contains("currentState.tvAudioIntent != null"))
+        assertTrue(source.contains("BooksPlayerPresentation.sectionSummaryDemand(fullscreen, tvSummaryDemand())"))
+        assertTrue(source.contains("sectionSummaryDemand() && summaryContextAvailable()"))
+        val inline = source.substringAfter("private fun maybeStartInlineSummary()").substringBefore("private fun showSummary(")
+        assertTrue(inline.contains("!canRequestSectionSummary()"))
+        assertTrue(inline.contains("inlineAttempt.begin(selection)"))
+        assertFalse(inline.contains("!fullscreen"))
+        val plan = source.substringAfter("private fun showSummary(").substringBefore("private fun showRecap(")
+        assertTrue(plan.contains("!canRequestSectionSummary() || !planningMatches()"))
+        val request = source.substringAfter("fun requestCurrentSummary(").substringBefore("fun cancelSummary()")
+        assertTrue(request.contains("if (!canRequestSectionSummary()) return false"))
+        assertTrue(request.contains("!canRequestSectionSummary() || !summaryScope.accepts(ticket, current)"))
+        val present = source.substringAfter("private fun presentSummary(").substringBefore("private fun clearSummaryPanel()")
+        assertTrue(present.contains("!sectionSummaryDemand() || summarySection == null"))
+        assertTrue(source.contains("if (fullscreen && ready != null) prefetchDiagram()"))
+        assertTrue(source.contains("if (destroyed || !fullscreen || !isShown) return false"))
+        assertTrue(source.contains("private fun recapContextAvailable(): Boolean = fullscreen"))
+        assertTrue(source.contains("fun tvSummary(): String = if (tvSummaryDemand() && currentSummaryReady("))
+        val minimize = content.substringAfter("fun minimize(): Boolean").substringBefore("fun ")
+        assertTrue(minimize.contains("readAlong.dismissBikeSummary()"))
+        val leaving = source.substringAfter("fun dismissBikeSummary()").substringBefore("fun tvCues(")
+        assertTrue(leaving.contains("if (!tvSummaryDemand())"))
+        assertTrue(leaving.contains("if (recapSelection != null)"))
+        val render = source.substringAfter("fun render(state: BooksPlayerState)").substringBefore("private fun reloadCurrent()")
+        assertTrue(render.contains("previousTvDemand && !tvSummaryDemand() && !fullscreen"))
+        assertTrue(render.contains("inlineAttempt.reset()"))
+        assertTrue(render.contains("maybeStartInlineSummary()"))
+        val attempt = BooksInlineSummaryAttempt()
+        assertTrue(attempt.begin(selection))
+        assertFalse(attempt.begin(selection.copy()))
+        attempt.reset()
+        assertTrue(attempt.begin(selection))
+    }
+
+    @Test
     fun resolvedSectionPlanReplacesNominalAttemptIdentity() {
         val attempt = BooksInlineSummaryAttempt()
         assertTrue(attempt.begin(selection))
