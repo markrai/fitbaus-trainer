@@ -7,6 +7,14 @@ import org.junit.jupiter.api.Test
 
 class BooksTvFrameTest {
     @Test
+    fun remotePlaybackIntentDistinguishesPauseFromBuffering() {
+        assertEquals(true, playbackIntent("PLAYING"))
+        assertEquals(true, playbackIntent("BUFFERING"))
+        assertEquals(false, playbackIntent("PAUSED"))
+        assertEquals(null, playbackIntent("DISCONNECTED"))
+    }
+
+    @Test
     fun boundedFramePreservesPlaybackAndStripsControls() {
         val frame = BooksTvFrame("Book\u0000", "Author", "0:01 / 1:00", "Narration\nnext",
             "Summary", "PLAYING", 1400)
