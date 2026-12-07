@@ -19,10 +19,12 @@ internal data class BooksTvAudioReport(val generation: Int, val track: Int, val 
             if (json == null) return null
             val generation = json.opt("generation") as? Int ?: return null
             val track = json.opt("track") as? Int ?: return null
-            val position = json.opt("position_ms")
+            val ms = when (val position = json.opt("position_ms")) {
+                is Int -> position.toLong()
+                is Long -> position
+                else -> return null
+            }
             val state = json.opt("state") as? String ?: return null
-            if (position !is Int && position !is Long) return null
-            val ms = (position as Number).toLong()
             if (generation < 0 || track < 0 || ms < 0 ||
                 state !in setOf("loading", "playing", "paused", "stopped", "finished", "error")) return null
             return BooksTvAudioReport(generation, track, ms, state)
