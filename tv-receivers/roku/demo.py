@@ -17,7 +17,7 @@ FILES = (
     "images/channel-icon-hd.png", "images/channel-icon-fhd.png",
 )
 CUES = (
-    "Welcome to Fitbaus Read Along TV. Your audiobook narration will appear here.",
+    "Welcome to FitBaus Audiobooks. Your audiobook narration will appear here.",
     "This is a live demonstration. Your television is receiving text over the local network.",
     "Audio remains on your existing playback device. The television is only a display.",
     "The display will reconnect automatically if the demonstration server becomes available again.",
@@ -68,7 +68,7 @@ def snapshot(elapsed):
         status = "LIVE DEMO · AFTER SEEK"
     return {
         "schema": "fitbaus.roku.demo/v1",
-        "title": "FITBAUS READ ALONG TV",
+        "title": "FitBaus Audiobooks",
         "author": "Local receiver demonstration",
         "clock": f"00:{position:02d} / 00:24",
         "narration": CUES[position // 6],
