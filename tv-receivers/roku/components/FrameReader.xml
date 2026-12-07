@@ -3,6 +3,7 @@
     <interface>
         <field id="frame" type="assocarray" alwaysNotify="true" />
         <field id="playbackCommand" type="assocarray" />
+        <field id="audioReport" type="assocarray" />
     </interface>
     <script type="text/brightscript" uri="pkg:/components/FrameReader.brs" />
 </component>
