@@ -30,6 +30,7 @@ internal data class BooksPlayerState(
     val status: String = "",
     val failed: Boolean = false,
     val seekGeneration: Long = 0,
+    val tvAudioIntent: BooksTvAudioIntent? = null,
 )
 
 internal class BooksPlayback(context: Context, private val render: (BooksPlayerState) -> Unit) {
@@ -57,6 +58,13 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
     private var dirty = false
     private var speed = 1f
     private var syncFailed = false
+    private var tvIntent: BooksTvAudioIntent? = null
+    private var tvPosition = 0L
+    private var tvPlaying = false
+    private var tvReportState = ""
+    private var tvReportTime = 0L
+    private var audioBlockedUntil = 0L
+    private var tvFailure = false
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -133,7 +141,7 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    if (player !== engine) return
+                    if (player !== engine || tvIntent != null) return
                     sample()
                     state = state.copy(failed = true, status = "Audio playback failed. Try again.")
                     sync()
@@ -146,7 +154,7 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
             lastClock = SystemClock.elapsedRealtime()
             lastSync = lastClock
             engine.prepare()
-            engine.play()
+            if (localAudioAllowed()) engine.play()
             main.post(ticker)
             publish()
         } catch (_: Exception) {
@@ -160,6 +168,13 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
     fun toggle() {
         val engine = player ?: return
         if (state.failed) return
+        val remote = tvIntent
+        if (remote != null) {
+            setRemotePlaying(state.session ?: return, !remote.playing)
+            return
+        }
+        if (!localAudioAllowed()) return
+        tvFailure = false
         sample()
         if (engine.playbackState == Player.STATE_ENDED) {
             seek(0)
@@ -171,6 +186,18 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
     fun setRemotePlaying(session: BooksPlaybackSession, playing: Boolean) {
         val engine = player ?: return
         if (state.failed || state.session !== session) return
+        val remote = tvIntent
+        if (remote != null) {
+            if (remote.playing == playing) return
+            val restart = playing && tvPosition >= session.durationMs
+            tvIntent = if (restart) BooksTvAudioIntent(0, remote.seek + 1, true) else remote.copy(playing = playing)
+            tvPlaying = false
+            tvReportState = "loading"
+            if (restart) state = state.copy(seekGeneration = state.seekGeneration + 1)
+            publish()
+            return
+        }
+        if (!localAudioAllowed() && playing) return
         val current = engine.playWhenReady && engine.playbackState != Player.STATE_ENDED
         if (current == playing) return
         sample()
@@ -188,6 +215,15 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
         val session = state.session ?: return
         if (state.failed) return
         sample()
+        val remote = tvIntent
+        if (remote != null) {
+            tvIntent = BooksTvAudioIntent(positionMs.coerceIn(0L, session.durationMs), remote.seek + 1, remote.playing)
+            tvPlaying = false
+            tvReportState = "loading"
+            state = state.copy(seekGeneration = state.seekGeneration + 1)
+            publish()
+            return
+        }
         val target = session.locate(positionMs)
         state = state.copy(seekGeneration = state.seekGeneration + 1)
         engine.seekTo(target.index, target.positionMs)
@@ -198,10 +234,90 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
     }
 
     fun speed(value: Float) {
-        if (value !in 0.5f..2.5f) return
+        if (value !in 0.5f..2.5f || tvIntent != null) return
         speed = value
         player?.setPlaybackSpeed(value)
         publish()
+    }
+
+    private fun localAudioAllowed(): Boolean = SystemClock.elapsedRealtime() >= audioBlockedUntil
+
+    fun beginTvAudio(session: BooksPlaybackSession): Boolean {
+        val engine = player ?: return false
+        if (state.session !== session || state.failed || tvIntent != null || !localAudioAllowed() || speed != 1f) return false
+        sample()
+        tvPosition = currentPosition()
+        tvIntent = BooksTvAudioIntent(tvPosition, 0, engine.playWhenReady && engine.playbackState != Player.STATE_ENDED)
+        tvPlaying = false
+        tvReportState = "loading"
+        tvReportTime = 0
+        tvFailure = false
+        engine.volume = 0f
+        engine.pause()
+        wasPlaying = false
+        publish()
+        return true
+    }
+
+    fun reportTvAudio(session: BooksPlaybackSession, report: BooksTvAudioReport, stopping: Boolean) {
+        val remote = tvIntent ?: return
+        if (state.session !== session || state.failed) return
+        if (report.state == "loading" || report.state == "error") {
+            tvPlaying = false
+            tvReportState = report.state
+            publish()
+            return
+        }
+        if (report.state == "stopped" && !stopping) return
+        if (!stopping && report.state == "playing" && !remote.playing) return
+        val position = session.position(report.track, report.positionMs)
+        val now = SystemClock.elapsedRealtime()
+        if (tvPlaying && tvReportTime > 0 && position > tvPosition) {
+            listened += minOf(position - tvPosition, (now - tvReportTime).coerceIn(0L, 3000L))
+        }
+        if (position != tvPosition) {
+            touched = true
+            dirty = true
+        }
+        tvPosition = position
+        tvReportTime = now
+        tvPlaying = report.state == "playing" && !stopping
+        tvReportState = report.state
+        if (report.state == "finished" && !stopping && remote.playing) {
+            val next = session.tracks.getOrNull(report.track + 1)
+            tvIntent = if (next != null) BooksTvAudioIntent(next.offsetMs, remote.seek + 1, true)
+                else remote.copy(playing = false)
+            tvPlaying = false
+            tvReportState = if (next != null) "loading" else "finished"
+            state = state.copy(seekGeneration = state.seekGeneration + 1)
+            touched = true
+            dirty = true
+            sync()
+        }
+        publish()
+    }
+
+    fun endTvAudio(session: BooksPlaybackSession, confirmed: Boolean) {
+        val remote = tvIntent ?: return
+        if (state.session !== session) return
+        val engine = player ?: return
+        val position = tvPosition
+        tvIntent = null
+        tvPlaying = false
+        tvReportTime = 0
+        tvFailure = !confirmed
+        if (!confirmed) audioBlockedUntil = maxOf(audioBlockedUntil, SystemClock.elapsedRealtime() + 20_000L)
+        val target = session.locate(position)
+        state = state.copy(seekGeneration = state.seekGeneration + 1)
+        engine.pause()
+        engine.seekTo(target.index, target.positionMs)
+        if (engine.playbackState == Player.STATE_IDLE) engine.prepare()
+        engine.volume = 1f
+        wasPlaying = false
+        lastClock = SystemClock.elapsedRealtime()
+        if (confirmed && remote.playing && position < session.durationMs) engine.play()
+        publish()
+        sync()
     }
 
     fun stop() {
@@ -214,6 +330,11 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
         val delta = listened
         val includeProgress = touched
         val engine = player
+        if (tvIntent != null) audioBlockedUntil = maxOf(audioBlockedUntil, SystemClock.elapsedRealtime() + 20_000L)
+        tvIntent = null
+        tvPlaying = false
+        tvReportTime = 0
+        tvFailure = false
         player = null
         engine?.release()
         api = null
@@ -244,6 +365,11 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
     private fun sample() {
         val engine = player ?: return
         val now = SystemClock.elapsedRealtime()
+        if (tvIntent != null) {
+            lastClock = now
+            wasPlaying = false
+            return
+        }
         if (wasPlaying && lastClock > 0) {
             listened += (now - lastClock).coerceIn(0, 2_000)
             touched = true
@@ -254,6 +380,7 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
     }
 
     fun currentPosition(): Long {
+        if (tvIntent != null) return tvPosition
         val engine = player ?: return state.positionMs
         val session = state.session ?: return 0
         if (engine.playbackState == Player.STATE_ENDED) return session.durationMs
@@ -286,8 +413,17 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
 
     private fun publish() {
         val engine = player
+        val remote = tvIntent
         val label = when {
             state.failed -> state.status
+            remote != null -> when {
+                tvReportState == "finished" -> "Finished"
+                tvPlaying -> "Playing on Roku"
+                !remote.playing && tvReportState == "paused" -> "Paused on Roku"
+                else -> "Connecting to Roku…"
+            }
+            !localAudioAllowed() -> "Waiting for Roku audio to stop…"
+            tvFailure -> "Roku disconnected. Press Play to resume on bike."
             engine == null -> state.status
             engine.playbackState == Player.STATE_BUFFERING -> "Buffering…"
             engine.playbackState == Player.STATE_ENDED -> "Finished"
@@ -296,8 +432,9 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
         }
         state = state.copy(
             positionMs = currentPosition(),
-            playing = engine?.isPlaying == true,
-            wantsPlay = engine?.playWhenReady == true && engine.playbackState != Player.STATE_ENDED,
+            playing = if (remote != null) tvPlaying else engine?.isPlaying == true,
+            wantsPlay = remote?.playing ?: (engine?.playWhenReady == true && engine.playbackState != Player.STATE_ENDED),
+            tvAudioIntent = remote,
             speed = speed,
             status = label,
         )
