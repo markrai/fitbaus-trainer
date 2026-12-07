@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from zipfile import ZipFile
+from xml.etree import ElementTree
 
 from live import build_live, existing_config, generate, validate_origin
 
@@ -30,6 +31,16 @@ class LivePackageTests(unittest.TestCase):
                 self.assertRegex(config["token"], r"^tv_[0-9a-f]{32}$")
                 self.assertEqual(config["label"], label)
                 self.assertIsNone(archive.testzip())
+                scene = ElementTree.fromstring(archive.read("components/ReadAlongScene.xml"))
+                awake = scene.find(".//Video[@id='keepAwake']")
+                self.assertIsNotNone(awake)
+                self.assertEqual(awake.get("visible"), "false")
+                self.assertEqual(awake.get("disableScreenSaver"), "false")
+                self.assertIsNone(awake.get("content"))
+                watchdog = scene.find(".//Timer[@id='awakeTimeout']")
+                self.assertIsNotNone(watchdog)
+                self.assertEqual(watchdog.get("repeat"), "false")
+                self.assertEqual(watchdog.get("duration"), "12")
             build_live("https://example.test", path)
             with ZipFile(path) as archive:
                 self.assertNotEqual(json.loads(archive.read("config.json"))["token"], config["token"])

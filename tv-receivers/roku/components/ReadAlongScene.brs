@@ -7,6 +7,9 @@ sub init()
     m.status = m.top.FindNode("status")
     m.progress = m.top.FindNode("progress")
     m.reader = m.top.FindNode("reader")
+    m.keepAwake = m.top.FindNode("keepAwake")
+    m.awakeTimeout = m.top.FindNode("awakeTimeout")
+    m.awakeTimeout.ObserveField("fire", "onAwakeTimeout")
     m.narrationFonts = ["font:LargeSystemFont", "font:ExtraLargeSystemFont", "font:UltraLargeSystemFont", "font:LargestSystemFont"]
     applyNarrationFont()
     m.top.SetFocus(true)
@@ -16,6 +19,7 @@ sub init()
 end sub
 
 sub clearDisplay(message as String)
+    setKeepAwake(false)
     m.bookTitle.text = "FITBAUS READ ALONG TV"
     m.author.text = ""
     m.clock.text = ""
@@ -42,6 +46,13 @@ sub onFrame()
     m.summary.text = frame.summary
     m.progress.width = 1136 * frame.progress / 1000
     m.status.text = frame.status
+    active = false
+    if frame.schema = "fitbaus.display/v1"
+        active = frame.status = "PLAYING" or frame.status = "BUFFERING"
+    else if frame.schema = "fitbaus.roku.demo/v1"
+        active = Left(frame.status, 9) = "LIVE DEMO"
+    end if
+    setKeepAwake(active)
 end sub
 
 sub applyNarrationFont()
@@ -62,3 +73,15 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
     end if
     return true
 end function
+
+sub setKeepAwake(active as Boolean)
+    m.awakeTimeout.control = "stop"
+    if m.keepAwake.disableScreenSaver <> active
+        m.keepAwake.disableScreenSaver = active
+    end if
+    if active then m.awakeTimeout.control = "start"
+end sub
+
+sub onAwakeTimeout()
+    clearDisplay("Display connection lost. Reconnecting...")
+end sub

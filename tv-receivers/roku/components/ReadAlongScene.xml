@@ -14,6 +14,8 @@
         <Label id="status" translation="[72,610]" width="1136" height="34" horizAlign="center" color="0xB0B0B0FF" font="font:SmallSystemFont" />
         <Rectangle translation="[72,660]" width="1136" height="5" color="0x353535FF" />
         <Rectangle id="progress" translation="[72,660]" width="0" height="5" color="0xFFCE1BFF" />
+        <Video id="keepAwake" visible="false" disableScreenSaver="false" />
+        <Timer id="awakeTimeout" duration="12" repeat="false" />
         <FrameReader id="reader" />
     </children>
 </component>
