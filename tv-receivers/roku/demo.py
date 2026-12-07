@@ -14,6 +14,7 @@ FILES = (
     "manifest", "source/main.brs", "components/ReadAlongScene.xml",
     "components/ReadAlongScene.brs", "components/FrameReader.xml",
     "components/FrameReader.brs", "components/RemoteAudio.brs",
+    "images/channel-icon-hd.png", "images/channel-icon-fhd.png",
 )
 CUES = (
     "Welcome to Fitbaus Read Along TV. Your audiobook narration will appear here.",

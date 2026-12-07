@@ -1,15 +1,38 @@
 import argparse
 import json
 import tempfile
+import struct
 import unittest
 from pathlib import Path
 from zipfile import ZipFile
 from xml.etree import ElementTree
 
+from demo import build
 from live import build_live, existing_config, generate, validate_origin
 
 
 class LivePackageTests(unittest.TestCase):
+    def test_channel_icons_in_both_packages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for mode in ("demo", "live"):
+                path = Path(directory) / (mode + ".zip")
+                if mode == "demo":
+                    build("192.168.1.10", 8765, path)
+                else:
+                    build_live("https://example.test", path)
+                with ZipFile(path) as archive:
+                    manifest = dict(line.split("=", 1) for line in
+                                    archive.read("manifest").decode("utf-8").splitlines()
+                                    if "=" in line)
+                    for resolution, size in (("hd", (290, 218)), ("fhd", (540, 405))):
+                        name = "images/channel-icon-" + resolution + ".png"
+                        self.assertEqual(manifest["mm_icon_focus_" + resolution], "pkg:/" + name)
+                        data = archive.read(name)
+                        self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+                        self.assertEqual(data[12:16], b"IHDR")
+                        self.assertEqual(struct.unpack(">II", data[16:24]), size)
+                    self.assertIsNone(archive.testzip())
+
     def test_origin(self):
         self.assertEqual(validate_origin("https://example.test/"), "https://example.test")
         self.assertEqual(validate_origin("http://192.168.1.10:8765", True),
