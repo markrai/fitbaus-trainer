@@ -1,5 +1,9 @@
 sub init()
     m.bookTitle = m.top.FindNode("bookTitle")
+    m.bookCover = m.top.FindNode("bookCover")
+    m.coverSession = ""
+    m.coverAgentReady = false
+    m.bookCover.ObserveField("loadStatus", "onCoverLoadStatus")
     m.author = m.top.FindNode("author")
     m.clock = m.top.FindNode("clock")
     m.narration = m.top.FindNode("narration")
@@ -13,8 +17,12 @@ sub init()
     m.summaryY = 470.0
     m.status = m.top.FindNode("status")
     m.progress = m.top.FindNode("progress")
+    m.progressPercent = m.top.FindNode("progressPercent")
+    m.progressPercentFilled = m.top.FindNode("progressPercentFilled")
+    m.progressContrast = m.top.FindNode("progressContrast")
     m.reader = m.top.FindNode("reader")
     initRemoteAudio()
+    initBookCover()
     m.controlSerial = 0
     m.okHeld = false
     m.playbackFrame = invalid
@@ -35,12 +43,13 @@ sub clearDisplay(message as String)
     stopRemoteAudio()
     m.playbackFrame = invalid
     setKeepAwake(false)
-    m.bookTitle.text = "FITBAUS READ ALONG TV"
+    clearBookCover()
+    m.bookTitle.text = "FitBaus Audiobooks"
     m.author.text = ""
     m.clock.text = ""
     m.narration.text = ""
     showSummary("")
-    m.progress.width = 0
+    showProgress(0, false)
     m.status.text = message
 end sub
 
@@ -54,6 +63,7 @@ sub onFrame()
         clearDisplay(frame.message)
         return
     end if
+    updateBookCover(frame)
     m.bookTitle.text = frame.title
     m.author.text = frame.author
     m.clock.text = frame.clock
@@ -65,7 +75,7 @@ sub onFrame()
         m.narration.text = frame.narration
     end if
     showSummary(frame.summary)
-    m.progress.width = 1136 * frame.progress / 1000
+    showProgress(frame.progress, true)
     m.status.text = frame.status
     applyRemoteAudio(frame)
     renderTimedNarration(m.remoteNarrationState)
@@ -213,4 +223,84 @@ sub renderTimedNarration(state as String)
         end if
     end if
     if m.narration.text <> text then m.narration.text = text
+end sub
+
+sub initBookCover()
+    config = m.remoteConfig
+    if type(config) <> "roAssociativeArray" then return
+    if config.mode <> "live" then return
+    if type(config.url) <> "roString" and type(config.url) <> "String" then return
+    if type(config.token) <> "roString" and type(config.token) <> "String" then return
+    if not m.remoteTokenPattern.IsMatch(config.token) then return
+    if Right(config.url, 17) <> "/v1/display/frame" then return
+    if Left(config.url, 7) <> "http://" and Left(config.url, 8) <> "https://" then return
+    agent = CreateObject("roHttpAgent")
+    if agent = invalid then return
+    if not agent.AddHeader("Authorization", "Bearer " + config.token) then return
+    if Left(config.url, 8) = "https://"
+        agent.SetCertificatesFile("common:/certs/ca-bundle.crt")
+    end if
+    m.bookCover.SetHttpAgent(agent)
+    m.coverAgentReady = true
+end sub
+
+sub clearBookCover()
+    m.coverSession = ""
+    m.bookCover.visible = false
+    m.bookCover.uri = ""
+    m.bookTitle.translation = [72,40]
+    m.bookTitle.width = 812
+    m.author.translation = [72,88]
+    m.author.width = 812
+end sub
+
+sub updateBookCover(frame as Object)
+    if not m.coverAgentReady or frame.schema <> "fitbaus.display/v1" or frame.cover_available <> true
+        if m.coverSession <> "" then clearBookCover()
+        return
+    end if
+    if not validRemoteAudio(frame.audio)
+        if m.coverSession <> "" then clearBookCover()
+        return
+    end if
+    session = frame.audio.session
+    if session = m.coverSession then return
+    clearBookCover()
+    m.coverSession = session
+    m.bookTitle.translation = [160,40]
+    m.bookTitle.width = 724
+    m.author.translation = [160,88]
+    m.author.width = 724
+    base = Left(m.remoteConfig.url, Len(m.remoteConfig.url) - 6)
+    m.bookCover.uri = base + "/cover/" + session
+end sub
+
+sub onCoverLoadStatus()
+    ready = m.coverSession <> "" and m.bookCover.loadStatus = "ready"
+    m.bookCover.visible = ready
+    if m.bookCover.loadStatus = "failed" and m.coverSession <> ""
+        m.bookTitle.translation = [72,40]
+        m.bookTitle.width = 812
+        m.author.translation = [72,88]
+        m.author.width = 812
+    end if
+end sub
+
+sub showProgress(value as Integer, active as Boolean)
+    if value < 0 then value = 0
+    if value > 1000 then value = 1000
+    filled = 1136.0 * value / 1000.0
+    m.progress.width = filled
+    text = ""
+    if active
+        whole = Int(value / 10)
+        fraction = value Mod 10
+        text = whole.ToStr() + "." + fraction.ToStr() + "%"
+    end if
+    if m.progressPercent.text <> text
+        m.progressPercent.text = text
+        m.progressPercentFilled.text = text
+    end if
+    m.progressContrast.visible = active and filled > 0
+    if filled > 0 then m.progressContrast.clippingRect = [0.0, 0.0, filled, 30.0]
 end sub
