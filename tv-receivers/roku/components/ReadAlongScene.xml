@@ -4,6 +4,7 @@
         <field id="narrationFontLevel" type="integer" value="0" onChange="applyNarrationFont" />
     </interface>
     <script type="text/brightscript" uri="pkg:/components/ReadAlongScene.brs" />
+    <script type="text/brightscript" uri="pkg:/components/RemoteAudio.brs" />
     <children>
         <Rectangle width="1280" height="720" color="0x080808FF" />
         <Label id="bookTitle" translation="[72,40]" width="840" height="42" color="0xFFCE1BFF" font="font:LargeBoldSystemFont" />
@@ -16,6 +17,9 @@
         <Rectangle id="progress" translation="[72,660]" width="0" height="5" color="0xFFCE1BFF" />
         <Video id="keepAwake" visible="false" disableScreenSaver="false" />
         <Timer id="awakeTimeout" duration="12" repeat="false" />
+        <Audio id="remoteAudio" mute="true" />
+        <Timer id="remoteAudioClock" duration="0.25" repeat="true" />
+        <Timer id="remoteAudioLease" duration="6" repeat="false" />
         <FrameReader id="reader" />
     </children>
 </component>

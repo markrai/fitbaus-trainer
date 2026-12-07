@@ -11,6 +11,7 @@ sub init()
     m.status = m.top.FindNode("status")
     m.progress = m.top.FindNode("progress")
     m.reader = m.top.FindNode("reader")
+    initRemoteAudio()
     m.controlSerial = 0
     m.okHeld = false
     m.playbackFrame = invalid
@@ -26,6 +27,7 @@ sub init()
 end sub
 
 sub clearDisplay(message as String)
+    stopRemoteAudio()
     m.playbackFrame = invalid
     setKeepAwake(false)
     m.bookTitle.text = "FITBAUS READ ALONG TV"
@@ -54,6 +56,7 @@ sub onFrame()
     showSummary(frame.summary)
     m.progress.width = 1136 * frame.progress / 1000
     m.status.text = frame.status
+    applyRemoteAudio(frame)
     m.playbackFrame = invalid
     if frame.schema = "fitbaus.display/v1" and type(frame.control) = "roAssociativeArray"
         m.playbackFrame = frame
