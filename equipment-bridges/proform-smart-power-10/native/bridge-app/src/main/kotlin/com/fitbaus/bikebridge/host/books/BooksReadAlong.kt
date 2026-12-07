@@ -860,13 +860,7 @@ internal class BooksReadAlong(
         if (destroyed || currentState.session !== session || currentState.failed ||
             startMs < 0 || endMs <= startMs || endMs > session.durationMs) return emptyList()
         if (localMode) return transcript?.overlappingCues(startMs, endMs).orEmpty()
-        if (windows.revision != revision) return emptyList()
-        val first = RemoteBooksTranscript.windowStart(startMs, session.durationMs)
-        val last = RemoteBooksTranscript.windowStart(endMs - 1, session.durationMs)
-        return (first..last step RemoteBooksTranscript.WINDOW_MS).flatMap { position ->
-            val window = windows.current(position, session.durationMs)
-            if (window?.revision == revision) window.transcript.overlappingCues(startMs, endMs) else emptyList()
-        }
+        return windows.timedCues(revision, startMs, endMs, session.durationMs)
     }
 
     fun floatingNarration(): String? = if (visibility == VISIBLE && hasNarration) displayed else null
