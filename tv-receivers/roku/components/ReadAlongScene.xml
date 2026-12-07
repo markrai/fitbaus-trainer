@@ -10,7 +10,7 @@
         <Label id="author" translation="[72,88]" width="840" height="34" color="0x83B4E4FF" font="font:MediumSystemFont" />
         <Label id="clock" translation="[900,48]" width="308" height="38" horizAlign="right" color="0xC0C0C0FF" font="font:SmallSystemFont" />
         <Label id="narration" translation="[90,155]" width="1100" height="306" wrap="true" horizAlign="center" vertAlign="center" color="0xF5F5F5FF" font="font:LargeSystemFont" />
-        <Label id="summary" translation="[150,470]" width="980" height="110" wrap="true" horizAlign="center" vertAlign="center" color="0x929292FF" font="font:MediumSystemFont" />
+        <Label id="summary" translation="[150,470]" width="980" height="0" numLines="0" maxLines="0" wrap="true" horizAlign="center" vertAlign="top" scaleRotateCenter="[0,0]" color="0x929292FF" font="font:MediumSystemFont" />
         <Label id="status" translation="[72,610]" width="1136" height="34" horizAlign="center" color="0xB0B0B0FF" font="font:SmallSystemFont" />
         <Rectangle translation="[72,660]" width="1136" height="5" color="0x353535FF" />
         <Rectangle id="progress" translation="[72,660]" width="0" height="5" color="0xFFCE1BFF" />
