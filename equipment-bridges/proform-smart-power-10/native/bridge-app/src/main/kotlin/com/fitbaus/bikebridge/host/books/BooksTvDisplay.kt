@@ -53,7 +53,7 @@ internal data class BooksTvFrame(
 
 internal fun fitsTvFrame(value: String, timed: Boolean): Boolean =
     value.toByteArray(Charsets.UTF_8).size <= 4096 &&
-        (!timed || value.sumOf { ch -> if (ch.code > 127) 6 else 1 } <= 6500)
+        (!timed || value.length + 5 * value.count { it.code > 127 } <= 6500)
 
 internal data class BooksTvTimedCues(val track: Int, val seek: Int, val rows: List<BooksCue>)
 
@@ -352,13 +352,12 @@ internal class BooksTvDisplay(
                 narrationCues(playback, active.revision, from, until)) else emptyList()
             BooksTvTimedCues(command.track, command.seek, rows)
         } else null
-        val payload = frame.payload(active.id, sequence, timed)
         val renew = issued >= active.grantUntil
         nextPublish = issued + 1000
         task({
             check(ticket == generation && active.discovery.snapshot.isCurrent())
             val connection = active.discovery.connection
-            val result = request(connection, "publish", payload)
+            val result = request(connection, "publish", frame.payload(active.id, sequence, timed))
             if (renew) {
                 check(ticket == generation && active.discovery.snapshot.isCurrent())
                 val body = JSONObject().put("session", active.id).put("item_id", active.itemId)
