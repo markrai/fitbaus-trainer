@@ -13,7 +13,7 @@ NETWORKS = tuple(ipaddress.IPv4Network(n) for n in (
 FILES = (
     "manifest", "source/main.brs", "components/ReadAlongScene.xml",
     "components/ReadAlongScene.brs", "components/FrameReader.xml",
-    "components/FrameReader.brs",
+    "components/FrameReader.brs", "components/RemoteAudio.brs",
 )
 CUES = (
     "Welcome to Fitbaus Read Along TV. Your audiobook narration will appear here.",
