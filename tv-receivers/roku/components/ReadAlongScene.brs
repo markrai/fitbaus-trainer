@@ -11,6 +11,9 @@ sub init()
     m.status = m.top.FindNode("status")
     m.progress = m.top.FindNode("progress")
     m.reader = m.top.FindNode("reader")
+    m.controlSerial = 0
+    m.okHeld = false
+    m.playbackFrame = invalid
     m.keepAwake = m.top.FindNode("keepAwake")
     m.awakeTimeout = m.top.FindNode("awakeTimeout")
     m.awakeTimeout.ObserveField("fire", "onAwakeTimeout")
@@ -23,6 +26,7 @@ sub init()
 end sub
 
 sub clearDisplay(message as String)
+    m.playbackFrame = invalid
     setKeepAwake(false)
     m.bookTitle.text = "FITBAUS READ ALONG TV"
     m.author.text = ""
@@ -50,6 +54,10 @@ sub onFrame()
     showSummary(frame.summary)
     m.progress.width = 1136 * frame.progress / 1000
     m.status.text = frame.status
+    m.playbackFrame = invalid
+    if frame.schema = "fitbaus.display/v1" and type(frame.control) = "roAssociativeArray"
+        m.playbackFrame = frame
+    end if
     active = false
     if frame.schema = "fitbaus.display/v1"
         active = frame.status = "PLAYING" or frame.status = "BUFFERING"
@@ -66,6 +74,15 @@ sub applyNarrationFont()
 end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
+    if key = "OK"
+        if not press
+            m.okHeld = false
+        else if not m.okHeld
+            m.okHeld = true
+            requestPlaybackControl()
+        end if
+        return true
+    end if
     if key <> "up" and key <> "down" then return false
     if press
         level = m.top.narrationFontLevel
@@ -126,4 +143,17 @@ sub showSummary(text as String)
         m.summaryX + (m.summaryWidth - m.summary.width * factor) / 2.0,
         m.summaryY + (m.summaryHeight - bounds.height * factor) / 2.0
     ]
+end sub
+
+sub requestPlaybackControl()
+    frame = m.playbackFrame
+    if frame = invalid then return
+    if frame.status <> "PLAYING" and frame.status <> "BUFFERING" and frame.status <> "PAUSED" then return
+    m.controlSerial = m.controlSerial + 1
+    m.reader.playbackCommand = {
+        serial: m.controlSerial,
+        session: frame.control.session,
+        epoch: frame.control.epoch,
+        playing: frame.status = "PAUSED"
+    }
 end sub
