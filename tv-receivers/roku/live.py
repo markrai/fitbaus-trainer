@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from demo import FILES, ROOT, lan_address
+from roku_install import InstallError, upload_prompt
+from getpass import GetPassWarning
 
 OUTPUT = ROOT.parent.parent / "deploy" / "roku-readalong-live.zip"
 
@@ -95,6 +97,8 @@ def main():
     parser = argparse.ArgumentParser(description="Build a private Fitbaus Roku receiver; no arguments reuse the existing ZIP or prompt for initial setup")
     parser.add_argument("--server", help="Set a new Transcriber origin and generate a new receiver identity")
     parser.add_argument("--allow-cleartext", action="store_true")
+    parser.add_argument("--upload-prompt", action="store_true", help="Offer to install the generated ZIP on a Roku")
+    parser.add_argument("--zip-only", action="store_true", help="Generate without any Roku installation prompt")
     args = parser.parse_args()
     try:
         output, label = generate(args.server, args.allow_cleartext)
@@ -102,9 +106,18 @@ def main():
         parser.error(str(error))
     print("Roku sideload ZIP:", output)
     print("Display name: Roku ·", label)
-    print("Upload the ZIP using the Roku Development Application Installer.")
     print("Keep the ZIP private; it contains the receiver credential.")
+    if args.upload_prompt and not args.zip_only:
+        try:
+            if upload_prompt(output):
+                return 0
+        except (InstallError, argparse.ArgumentTypeError, OSError, EOFError, GetPassWarning, ValueError) as error:
+            parser.exit(1, f"Installation not confirmed: {error}\nZIP retained: {output}\n")
+        except KeyboardInterrupt:
+            parser.exit(130, f"Installation interrupted; outcome unverified. ZIP retained: {output}\n")
+    print("Upload the ZIP using the Roku Development Application Installer.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
