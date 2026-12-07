@@ -33,6 +33,35 @@ class LivePackageTests(unittest.TestCase):
                         self.assertEqual(struct.unpack(">II", data[16:24]), size)
                     self.assertIsNone(archive.testzip())
 
+    def test_remote_seek_uses_native_position_and_preserves_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "receiver.zip"
+            build_live("https://example.test", path)
+            with ZipFile(path) as archive:
+                audio = archive.read("components/RemoteAudio.brs").decode("utf-8")
+            apply = audio.split("sub applyRemoteAudio(frame as Object)", 1)[1].split("end sub", 1)[0]
+            native = apply.split('else if sameTrack and not sameSeek', 1)[1].split('else if sameSeek', 1)[0]
+            self.assertIn('command.mode = "playing"', native)
+            self.assertIn('m.remoteTarget = command.position_ms', native)
+            self.assertIn('m.remoteAudio.seek = m.remoteTarget / 1000.0', native)
+            self.assertIn('publishRemoteReport("loading")', native)
+            self.assertNotIn('m.remoteAudio.control = "stop"', native)
+            self.assertNotIn('mute = false', native)
+            self.assertIn('if m.remotePosition > 0 then content.PlayStart', audio)
+            tick = audio.split("sub onRemoteAudioTick()", 1)[1]
+            native_wait = tick.split('if stage = "in-place-seeking"', 1)[1].split('if stage = "starting"', 1)[0]
+            self.assertIn('if confirmRemoteTarget(state) then return', native_wait)
+            self.assertIn('elapsed >= 6000', native_wait)
+            self.assertIn('m.remotePosition = m.remoteTarget', native_wait)
+            self.assertIn('m.remoteStage = "stopping"', native_wait)
+            self.assertNotIn('failRemoteAudio()', native_wait)
+            self.assertLess(tick.index('if stage = "starting" or stage = "seeking"'),
+                            tick.index('if state = "error" or state = "stopped"'))
+            confirm = audio.split("function confirmRemoteTarget", 1)[1].split("end function", 1)[0]
+            self.assertIn('if value = invalid then return false', confirm)
+            self.assertIn('if value < 0 then return false', confirm)
+            self.assertLess(confirm.index('if position < m.remoteTarget'), confirm.index('m.remoteAudio.mute = false'))
+
     def test_origin(self):
         self.assertEqual(validate_origin("https://example.test/"), "https://example.test")
         self.assertEqual(validate_origin("http://192.168.1.10:8765", True),
