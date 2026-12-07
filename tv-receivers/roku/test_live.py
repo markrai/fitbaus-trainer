@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from live import build_live, validate_origin
+from live import build_live, existing_config, generate, validate_origin
 
 
 class LivePackageTests(unittest.TestCase):
@@ -33,6 +33,40 @@ class LivePackageTests(unittest.TestCase):
             build_live("https://example.test", path)
             with ZipFile(path) as archive:
                 self.assertNotEqual(json.loads(archive.read("config.json"))["token"], config["token"])
+
+    def test_no_argument_rebuild_preserves_receiver(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "receiver.zip"
+            _, first = build_live("http://192.168.1.10:8765", path, True)
+            config = existing_config(path)
+            _, second = generate(output=path, prompt=lambda _: self.fail("Unexpected prompt"))
+            self.assertEqual(first, second)
+            self.assertEqual(existing_config(path), config)
+            with ZipFile(path) as archive:
+                self.assertIsNone(archive.testzip())
+
+    def test_first_run_and_explicit_server(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "receiver.zip"
+            answers = iter(["http://192.168.1.10:8765", "y"])
+            generate(output=path, prompt=lambda _: next(answers))
+            previous = existing_config(path)
+            generate("https://example.test", output=path)
+            current = existing_config(path)
+            self.assertEqual(current[0], "https://example.test")
+            self.assertNotEqual(previous[1], current[1])
+
+    def test_http_declined_and_corrupt_zip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "receiver.zip"
+            answers = iter(["http://192.168.1.10:8765", "n"])
+            with self.assertRaises(ValueError):
+                generate(output=path, prompt=lambda _: next(answers))
+            self.assertFalse(path.exists())
+            path.write_bytes(b"invalid")
+            with self.assertRaises(ValueError):
+                generate(output=path, prompt=lambda _: self.fail("Unexpected prompt"))
+            self.assertEqual(path.read_bytes(), b"invalid")
 
 
 if __name__ == "__main__":
