@@ -7,7 +7,22 @@ import org.json.JSONObject
 import java.io.IOException
 import kotlin.math.roundToLong
 
-internal data class BooksAudioTrack(val url: String, val offsetMs: Long, val durationMs: Long)
+internal data class BooksAudioTrack(val url: String, val offsetMs: Long, val durationMs: Long, val rokuFormat: String? = null)
+
+internal fun rokuAudioFormat(mime: String, extension: String): String? = when (extension.lowercase(java.util.Locale.US).removePrefix(".")) {
+    "mp3" -> "mp3"
+    "m4a", "m4b", "mp4" -> "mp4"
+    "flac" -> "flac"
+    "aac" -> "es.aac-adts"
+    "" -> when (mime.lowercase(java.util.Locale.US).substringBefore(';')) {
+        "audio/mpeg", "audio/mp3" -> "mp3"
+        "audio/mp4", "audio/x-m4a", "audio/x-m4b", "video/mp4" -> "mp4"
+        "audio/flac", "audio/x-flac" -> "flac"
+        "audio/aac", "audio/aacp" -> "es.aac-adts"
+        else -> null
+    }
+    else -> null
+}
 internal data class BooksChapter(
     val title: String,
     val startMs: Long,
@@ -86,7 +101,8 @@ internal class BooksPlaybackApi(
             require(rows.length() in 1..1000)
             val tracks = (0 until rows.length()).map { index ->
                 val row = rows.getJSONObject(index)
-                BooksAudioTrack(server.audioUrl(itemId, row.getString("contentUrl")), ms(row.getDouble("startOffset")), ms(row.getDouble("duration")))
+                BooksAudioTrack(server.audioUrl(itemId, row.getString("contentUrl")), ms(row.getDouble("startOffset")), ms(row.getDouble("duration")),
+                    rokuAudioFormat(row.optString("mimeType"), row.optJSONObject("metadata")?.optString("ext").orEmpty()))
             }
             require(tracks.first().offsetMs == 0L)
             require(tracks.all { it.durationMs > 0 })

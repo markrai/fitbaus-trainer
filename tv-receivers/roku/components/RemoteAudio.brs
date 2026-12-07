@@ -1,6 +1,7 @@
 sub initRemoteAudio()
     m.remoteAudio = m.top.FindNode("remoteAudio")
     m.remoteAudio.mute = true
+    m.remoteAudio.SetHttpAgent(CreateObject("roHttpAgent"))
     m.remoteAudioClock = m.top.FindNode("remoteAudioClock")
     m.remoteAudioLease = m.top.FindNode("remoteAudioLease")
     m.remoteAudioClock.ObserveField("fire", "onRemoteAudioTick")

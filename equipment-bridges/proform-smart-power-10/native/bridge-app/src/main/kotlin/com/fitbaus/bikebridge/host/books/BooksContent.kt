@@ -95,7 +95,7 @@ internal class BooksContent(
     private val playerPanel = LinearLayout(context)
     private val prepareButton = playerHeaderAction("Transcription", accented = true)
     private val tvButton = playerHeaderAction("TV", accented = false)
-    private val tvDisplay = BooksTvDisplay(context, ::applyTvPlayback) { tvButton.text = it }
+    private val tvDisplay = BooksTvDisplay(context, ::applyTvPlayback, ::beginTvAudio, ::reportTvAudio, ::endTvAudio) { tvButton.text = it }
     private val playerTitle = text("", 26f)
     private val playerAuthor = text("", 18f)
     private val playerChapter = playerAction("Chapters").apply { gravity = Gravity.CENTER_VERTICAL or Gravity.LEFT }
@@ -454,6 +454,24 @@ internal class BooksContent(
 
     private fun currentCover() = (readAlong.cover.drawable as? BitmapDrawable)?.bitmap
 
+    private fun beginTvAudio(session: BooksPlaybackSession): Boolean {
+        if (!active || playerState.session !== session || playerState.failed) return false
+        val current = connection ?: return false
+        if (!store.isCurrent(current)) return false
+        return playback.beginTvAudio(session)
+    }
+
+    private fun reportTvAudio(session: BooksPlaybackSession, report: BooksTvAudioReport, stopping: Boolean) {
+        if (!active || playerState.session !== session || playerState.failed) return
+        val current = connection ?: return
+        if (!store.isCurrent(current)) return
+        playback.reportTvAudio(session, report, stopping)
+    }
+
+    private fun endTvAudio(session: BooksPlaybackSession, confirmed: Boolean) {
+        playback.endTvAudio(session, confirmed && active && connection?.let(store::isCurrent) == true)
+    }
+
     private fun applyTvPlayback(session: BooksPlaybackSession, playing: Boolean) {
         if (!active || playerState.session !== session || playerState.failed) return
         val current = connection ?: return
@@ -531,11 +549,12 @@ internal class BooksContent(
                 if (state.playing) "PLAYING" else if (state.wantsPlay) "BUFFERING" else "PAUSED",
                 if (session.durationMs > 0) (position * 1000 / session.durationMs).toInt() else 0)
         } else null
-        tvDisplay.update(session.takeIf { displayFrame != null }, displayFrame)
+        tvDisplay.update(session.takeIf { displayFrame != null }, displayFrame, current, item.id,
+            state.tvAudioIntent, state.speed)
         progress.isEnabled = ready
         rewind.isEnabled = ready
         forward.isEnabled = ready
-        rate.isEnabled = ready
+        rate.isEnabled = ready && state.tvAudioIntent == null
         playPause.isEnabled = ready || state.failed
         val icon = if (state.failed) 0 else if (state.wantsPlay) R.drawable.books_pause else R.drawable.books_play
         if (playbackIcon != icon) {
