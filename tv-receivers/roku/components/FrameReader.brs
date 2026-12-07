@@ -39,7 +39,22 @@ sub poll()
         schema = "fitbaus.display/v1"
         waiting = "Waiting for Fitbaus Trainer | Roku " + config.label
     end if
+    lastSerial = 0
+    lastFrame = invalid
     while true
+        command = m.top.playbackCommand
+        if live and type(command) = "roAssociativeArray"
+            if command.serial <> lastSerial
+                lastSerial = command.serial
+                if lastFrame <> invalid
+                    if type(lastFrame.control) = "roAssociativeArray"
+                        if command.session = lastFrame.control.session and command.epoch = lastFrame.control.epoch
+                            sendPlaybackControl(config, command)
+                        end if
+                    end if
+                end if
+            end if
+        end if
         port = CreateObject("roMessagePort")
         transfer = CreateObject("roUrlTransfer")
         transfer.SetMessagePort(port)
@@ -71,8 +86,10 @@ sub poll()
         end if
         if validFrame(frame, schema)
             frame.state = "ready"
+            lastFrame = frame
             m.top.frame = frame
         else
+            lastFrame = invalid
             if waitingForTrainer or not live
                 m.top.frame = {state: "error", message: waiting}
             else
@@ -81,4 +98,26 @@ sub poll()
         end if
         sleep(1000)
     end while
+end sub
+
+sub sendPlaybackControl(config as Object, command as Object)
+    suffix = "/frame"
+    if Right(config.url, Len(suffix)) <> suffix then return
+    port = CreateObject("roMessagePort")
+    transfer = CreateObject("roUrlTransfer")
+    transfer.SetMessagePort(port)
+    transfer.SetUrl(Left(config.url, Len(config.url) - Len(suffix)) + "/control")
+    if Left(config.url, 8) = "https://"
+        transfer.SetCertificatesFile("common:/certs/ca-bundle.crt")
+        transfer.EnablePeerVerification(true)
+        transfer.EnableHostVerification(true)
+    end if
+    transfer.AddHeader("Authorization", "Bearer " + config.token)
+    transfer.AddHeader("Content-Type", "application/json")
+    transfer.AddHeader("Accept", "application/json")
+    body = FormatJson({session: command.session, epoch: command.epoch, playing: command.playing})
+    if transfer.AsyncPostFromString(body)
+        event = wait(1500, port)
+        if type(event) <> "roUrlEvent" then transfer.AsyncCancel()
+    end if
 end sub
