@@ -55,6 +55,14 @@ sub poll()
                 end if
             end if
         end if
+        report = m.top.audioReport
+        if live and type(report) = "roAssociativeArray" and lastFrame <> invalid
+            if type(lastFrame.audio) = "roAssociativeArray"
+                if report.session = lastFrame.audio.session and report.report.generation = lastFrame.audio.generation
+                    sendReceiverPost(config, "/audio-report", report)
+                end if
+            end if
+        end if
         port = CreateObject("roMessagePort")
         transfer = CreateObject("roUrlTransfer")
         transfer.SetMessagePort(port)
@@ -67,6 +75,7 @@ sub poll()
         if live
             transfer.AddHeader("Authorization", "Bearer " + config.token)
             transfer.AddHeader("X-Fitbaus-Receiver", "roku-v1")
+            transfer.AddHeader("X-Fitbaus-Audio-Receiver", "v1")
         end if
         transfer.AddHeader("Accept", "application/json")
         transfer.AddHeader("Cache-Control", "no-cache")
@@ -101,12 +110,16 @@ sub poll()
 end sub
 
 sub sendPlaybackControl(config as Object, command as Object)
+    sendReceiverPost(config, "/control", {session: command.session, epoch: command.epoch, playing: command.playing})
+end sub
+
+sub sendReceiverPost(config as Object, endpoint as String, payload as Object)
     suffix = "/frame"
     if Right(config.url, Len(suffix)) <> suffix then return
     port = CreateObject("roMessagePort")
     transfer = CreateObject("roUrlTransfer")
     transfer.SetMessagePort(port)
-    transfer.SetUrl(Left(config.url, Len(config.url) - Len(suffix)) + "/control")
+    transfer.SetUrl(Left(config.url, Len(config.url) - Len(suffix)) + endpoint)
     if Left(config.url, 8) = "https://"
         transfer.SetCertificatesFile("common:/certs/ca-bundle.crt")
         transfer.EnablePeerVerification(true)
@@ -115,7 +128,7 @@ sub sendPlaybackControl(config as Object, command as Object)
     transfer.AddHeader("Authorization", "Bearer " + config.token)
     transfer.AddHeader("Content-Type", "application/json")
     transfer.AddHeader("Accept", "application/json")
-    body = FormatJson({session: command.session, epoch: command.epoch, playing: command.playing})
+    body = FormatJson(payload)
     if transfer.AsyncPostFromString(body)
         event = wait(1500, port)
         if type(event) <> "roUrlEvent" then transfer.AsyncCancel()
