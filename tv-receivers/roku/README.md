@@ -35,12 +35,24 @@ Official sideload guide: https://developer.roku.com/dev/docs/developer-setup
 
 ## Live receiver (R.2B)
 
-Requires Transcriber with display_discovery_api and an updated paired Trainer bike build. Build the ZIP once using the exact configured Transcriber origin, not the TV IP. For HTTPS use the trusted certificate hostname. For an existing explicitly trusted private IPv4 HTTP deployment add --allow-cleartext. Example:
+Requires Transcriber with display_discovery_api and an updated paired Trainer bike build. From the Trainer repository root on Windows, run:
 
 ```powershell
-python tv-receivers/roku/live.py --server http://192.168.1.10:8765 --allow-cleartext
+.\generate-roku.bat
 ```
 
-Replace the example host with VEGA's actual Transcriber origin. Upload deploy/roku-readalong-live.zip to the development installer. Keep the credential-bearing ZIP private; rebuilding rotates the receiver identity. No Python server remains running. Launch the receiver on the Roku. It displays a nonsecret identifier while waiting. Open an audiobook on the bike; the TV button discovers active receivers automatically and shows the matching Roku label. Tap that label to share; if multiple displays are present select the correct one. Tap TV · Stop to stop. No separate login or pairing code. The TV uses the private receiver capability; the bike uses its existing paired Transcriber connection. Discovery cannot authenticate a physical Roku on an untrusted network. Use only on the trusted LAN; HTTP sends narration and receiver credentials without encryption. Do not expose the service to public networks or configure redirects. Roku HTTPS certificate validation uses the platform trust store; physical TLS and redirect behavior need qualification.
+If `deploy/roku-readalong-live.zip` already exists, the generator reuses its server origin and private receiver identity automatically. On a fresh setup it asks for the exact configured Transcriber origin, not the TV IP, and confirmation if using trusted private LAN HTTP. For HTTPS use the trusted certificate hostname. Keep the previous ZIP private and retain it for subsequent rebuilds. An explicit server argument changes the configuration and generates a new receiver identity. Example:
+
+```powershell
+.\generate-roku.bat --server http://192.168.1.10:8765 --allow-cleartext
+```
+
+Replace the example host with VEGA's actual Transcriber origin. Upload deploy/roku-readalong-live.zip to the development installer. Keep the credential-bearing ZIP private; argument-free rebuilding preserves the receiver identity. On Linux use python3 tv-receivers/roku/live.py with the same options. No Python server remains running. Launch the receiver on the Roku. It displays a nonsecret identifier while waiting. Open an audiobook on the bike; the TV button discovers active receivers automatically and shows the matching Roku label. Tap that label to share; if multiple displays are present select the correct one. Tap TV · Stop to stop. No separate login or pairing code. The TV uses the private receiver capability; the bike uses its existing paired Transcriber connection. Discovery cannot authenticate a physical Roku on an untrusted network. Use only on the trusted LAN; HTTP sends narration and receiver credentials without encryption. Do not expose the service to public networks or configure redirects. Roku HTTPS certificate validation uses the platform trust store; physical TLS and redirect behavior need qualification.
 
 The first live version shows the active plain-text cue and an already-available section summary (no additional summary requests). No STEM images or additional playback controls. Stop or leave a book, switch accounts, or disconnect to end sharing. Receiver status clears stale content; one-second polling/publishing plus network latency means cue transitions are not frame-perfect. Run the fixture and packaging tests using python -m unittest discover -s tv-receivers/roku -p "test_*.py". Physical integration is pending.
+
+## Narration font size
+
+Press Up on the Roku remote to enlarge the narration, or Down to reduce it. Four native system-font levels are available: Large (the original minimum), Extra Large, Ultra Large and Largest. The size is saved in the receiver's local Roku registry and restored on launch; no network request or account is involved. Summary and header sizes remain unchanged. Normal Back navigation remains available. The receiver keeps its existing text bounds, so unusually long cues may need a smaller setting to fit at the larger presets.
+
+Physical qualification: with the receiver open, verify all four levels in both directions, no change past either limit, correct wrapping with representative long cues, and no reset when a new frame arrives. Exit with Back and reopen, then reboot Roku and reopen to verify persistence. Check that the original minimum is identical to the previous build and that playback/display relay behavior is unchanged. Sideload replacement or registry clearing may reset stored preferences. This change needs only a new receiver ZIP; no Trainer APK or Transcriber deployment change.

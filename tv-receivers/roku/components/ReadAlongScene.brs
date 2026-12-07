@@ -7,6 +7,9 @@ sub init()
     m.status = m.top.FindNode("status")
     m.progress = m.top.FindNode("progress")
     m.reader = m.top.FindNode("reader")
+    m.narrationFonts = ["font:LargeSystemFont", "font:ExtraLargeSystemFont", "font:UltraLargeSystemFont", "font:LargestSystemFont"]
+    applyNarrationFont()
+    m.top.SetFocus(true)
     clearDisplay("Connecting to Fitbaus...")
     m.reader.ObserveField("frame", "onFrame")
     m.reader.control = "RUN"
@@ -40,3 +43,22 @@ sub onFrame()
     m.progress.width = 1136 * frame.progress / 1000
     m.status.text = frame.status
 end sub
+
+sub applyNarrationFont()
+    level = m.top.narrationFontLevel
+    if level < 0 or level >= m.narrationFonts.Count() then level = 0
+    m.narration.font = m.narrationFonts[level]
+end sub
+
+function onKeyEvent(key as String, press as Boolean) as Boolean
+    if key <> "up" and key <> "down" then return false
+    if press
+        level = m.top.narrationFontLevel
+        if key = "up" and level < m.narrationFonts.Count() - 1
+            m.top.narrationFontLevel = level + 1
+        else if key = "down" and level > 0
+            m.top.narrationFontLevel = level - 1
+        end if
+    end if
+    return true
+end function

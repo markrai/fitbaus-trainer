@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <component name="ReadAlongScene" extends="Scene">
+    <interface>
+        <field id="narrationFontLevel" type="integer" value="0" onChange="applyNarrationFont" />
+    </interface>
     <script type="text/brightscript" uri="pkg:/components/ReadAlongScene.brs" />
     <children>
         <Rectangle width="1280" height="720" color="0x080808FF" />
