@@ -62,6 +62,12 @@ internal class ArcadeModeController(private val hooks: ArcadeModeHooks) {
         if (resumed) start()
     }
 
+    fun returnFromBooks(): Boolean {
+        if (destroyed || !resumed || mode != ArcadeMode.Books) return false
+        select(ArcadeMode.Dashboard)
+        return true
+    }
+
     fun onHostResume() {
         if (destroyed) return
         resumed = true
