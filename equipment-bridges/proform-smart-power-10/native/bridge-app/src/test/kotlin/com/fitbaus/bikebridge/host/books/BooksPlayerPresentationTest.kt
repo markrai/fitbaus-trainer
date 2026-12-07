@@ -24,6 +24,14 @@ class BooksPlayerPresentationTest {
     }
 
     @Test
+    fun rollingSummaryDemandIsSharedByBikeFullscreenAndActiveTvAudio() {
+        assertEquals(false, BooksPlayerPresentation.sectionSummaryDemand(false, false))
+        assertEquals(true, BooksPlayerPresentation.sectionSummaryDemand(true, false))
+        assertEquals(true, BooksPlayerPresentation.sectionSummaryDemand(false, true))
+        assertEquals(true, BooksPlayerPresentation.sectionSummaryDemand(true, true))
+    }
+
+    @Test
     fun dormantRecapPanelRequiresFullscreenAndExplicitSelection() {
         assertEquals(false, BooksPlayerPresentation.recapPanelVisible(false, false))
         assertEquals(false, BooksPlayerPresentation.recapPanelVisible(false, true))

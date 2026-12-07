@@ -255,7 +255,11 @@ class RemoteBooksDiagramTest {
         val root = "src/main/kotlin/com/fitbaus/bikebridge/host/"
         val readAlong = File(root + "books/BooksReadAlong.kt").readText()
         val content = File(root + "books/BooksContent.kt").readText()
-        assertTrue(readAlong.contains("if (ready != null) prefetchDiagram()"))
+        assertTrue(readAlong.contains("if (fullscreen && ready != null) prefetchDiagram()"))
+        val prefetch = readAlong.substringAfter("private fun prefetchDiagram(): Boolean {")
+            .substringBefore("private fun exploreConcept(")
+        assertTrue(prefetch.contains("if (destroyed || !fullscreen || !isShown) return false"))
+        assertFalse(readAlong.contains("if (ready != null) prefetchDiagram()"))
         assertTrue(readAlong.contains("if (diagramScope.ticket !== ticket) return@post"))
         assertTrue(readAlong.contains("summarySelection(livePosition())"))
         assertTrue(readAlong.contains("diagramScope.matches(liveSelection, diagramSummary(liveSelection))"))

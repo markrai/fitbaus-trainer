@@ -258,8 +258,11 @@ internal class BooksReadAlong(
         fullscreen = value
         if (value) readingSelection.reset()
         if (!value) {
-            inlineAttempt.reset()
-            if (!canRetainConcepts()) dismissSummary()
+            if (tvSummaryDemand()) dismissBikeSummary()
+            else {
+                inlineAttempt.reset()
+                if (!canRetainConcepts()) dismissSummary()
+            }
         }
         fullscreenButton.expanded = value
         fullscreenButton.contentDescription = if (value) "Exit fullscreen narration" else "Enter fullscreen narration"
@@ -329,6 +332,14 @@ internal class BooksReadAlong(
 
     private fun canShowSummary(): Boolean = fullscreen && summaryContextAvailable()
 
+    private fun tvSummaryDemand(): Boolean = currentState.tvAudioIntent != null &&
+        currentState.session != null && !currentState.failed
+
+    private fun sectionSummaryDemand(): Boolean =
+        BooksPlayerPresentation.sectionSummaryDemand(fullscreen, tvSummaryDemand())
+
+    private fun canRequestSectionSummary(): Boolean = sectionSummaryDemand() && summaryContextAvailable()
+
     private fun canRetainConcepts(): Boolean {
         val selection = summarySelection(livePosition())
         return diagramScope.state is BooksDiagramState.Concepts &&
@@ -375,7 +386,7 @@ internal class BooksReadAlong(
             invalidatedDiagramSummary = diagramScope.ticket?.identity?.summary
             clearDiagram()
         }
-        if (ready != null) prefetchDiagram()
+        if (fullscreen && ready != null) prefetchDiagram()
         val availability = readingAvailability()
         val recap = BooksPlayerPresentation.recapPanelVisible(fullscreen, recapSelection != null)
         val mode = readingSelection.visibleMode(fullscreen)
@@ -700,14 +711,14 @@ internal class BooksReadAlong(
     }
 
     private fun maybeStartInlineSummary() {
-        if (!fullscreen || !hasNarration || recapSelection != null || summarySection != null || !canShowSummary()) return
+        if (!hasNarration || recapSelection != null || summarySection != null || !canRequestSectionSummary()) return
         val selection = summarySelection() ?: return
         if (!inlineAttempt.begin(selection)) return
         showSummary(false)
     }
 
     private fun showSummary(retryTranscript: Boolean) {
-        if (!canShowSummary()) return
+        if (!canRequestSectionSummary()) return
         val selection = summarySelection() ?: return
         val connection = books ?: return
         dismissSummary()
@@ -736,7 +747,7 @@ internal class BooksReadAlong(
             }
             main.post {
                 if (ticket != planGeneration || planningSelection == null) return@post
-                if (!canShowSummary() || !planningMatches()) {
+                if (!canRequestSectionSummary() || !planningMatches()) {
                     dismissSummary()
                     return@post
                 }
@@ -820,7 +831,9 @@ internal class BooksReadAlong(
             clearSummaryPanel()
             return
         }
-        if (!fullscreen || (summarySection == null && recapSelection == null)) return
+        if (recapSelection != null) {
+            if (!fullscreen) return
+        } else if (!sectionSummaryDemand() || summarySection == null) return
         summaryState = state
         if (recapSelection == null) {
             updateSummaryChrome()
@@ -856,6 +869,19 @@ internal class BooksReadAlong(
         cancelSummary()
     }
 
+    fun dismissBikeSummary() {
+        if (!tvSummaryDemand()) {
+            dismissSummary()
+            return
+        }
+        if (recapSelection != null) {
+            inlineAttempt.reset()
+            dismissSummary()
+        } else if (!canRetainConcepts()) {
+            clearDiagram()
+        }
+    }
+
     fun tvCues(session: BooksPlaybackSession, revision: String, startMs: Long, endMs: Long): List<BooksCue> {
         if (destroyed || currentState.session !== session || currentState.failed ||
             startMs < 0 || endMs <= startMs || endMs > session.durationMs) return emptyList()
@@ -865,7 +891,7 @@ internal class BooksReadAlong(
 
     fun floatingNarration(): String? = if (visibility == VISIBLE && hasNarration) displayed else null
 
-    fun tvSummary(): String = if (currentSummaryReady(summarySelection(currentState.positionMs)))
+    fun tvSummary(): String = if (tvSummaryDemand() && currentSummaryReady(summarySelection(currentState.positionMs)))
         (summaryState as? BooksSummaryState.Ready)?.summary.orEmpty() else ""
 
     fun currentSection(): BooksSectionTranscript? {
@@ -884,7 +910,7 @@ internal class BooksReadAlong(
     }
 
     fun requestCurrentSummary(retryTranscript: Boolean = false, onState: (BooksSummaryState) -> Unit): Boolean {
-        if (!canShowSummary()) return false
+        if (!canRequestSectionSummary()) return false
         val selection = summarySelection() ?: return false
         val connection = books ?: return false
         cancelSummary()
@@ -895,7 +921,7 @@ internal class BooksReadAlong(
         fun deliver(state: BooksSummaryState) {
             main.post {
                 val current = summarySelection()
-                if (!summaryScope.accepts(ticket, current)) return@post
+                if (!canRequestSectionSummary() || !summaryScope.accepts(ticket, current)) return@post
                 if (!summaryScope.accepts(ticket, current, state.revision)) {
                     cancelSummary()
                     return@post
@@ -1006,7 +1032,12 @@ internal class BooksReadAlong(
 
     fun render(state: BooksPlayerState) {
         if (visibility != VISIBLE) return
+        val previousTvDemand = tvSummaryDemand()
         currentState = state
+        if (previousTvDemand && !tvSummaryDemand() && !fullscreen) {
+            inlineAttempt.reset()
+            if (!canRetainConcepts()) dismissSummary()
+        }
         if (diagramScope.ticket != null && !diagramConnectionMatches()) {
             invalidatedDiagramSummary = diagramScope.ticket?.identity?.summary
             clearDiagram()
@@ -1017,7 +1048,7 @@ internal class BooksReadAlong(
             sectionPlans.configure(session, windows.sectionPlanAvailable)
         }
         if ((summaryScope.active && (!summaryScope.matches(summarySelection()) || !summaryContextAvailable())) ||
-            (planningSelection != null && (!planningMatches() || !canShowSummary())) ||
+            (planningSelection != null && (!planningMatches() || !canRequestSectionSummary())) ||
             recapSelection?.let { !recapMatches(it) } == true) dismissSummary()
         if (ready && !localMode) {
             windows.plan(state.positionMs, session.durationMs, state.wantsPlay)?.let(::load)
