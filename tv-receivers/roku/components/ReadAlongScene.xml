@@ -14,17 +14,20 @@
         <Label id="narration" translation="[90,155]" width="1100" height="306" wrap="true" horizAlign="center" vertAlign="center" color="0xF5F5F5FF" font="font:LargeSystemFont" />
         <Label id="summary" translation="[150,470]" width="980" height="0" numLines="0" maxLines="0" wrap="true" horizAlign="center" vertAlign="top" scaleRotateCenter="[0,0]" color="0x929292FF" font="font:MediumSystemFont" />
         <Label id="status" translation="[72,610]" width="1136" height="34" horizAlign="center" color="0xB0B0B0FF" font="font:SmallSystemFont" />
-        <Rectangle translation="[72,650]" width="1136" height="30" color="0x353535FF" />
-        <Rectangle id="progress" translation="[72,650]" width="0" height="30" color="0xFFCE1BFF" />
-        <Label id="progressPercent" translation="[72,650]" width="1136" height="30" horizAlign="center" vertAlign="center" color="0xF5F5F5FF" font="font:SmallSystemFont" />
-        <Group id="progressContrast" translation="[72,650]" visible="false">
-            <Label id="progressPercentFilled" width="1136" height="30" horizAlign="center" vertAlign="center" color="0x080808FF" font="font:SmallSystemFont" />
+        <Rectangle translation="[72,660]" width="1136" height="5" color="0x3D3D3DFF" />
+        <Rectangle id="progress" translation="[72,660]" width="0" height="5" color="0xFFCE1BFF" />
+        <Group id="progressThumb" translation="[52,642.5]" visible="false">
+            <Poster width="40" height="40" uri="pkg:/images/progress-thumb.png" />
+            <Label id="progressPercent" width="40" height="40" horizAlign="center" vertAlign="center" color="0x000000FF">
+                <Font role="font" uri="font:BoldSystemFontFile" size="13" />
+            </Label>
         </Group>
         <Video id="keepAwake" visible="false" disableScreenSaver="false" />
         <Timer id="awakeTimeout" duration="12" repeat="false" />
         <Audio id="remoteAudio" mute="true" />
         <Timer id="remoteAudioClock" duration="0.25" repeat="true" />
         <Timer id="remoteAudioLease" duration="6" repeat="false" />
+        <BookCoverReader id="coverReader" />
         <FrameReader id="reader" />
     </children>
 </component>

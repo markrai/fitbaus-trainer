@@ -2,7 +2,9 @@ sub init()
     m.bookTitle = m.top.FindNode("bookTitle")
     m.bookCover = m.top.FindNode("bookCover")
     m.coverSession = ""
-    m.coverAgentReady = false
+    m.coverSerial = 0
+    m.coverReader = m.top.FindNode("coverReader")
+    m.coverReader.ObserveField("result", "onCoverResult")
     m.bookCover.ObserveField("loadStatus", "onCoverLoadStatus")
     m.author = m.top.FindNode("author")
     m.clock = m.top.FindNode("clock")
@@ -18,11 +20,10 @@ sub init()
     m.status = m.top.FindNode("status")
     m.progress = m.top.FindNode("progress")
     m.progressPercent = m.top.FindNode("progressPercent")
-    m.progressPercentFilled = m.top.FindNode("progressPercentFilled")
-    m.progressContrast = m.top.FindNode("progressContrast")
+    m.progressThumb = m.top.FindNode("progressThumb")
     m.reader = m.top.FindNode("reader")
     initRemoteAudio()
-    initBookCover()
+    m.coverReader.control = "RUN"
     m.controlSerial = 0
     m.okHeld = false
     m.playbackFrame = invalid
@@ -225,37 +226,26 @@ sub renderTimedNarration(state as String)
     if m.narration.text <> text then m.narration.text = text
 end sub
 
-sub initBookCover()
-    config = m.remoteConfig
-    if type(config) <> "roAssociativeArray" then return
-    if config.mode <> "live" then return
-    if type(config.url) <> "roString" and type(config.url) <> "String" then return
-    if type(config.token) <> "roString" and type(config.token) <> "String" then return
-    if not m.remoteTokenPattern.IsMatch(config.token) then return
-    if Right(config.url, 17) <> "/v1/display/frame" then return
-    if Left(config.url, 7) <> "http://" and Left(config.url, 8) <> "https://" then return
-    agent = CreateObject("roHttpAgent")
-    if agent = invalid then return
-    if not agent.AddHeader("Authorization", "Bearer " + config.token) then return
-    if Left(config.url, 8) = "https://"
-        agent.SetCertificatesFile("common:/certs/ca-bundle.crt")
-    end if
-    m.bookCover.SetHttpAgent(agent)
-    m.coverAgentReady = true
-end sub
-
-sub clearBookCover()
-    m.coverSession = ""
-    m.bookCover.visible = false
-    m.bookCover.uri = ""
+sub restoreHeaderWidth()
     m.bookTitle.translation = [72,40]
     m.bookTitle.width = 812
     m.author.translation = [72,88]
     m.author.width = 812
 end sub
 
+sub clearBookCover()
+    if m.coverSession <> ""
+        m.coverSerial = m.coverSerial + 1
+        m.coverReader.request = {serial: m.coverSerial, session: ""}
+    end if
+    m.coverSession = ""
+    m.bookCover.visible = false
+    m.bookCover.uri = ""
+    restoreHeaderWidth()
+end sub
+
 sub updateBookCover(frame as Object)
-    if not m.coverAgentReady or frame.schema <> "fitbaus.display/v1" or frame.cover_available <> true
+    if frame.schema <> "fitbaus.display/v1" or frame.cover_available <> true
         if m.coverSession <> "" then clearBookCover()
         return
     end if
@@ -267,22 +257,31 @@ sub updateBookCover(frame as Object)
     if session = m.coverSession then return
     clearBookCover()
     m.coverSession = session
+    m.coverSerial = m.coverSerial + 1
+    m.coverReader.request = {serial: m.coverSerial, session: session}
+end sub
+
+sub onCoverResult()
+    result = m.coverReader.result
+    if type(result) <> "roAssociativeArray" then return
+    if result.serial <> m.coverSerial or result.session <> m.coverSession or m.coverSession = "" then return
+    if result.uri = ""
+        restoreHeaderWidth()
+        return
+    end if
     m.bookTitle.translation = [160,40]
     m.bookTitle.width = 724
     m.author.translation = [160,88]
     m.author.width = 724
-    base = Left(m.remoteConfig.url, Len(m.remoteConfig.url) - 6)
-    m.bookCover.uri = base + "/cover/" + session
+    m.bookCover.visible = true
+    m.bookCover.uri = result.uri
 end sub
 
 sub onCoverLoadStatus()
-    ready = m.coverSession <> "" and m.bookCover.loadStatus = "ready"
-    m.bookCover.visible = ready
     if m.bookCover.loadStatus = "failed" and m.coverSession <> ""
-        m.bookTitle.translation = [72,40]
-        m.bookTitle.width = 812
-        m.author.translation = [72,88]
-        m.author.width = 812
+        print "FitBaus cover image decode failed"
+        m.bookCover.visible = false
+        restoreHeaderWidth()
     end if
 end sub
 
@@ -291,16 +290,9 @@ sub showProgress(value as Integer, active as Boolean)
     if value > 1000 then value = 1000
     filled = 1136.0 * value / 1000.0
     m.progress.width = filled
-    text = ""
-    if active
-        whole = Int(value / 10)
-        fraction = value Mod 10
-        text = whole.ToStr() + "." + fraction.ToStr() + "%"
-    end if
-    if m.progressPercent.text <> text
-        m.progressPercent.text = text
-        m.progressPercentFilled.text = text
-    end if
-    m.progressContrast.visible = active and filled > 0
-    if filled > 0 then m.progressContrast.clippingRect = [0.0, 0.0, filled, 30.0]
+    whole = Int(value / 10)
+    text = whole.ToStr() + "%"
+    if m.progressPercent.text <> text then m.progressPercent.text = text
+    m.progressThumb.translation = [52.0 + filled, 642.5]
+    m.progressThumb.visible = active
 end sub

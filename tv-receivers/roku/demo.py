@@ -14,7 +14,8 @@ FILES = (
     "manifest", "source/main.brs", "components/ReadAlongScene.xml",
     "components/ReadAlongScene.brs", "components/FrameReader.xml",
     "components/FrameReader.brs", "components/RemoteAudio.brs",
-    "images/channel-icon-hd.png", "images/channel-icon-fhd.png",
+    "components/BookCoverReader.xml", "components/BookCoverReader.brs",
+    "images/channel-icon-hd.png", "images/channel-icon-fhd.png", "images/progress-thumb.png",
 )
 CUES = (
     "Welcome to FitBaus Audiobooks. Your audiobook narration will appear here.",
