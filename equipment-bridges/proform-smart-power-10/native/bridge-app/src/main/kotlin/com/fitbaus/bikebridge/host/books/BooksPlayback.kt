@@ -168,6 +168,21 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
         publish()
     }
 
+    fun setRemotePlaying(session: BooksPlaybackSession, playing: Boolean) {
+        val engine = player ?: return
+        if (state.failed || state.session !== session) return
+        val current = engine.playWhenReady && engine.playbackState != Player.STATE_ENDED
+        if (current == playing) return
+        sample()
+        if (playing) {
+            if (engine.playbackState == Player.STATE_ENDED) seek(0)
+            engine.play()
+        } else {
+            engine.pause()
+        }
+        publish()
+    }
+
     fun seek(positionMs: Long) {
         val engine = player ?: return
         val session = state.session ?: return

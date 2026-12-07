@@ -34,7 +34,17 @@ internal data class BooksTvFrame(
     }
 }
 
-internal class BooksTvDisplay(private val context: Context, private val changed: (String) -> Unit) {
+internal fun playbackIntent(status: String): Boolean? = when (status) {
+    "PLAYING", "BUFFERING" -> true
+    "PAUSED" -> false
+    else -> null
+}
+
+internal class BooksTvDisplay(
+    private val context: Context,
+    private val playbackControl: (BooksPlaybackSession, Boolean) -> Unit,
+    private val changed: (String) -> Unit,
+) {
     private val store = TranscriberConnectionStore(context)
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -47,6 +57,7 @@ internal class BooksTvDisplay(private val context: Context, private val changed:
     private var pendingStop: Session? = null
     private var owner: BooksPlaybackSession? = null
     private var latest: BooksTvFrame? = null
+    private var intentGeneration = 0L
     private var dialog: AlertDialog? = null
     private var generation = 0L
     private var busy = false
@@ -59,8 +70,11 @@ internal class BooksTvDisplay(private val context: Context, private val changed:
 
     private fun request(connection: TranscriberConnection, action: String, body: String? = null): JSONObject {
         val url = "${connection.address}/v1/display/$action"
+        val headers = mapOf("Authorization" to "Bearer ${connection.token}").let {
+            if (action == "publish") it + ("X-Fitbaus-Playback-Control" to "v1") else it
+        }
         val response = if (body == null) http.get(url, connection.token)
-            else http.post(url, mapOf("Authorization" to "Bearer ${connection.token}"), body)
+            else http.post(url, headers, body)
         if (response.status != 200) throw java.io.IOException("Display HTTP ${response.status}")
         return JSONObject(response.body)
     }
@@ -108,6 +122,7 @@ internal class BooksTvDisplay(private val context: Context, private val changed:
             if (owner != null || session != null || discovery != null) stop()
             owner = playback
         }
+        if (latest?.status?.let(::playbackIntent) != frame?.status?.let(::playbackIntent)) intentGeneration++
         latest = frame
         if (playback == null || frame == null) return
         val active = session
@@ -218,8 +233,11 @@ internal class BooksTvDisplay(private val context: Context, private val changed:
 
     private fun publish(active: Session, frame: BooksTvFrame) {
         val ticket = generation
+        val playback = owner ?: return
         val sequence = active.sequence++
-        nextPublish = SystemClock.elapsedRealtime() + 1000
+        val intentTicket = intentGeneration
+        val issued = SystemClock.elapsedRealtime()
+        nextPublish = issued + 1000
         task({
             check(active.discovery.snapshot.isCurrent())
             request(active.discovery.connection, "publish", frame.payload(active.id, sequence))
@@ -227,6 +245,16 @@ internal class BooksTvDisplay(private val context: Context, private val changed:
             if (ticket != generation || session !== active) return@task
             if (result.isFailure) {
                 stop()
+                return@task
+            }
+            val desired = result.getOrNull()?.optJSONObject("playback_control")?.opt("playing") as? Boolean
+            val intent = playbackIntent(frame.status)
+            if (desired != null && intent != null && desired != intent &&
+                owner === playback && intentTicket == intentGeneration &&
+                latest?.status?.let(::playbackIntent) == intent &&
+                active.discovery.snapshot.isCurrent() &&
+                SystemClock.elapsedRealtime() - issued < 3000L) {
+                playbackControl(playback, desired)
             }
         }
     }
