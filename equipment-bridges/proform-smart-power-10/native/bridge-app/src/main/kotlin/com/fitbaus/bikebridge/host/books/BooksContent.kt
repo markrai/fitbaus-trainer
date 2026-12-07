@@ -95,7 +95,7 @@ internal class BooksContent(
     private val playerPanel = LinearLayout(context)
     private val prepareButton = playerHeaderAction("Transcription", accented = true)
     private val tvButton = playerHeaderAction("TV", accented = false)
-    private val tvDisplay = BooksTvDisplay(context, ::applyTvPlayback, ::beginTvAudio, ::reportTvAudio, ::endTvAudio) { tvButton.text = it }
+    private val tvDisplay = BooksTvDisplay(context, ::applyTvPlayback, ::beginTvAudio, ::reportTvAudio, ::endTvAudio, ::tvCues) { tvButton.text = it }
     private val playerTitle = text("", 26f)
     private val playerAuthor = text("", 18f)
     private val playerChapter = playerAction("Chapters").apply { gravity = Gravity.CENTER_VERTICAL or Gravity.LEFT }
@@ -453,6 +453,9 @@ internal class BooksContent(
     }
 
     private fun currentCover() = (readAlong.cover.drawable as? BitmapDrawable)?.bitmap
+
+    private fun tvCues(session: BooksPlaybackSession, revision: String, startMs: Long, endMs: Long): List<BooksCue> =
+        readAlong.tvCues(session, revision, startMs, endMs)
 
     private fun beginTvAudio(session: BooksPlaybackSession): Boolean {
         if (!active || playerState.session !== session || playerState.failed) return false

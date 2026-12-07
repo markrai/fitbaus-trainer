@@ -26,6 +26,16 @@ internal class ReadAlongWindowBuffer {
     fun current(positionMs: Long, durationMs: Long): RemoteBooksWindow? =
         windows[RemoteBooksTranscript.windowStart(positionMs, durationMs)]
 
+    fun timedCues(expectedRevision: String, startMs: Long, endMs: Long, durationMs: Long): List<BooksCue> {
+        if (revision != expectedRevision || startMs < 0 || endMs <= startMs || endMs > durationMs) return emptyList()
+        val first = RemoteBooksTranscript.windowStart(startMs, durationMs)
+        val last = RemoteBooksTranscript.windowStart(endMs - 1, durationMs)
+        return (first..last step RemoteBooksTranscript.WINDOW_MS).flatMap { position ->
+            val window = windows[position]
+            if (window?.revision == expectedRevision) window.transcript.overlappingCues(startMs, endMs) else emptyList()
+        }
+    }
+
     fun sectionTranscript(section: BooksSection): BooksSectionTranscript =
         BooksSectionResolver.remote(section, windows, revision)
 

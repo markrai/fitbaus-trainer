@@ -52,6 +52,8 @@ sub stopRemoteAudio()
     m.remoteAudioClock.control = "stop"
     m.remoteCommand = invalid
     m.remoteStage = "idle"
+    m.remoteNarrationState = "loading"
+    renderTimedNarration(m.remoteNarrationState)
     m.reader.audioReport = invalid
 end sub
 
@@ -91,6 +93,7 @@ sub applyRemoteAudio(frame as Object)
     m.remoteLastSession = command.session
     m.remoteLastGeneration = command.generation
     m.remoteCommand = command
+    m.remoteNarrationState = "loading"
     m.reader.audioReport = invalid
     m.remoteAudio.mute = true
     m.remoteTransition.Mark()
@@ -154,6 +157,8 @@ end sub
 sub publishRemoteReport(state as String)
     command = m.remoteCommand
     if command = invalid then return
+    m.remoteNarrationState = state
+    renderTimedNarration(state)
     m.reader.audioReport = {
         session: command.session,
         report: {

@@ -3,6 +3,9 @@ sub init()
     m.author = m.top.FindNode("author")
     m.clock = m.top.FindNode("clock")
     m.narration = m.top.FindNode("narration")
+    m.timedNarration = false
+    m.timedCuePacket = invalid
+    m.remoteNarrationState = "loading"
     m.summary = m.top.FindNode("summary")
     m.summaryWidth = 980.0
     m.summaryHeight = 110.0
@@ -27,6 +30,8 @@ sub init()
 end sub
 
 sub clearDisplay(message as String)
+    m.timedNarration = false
+    m.timedCuePacket = invalid
     stopRemoteAudio()
     m.playbackFrame = invalid
     setKeepAwake(false)
@@ -52,11 +57,18 @@ sub onFrame()
     m.bookTitle.text = frame.title
     m.author.text = frame.author
     m.clock.text = frame.clock
-    m.narration.text = frame.narration
+    m.timedNarration = frame.schema = "fitbaus.display/v1" and frame.DoesExist("timed_cues")
+    m.timedCuePacket = invalid
+    if m.timedNarration
+        if validTimedCues(frame.timed_cues) then m.timedCuePacket = frame.timed_cues
+    else
+        m.narration.text = frame.narration
+    end if
     showSummary(frame.summary)
     m.progress.width = 1136 * frame.progress / 1000
     m.status.text = frame.status
     applyRemoteAudio(frame)
+    renderTimedNarration(m.remoteNarrationState)
     m.playbackFrame = invalid
     if frame.schema = "fitbaus.display/v1" and type(frame.control) = "roAssociativeArray"
         m.playbackFrame = frame
@@ -159,4 +171,46 @@ sub requestPlaybackControl()
         epoch: frame.control.epoch,
         playing: frame.status = "PAUSED"
     }
+end sub
+
+function validTimedCues(packet as Dynamic) as Boolean
+    if type(packet) <> "roAssociativeArray" then return false
+    if packet.Count() <> 3 then return false
+    if not isAudioInteger(packet.track) or not isAudioInteger(packet.seek) then return false
+    if packet.track < 0 or packet.track > 999 or packet.seek < 0 then return false
+    if type(packet.rows) <> "roArray" then return false
+    if packet.rows.Count() > 12 then return false
+    previousEnd = 0
+    for each cue in packet.rows
+        if type(cue) <> "roAssociativeArray" then return false
+        if cue.Count() <> 3 then return false
+        if not isAudioInteger(cue.start_ms) or not isAudioInteger(cue.end_ms) then return false
+        if cue.start_ms < previousEnd or cue.end_ms <= cue.start_ms then return false
+        if type(cue.text) <> "roString" and type(cue.text) <> "String" then return false
+        if Len(cue.text) = 0 or Len(cue.text) > 1920 then return false
+        previousEnd = cue.end_ms
+    end for
+    return true
+end function
+
+sub renderTimedNarration(state as String)
+    if not m.timedNarration then return
+    text = "…"
+    packet = m.timedCuePacket
+    command = m.remoteCommand
+    if packet <> invalid and command <> invalid
+        if packet.track = command.track and packet.seek = command.seek
+            if state = "playing" or state = "paused"
+                position = m.remotePosition
+                for each cue in packet.rows
+                    if position < cue.start_ms then exit for
+                    if position < cue.end_ms and cue.end_ms <= command.duration_ms
+                        text = cue.text
+                        exit for
+                    end if
+                end for
+            end if
+        end if
+    end if
+    if m.narration.text <> text then m.narration.text = text
 end sub

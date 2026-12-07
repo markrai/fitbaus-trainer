@@ -18,6 +18,20 @@ class ReadAlongWindowBufferTest {
     }
 
     @Test
+    fun timedCuesSpanCachedWindowsButRejectMismatchedRevision() {
+        val buffer = ReadAlongWindowBuffer()
+        buffer.begin(ReadAlongWindowRequest(0, false))
+        buffer.complete(window(0).copy(transcript = BooksTranscript(listOf(
+            BooksCue(299_000, 300_000, "End of first window")))), 299_000, duration)
+        ready(buffer, 300_000, 299_000)
+        assertEquals(listOf("End of first window", "Window 300000"),
+            buffer.timedCues("revision", 299_500, 301_000, duration).map { it.text })
+        assertTrue(buffer.timedCues("other", 299_500, 301_000, duration).isEmpty())
+        buffer.clear()
+        assertTrue(buffer.timedCues("revision", 299_500, 301_000, duration).isEmpty())
+    }
+
+    @Test
     fun prefetchKeepsCurrentTextAndSwitchesAtBoundary() {
         val buffer = ReadAlongWindowBuffer()
         assertEquals(ReadAlongWindowRequest(0, false), buffer.plan(10, duration, true))

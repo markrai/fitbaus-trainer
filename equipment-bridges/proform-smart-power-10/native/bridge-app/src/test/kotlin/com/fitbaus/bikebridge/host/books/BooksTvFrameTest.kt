@@ -7,6 +7,44 @@ import org.junit.jupiter.api.Test
 
 class BooksTvFrameTest {
     @Test
+    fun timedCuesClipAtTrackBoundariesWithoutChangingTextOrRelativeTiming() {
+        val track = BooksAudioTrack("http://example.test", 1000, 2000, "mp3")
+        val cues = listOf(BooksCue(0, 900, "before"), BooksCue(900, 1200, "first"),
+            BooksCue(1400, 1800, "middle"), BooksCue(2800, 3500, "last"),
+            BooksCue(3500, 4000, "after"))
+        assertEquals(listOf(BooksCue(0, 200, "first"), BooksCue(400, 800, "middle"),
+            BooksCue(1800, 2000, "last")), trackLocalTvCues(track, cues))
+    }
+
+    @Test
+    fun timedPacketRetainsSeekAndTrackEvenWhenNoTranscriptIsAvailable() {
+        val frame = BooksTvFrame("Book", "Author", "", "Old", "", "PLAYING", 0)
+        val packet = JSONObject(frame.payload("a".repeat(32), 1, BooksTvTimedCues(3, 7, emptyList())))
+            .getJSONObject("frame").getJSONObject("timed_cues")
+        assertEquals(3, packet.getInt("track"))
+        assertEquals(7, packet.getInt("seek"))
+        assertEquals(0, packet.getJSONArray("rows").length())
+    }
+
+    @Test
+    fun timedPacketRespectsBothWireBudgetsAndPreservesOrderedPrefix() {
+        val frame = BooksTvFrame("Book", "Author", "", "Narration", "Summary", "PLAYING", 1)
+        val cues = (0 until 12).map { index ->
+            BooksCue(index * 1000L, (index + 1) * 1000L, "界".repeat(480))
+        }
+        val encoded = frame.payload("a".repeat(32), 1, BooksTvTimedCues(0, 0, cues))
+        assertTrue(encoded.toByteArray(Charsets.UTF_8).size <= 4096)
+        assertTrue(encoded.length + 5 * encoded.count { it.code > 127 } <= 6500)
+        val rows = JSONObject(encoded).getJSONObject("frame").getJSONObject("timed_cues").getJSONArray("rows")
+        assertTrue(rows.length() in 1..11)
+        for (index in 0 until rows.length()) {
+            assertEquals(cues[index].startMs, rows.getJSONObject(index).getLong("start_ms"))
+            assertEquals(cues[index].endMs, rows.getJSONObject(index).getLong("end_ms"))
+            assertEquals(cues[index].text, rows.getJSONObject(index).getString("text"))
+        }
+    }
+
+    @Test
     fun remotePlaybackIntentDistinguishesPauseFromBuffering() {
         assertEquals(true, playbackIntent("PLAYING"))
         assertEquals(true, playbackIntent("BUFFERING"))
