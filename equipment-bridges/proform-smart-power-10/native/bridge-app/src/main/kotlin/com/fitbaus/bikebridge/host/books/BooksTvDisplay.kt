@@ -74,7 +74,7 @@ internal class BooksTvDisplay(
     private var speed = 1f
     private var intentGeneration = 0L
     private var dialog: AlertDialog? = null
-    private var generation = 0L
+    @Volatile private var generation = 0L
     private var busy = false
     private var destroyed = false
     private var nextDiscovery = 0L
@@ -267,7 +267,7 @@ internal class BooksTvDisplay(
             require(BooksIdentifier.isValid(sourceId) && BooksIdentifier.isValid(item))
             val manifest = sourceRequest(found.connection, source, "/v1/items/$item/manifest")
             val revision = verifyTvAudioManifest(manifest, item, sourceId, playback)
-            check(found.snapshot.isCurrent())
+            check(ticket == generation && found.snapshot.isCurrent())
             val result = post(found.connection, "start", JSONObject().put("display_id", target.id))
             val id = result.getString("session")
             require(id.matches(Regex("[0-9a-f]{32}")))
@@ -312,10 +312,11 @@ internal class BooksTvDisplay(
         val renew = issued >= active.grantUntil
         nextPublish = issued + 1000
         task({
-            check(active.discovery.snapshot.isCurrent())
+            check(ticket == generation && active.discovery.snapshot.isCurrent())
             val connection = active.discovery.connection
             val result = request(connection, "publish", frame.payload(active.id, sequence))
             if (renew) {
+                check(ticket == generation && active.discovery.snapshot.isCurrent())
                 val body = JSONObject().put("session", active.id).put("item_id", active.itemId)
                     .put("audio_revision", active.revision)
                 val grant = sourceRequest(connection, active.books, "/v1/display/audio", body)
@@ -323,7 +324,7 @@ internal class BooksTvDisplay(
                 require(verifyTvAudioManifest(grant.getJSONObject("manifest"), active.itemId, active.sourceId, playback) == active.revision)
             }
             if (changedCommand) {
-                check(active.discovery.snapshot.isCurrent())
+                check(ticket == generation && active.discovery.snapshot.isCurrent())
                 require(post(connection, "audio-command", command.payload(active.id)).opt("accepted") == true)
             }
             result
