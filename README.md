@@ -59,7 +59,7 @@ Make your workout time entertaining, educational, or both.
 - **YouTube:** Browse trending videos, search using text or voice, access your subscriptions and playlists, discover related content, and enjoy picture-in-picture playback while exercising or gaming.
 - **Audiobooks:** Connect to your self-hosted Audiobookshelf server to browse your library, listen to books, navigate chapters and synchronize listening progress.
 - **Read Along:** Pair with the optional [FitBaus Transcriber](https://github.com/markrai/fitbaus-transcriber) to read synchronized audiobook transcriptions as you listen, with adjustable text size and a distraction-free fullscreen reading mode.
-- **Read Along TV (Roku):** Display synchronized narration on a local Roku developer receiver. Run `generate-roku.bat` from the repository root on Windows to create or update the receiver ZIP. See the [Roku installation guide](tv-receivers/roku/README.md#live-receiver-r2b).
+- **Read Along TV (Roku):** Display synchronized narration on a local Roku developer receiver. Run `generate-roku.bat` from the repository root on Windows to create or update the receiver ZIP and optionally install it on the TV. See the [Roku installation guide](tv-receivers/roku/README.md#live-receiver-r2b).
 
 ## Workout Analytics & Progress Tracking
 
