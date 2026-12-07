@@ -270,7 +270,10 @@ class NativeBridgeActivity : Activity() {
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
-        if (::booksContent.isInitialized && modeController.mode == ArcadeMode.Books && booksContent.exitReadingFullscreen()) return
+        if (::booksContent.isInitialized && modeController.mode == ArcadeMode.Books) {
+            if (booksContent.exitReadingFullscreen()) return
+            if (modeController.returnFromBooks()) return
+        }
         super.onBackPressed()
     }
 
