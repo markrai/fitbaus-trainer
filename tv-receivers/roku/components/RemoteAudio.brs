@@ -81,9 +81,11 @@ sub applyRemoteAudio(frame as Object)
     end if
 
     previous = m.remoteCommand
+    sameTrack = false
     sameSeek = false
     if previous <> invalid
-        sameSeek = previous.session = command.session and previous.seek = command.seek and previous.track = command.track
+        sameTrack = previous.session = command.session and previous.track = command.track and previous.format = command.format
+        sameSeek = sameTrack and previous.seek = command.seek
     end if
     if sameSeek and m.remoteStage = "ready"
         captureRemotePosition()
@@ -103,6 +105,13 @@ sub applyRemoteAudio(frame as Object)
     if command.mode = "stopped"
         m.remoteStage = "stopping"
         m.remoteAudio.control = "stop"
+    else if sameTrack and not sameSeek and m.remoteStage = "ready" and m.remoteAudio.state = "playing" and command.mode = "playing"
+        m.remoteTarget = command.position_ms
+        m.remoteStage = "in-place-seeking"
+        m.remoteAudio.autoplayAfterSeek = true
+        m.remoteAudio.seek = m.remoteTarget / 1000.0
+        publishRemoteReport("loading")
+        return
     else if sameSeek and m.remoteStage = "ready" and command.mode = "paused"
         m.remoteStage = "pausing"
         m.remoteAudio.control = "pause"
@@ -131,7 +140,7 @@ sub loadRemoteAudio()
     if Left(content.url, 8) = "https://"
         content.HttpCertificatesFile = "common:/certs/ca-bundle.crt"
     end if
-    content.PlayStart = m.remotePosition / 1000.0
+    if m.remotePosition > 0 then content.PlayStart = m.remotePosition / 1000.0
     m.remoteTarget = m.remotePosition
     m.remoteAudio.content = content
     m.remoteStage = "starting"
@@ -173,9 +182,24 @@ end sub
 sub failRemoteAudio()
     m.remoteAudio.mute = true
     m.remoteAudio.control = "stop"
+    print "FitBaus audio transition failed: stage="; m.remoteStage; " state="; m.remoteAudio.state; " code="; m.remoteAudio.errorCode
     m.remoteStage = "error"
     publishRemoteReport("error")
 end sub
+
+function confirmRemoteTarget(state as String) as Boolean
+    if state <> "playing" then return false
+    value = m.remoteAudio.position
+    if value = invalid then return false
+    if value < 0 then return false
+    position = readRemotePosition()
+    if position < m.remoteTarget - 750 or position > m.remoteTarget + 2000 then return false
+    m.remotePosition = position
+    m.remoteStage = "ready"
+    m.remoteAudio.mute = false
+    publishRemoteReport("playing")
+    return true
+end function
 
 sub onRemoteAudioTick()
     if m.remoteCommand = invalid then return
@@ -220,6 +244,38 @@ sub onRemoteAudioTick()
         return
     end if
 
+    if stage = "in-place-seeking"
+        if confirmRemoteTarget(state) then return
+        elapsed = m.remoteTransition.TotalMilliseconds()
+        if elapsed >= 6000 or (elapsed >= 1000 and (state = "error" or state = "stopped" or state = "finished"))
+            print "FitBaus native seek not confirmed; reopening audio within session"
+            m.remotePosition = m.remoteTarget
+            m.remoteStage = "stopping"
+            m.remoteTransition.Mark()
+            m.remoteAudio.control = "stop"
+        end if
+        publishRemoteReport("loading")
+        return
+    end if
+
+    if stage = "starting" or stage = "seeking"
+        if confirmRemoteTarget(state) then return
+        elapsed = m.remoteTransition.TotalMilliseconds()
+        if elapsed >= 20000 or (elapsed >= 2000 and state = "error")
+            failRemoteAudio()
+        else
+            if stage = "starting" and state = "playing" and m.remoteAudio.position <> invalid
+                if m.remoteAudio.position >= 0
+                    m.remoteStage = "seeking"
+                    m.remoteAudio.autoplayAfterSeek = true
+                    m.remoteAudio.seek = m.remoteTarget / 1000.0
+                end if
+            end if
+            publishRemoteReport("loading")
+        end if
+        return
+    end if
+
     if state = "error" or state = "stopped"
         failRemoteAudio()
         return
@@ -232,28 +288,6 @@ sub onRemoteAudioTick()
             publishRemoteReport("finished")
         else
             failRemoteAudio()
-        end if
-        return
-    end if
-
-    if stage = "starting" or stage = "seeking"
-        if state = "playing" and m.remoteAudio.position <> invalid
-            position = readRemotePosition()
-            if position >= m.remoteTarget - 750 and position <= m.remoteTarget + 2000
-                m.remotePosition = position
-                m.remoteStage = "ready"
-                m.remoteAudio.mute = false
-                publishRemoteReport("playing")
-                return
-            else if stage = "starting"
-                m.remoteStage = "seeking"
-                m.remoteAudio.seek = m.remoteTarget / 1000.0
-            end if
-        end if
-        if m.remoteTransition.TotalMilliseconds() >= 20000
-            failRemoteAudio()
-        else
-            publishRemoteReport("loading")
         end if
         return
     end if
