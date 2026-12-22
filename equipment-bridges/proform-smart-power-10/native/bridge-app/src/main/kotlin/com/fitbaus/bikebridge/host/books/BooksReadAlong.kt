@@ -1132,6 +1132,7 @@ internal class BooksReadAlong(
         val session = currentState.session ?: return
         if (destroyed || currentState.failed) return
         val revision = windows.revision
+        val sourceBinding = windows.sourceBinding
         val initialStem = stemSelection.needsInitialRecommendation
         val seek = currentState.seekGeneration
         pending?.cancel(true)
@@ -1146,7 +1147,7 @@ internal class BooksReadAlong(
                     Loaded(source.load(key), null)
                 } else {
                     val remote = RemoteBooksTranscript(paired, connection).load(
-                        key.itemId, session, target.startMs, revision, target.retry)
+                        key.itemId, session, target.startMs, revision, target.retry, sourceBinding)
                     val recommendation = if (initialStem && remote.stemRelevanceAvailable) {
                         runCatching {
                             RemoteBooksStemRelevance(paired, connection, current = {
