@@ -9,6 +9,8 @@ internal class ReadAlongWindowBuffer {
         private set
     var revision: String? = null
         private set
+    var sourceBinding: String? = null
+        private set
     var diagramAvailable = false
         private set
     var conceptAvailable = false
@@ -62,6 +64,12 @@ internal class ReadAlongWindowBuffer {
     fun complete(window: RemoteBooksWindow, positionMs: Long, durationMs: Long) {
         require(pendingStart == window.startMs)
         require(revision == null || revision == window.revision)
+        require(sourceBinding == null || sourceBinding == window.sourceBinding)
+        if (sourceBinding == null && window.sourceBinding != null) {
+            windows.clear()
+            failures.clear()
+            sourceBinding = window.sourceBinding
+        }
         revision = window.revision
         summaryAvailable = window.summaryAvailable
         diagramAvailable = window.diagramAvailable
@@ -97,6 +105,7 @@ internal class ReadAlongWindowBuffer {
         failures.clear()
         pendingStart = null
         revision = null
+        sourceBinding = null
         summaryAvailable = false
         diagramAvailable = false
         conceptAvailable = false
