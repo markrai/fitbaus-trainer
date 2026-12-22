@@ -20,6 +20,7 @@ internal data class RemoteBooksWindow(
     val visualPreviewAvailable: Boolean = false,
     val notationSource: BooksNotationSource? = null,
     val stemRelevanceAvailable: Boolean = false,
+    val sourceBinding: String? = null,
 )
 
 internal fun interface TranscriberHttp {
@@ -30,7 +31,7 @@ internal class RemoteBooksTranscript(
     private val transcriber: TranscriberConnection,
     private val books: BooksConnection,
     private val http: TranscriberHttp = TranscriberHttp { url, headers, body ->
-        val client = BooksUrlConnectionHttp(readConflictBody = true)
+        val client = BooksUrlConnectionHttp(readConflictBody = true, readErrorBody = true)
         if (body == null) client.getWithHeaders(url, headers) else client.post(url, headers, body)
     },
     private val pause: () -> Unit = { Thread.sleep(2000) },
@@ -41,12 +42,14 @@ internal class RemoteBooksTranscript(
         }
     }
 
-    fun load(itemId: String, playback: BooksPlaybackSession, positionMs: Long, expectedRevision: String?, retry: Boolean): RemoteBooksWindow {
+    fun load(itemId: String, playback: BooksPlaybackSession, positionMs: Long, expectedRevision: String?, retry: Boolean,
+             expectedSourceBinding: String? = null): RemoteBooksWindow {
         require(BooksIdentifier.isValid(itemId))
         val capabilities = transcriber.test(BooksHttp { url, token ->
             http.request(url, mapOf("Authorization" to "Bearer $token"), null)
         })
-        if (!capabilities.ready || capabilities.maxWindowMs < WINDOW_MS) throw IOException("Transcriber not ready or incompatible window size")
+        if (capabilities.sourceId == null || (!capabilities.ready && !capabilities.narratorSourceApi) ||
+            capabilities.maxWindowMs < WINDOW_MS) throw IOException("Transcriber not ready or incompatible window size")
         requireMatchingSource(capabilities.sourceUrl)
         val sourceId = requireNotNull(capabilities.sourceId)
         val manifest = request("/v1/items/$itemId/manifest")
@@ -68,6 +71,27 @@ internal class RemoteBooksTranscript(
         val start = windowStart(positionMs, playback.durationMs)
         require(start < duration)
         val end = minOf(start + WINDOW_MS, duration)
+        if (capabilities.narratorSourceApi) {
+            val published = try {
+                request("/v1/items/$itemId/narrator-source/$revision/$start/$end")
+            } catch (_: NarratorSourceUnavailable) {
+                null
+            }
+            if (published != null) {
+                require(published.opt("schema") == "fitbaus.narrator-published-source/v1" &&
+                    published.opt("state") == "published" &&
+                    published.opt("publication_authorized") == true &&
+                    published.opt("text_basis") == "intended-source-text")
+                val binding = published.opt("binding_sha256") as? String
+                require(binding != null && binding.matches(Regex("[0-9a-f]{64}")))
+                require(expectedSourceBinding == null || expectedSourceBinding == binding)
+                val transcript = parseWindow(published.getJSONObject("window"), sourceId, itemId, revision, start, end)
+                return RemoteBooksWindow(start, end, revision, transcript,
+                    narrationModel = BooksNarrationModel.ORIGINAL_EPUB, sourceBinding = binding)
+            }
+        }
+        if (expectedSourceBinding != null) throw IOException("Original EPUB source changed; reopen Read Along")
+        if (!capabilities.ready) throw IOException("Transcriber not ready")
         val body = JSONObject().put("source_id", sourceId).put("item_id", itemId)
             .put("audio_revision", revision).put("start_ms", start).put("end_ms", end).put("retry", retry)
         val submitted = request("/v1/jobs", body.toString())
@@ -127,20 +151,7 @@ internal class RemoteBooksTranscript(
                 job = replacement
             }
         }
-        require(result.getString("schema") == "fitbaus.transcript/v1" &&
-            result.getString("source_id") == sourceId && result.getString("item_id") == itemId &&
-            result.getString("audio_revision") == revision)
-        val coverage = result.getJSONObject("coverage")
-        require(integer(coverage, "start_ms") == start && integer(coverage, "end_ms") == end)
-        val rows = result.getJSONArray("cues")
-        require(rows.length() <= 5000)
-        val cues = (0 until rows.length()).map { index ->
-            val row = rows.getJSONObject(index)
-            val cue = BooksCue(integer(row, "start_ms"), integer(row, "end_ms"), row.getString("text"))
-            require(cue.startMs >= start && cue.endMs <= end)
-            cue
-        }
-        val transcript = BooksTranscript(cues, allowEmpty = true)
+        val transcript = parseWindow(result, sourceId, itemId, revision, start, end)
         val profile = job.opt("profile") as? String
         val model = BooksNarrationModel.fromProfile(profile, job.opt("prepared") == true)
         val stagedNotation = capabilities.notationPreviewApi && model == BooksNarrationModel.LARGE_V3
@@ -157,7 +168,7 @@ internal class RemoteBooksTranscript(
         } else null
         BooksNotationDiagnostics.report("source window=$start model=${model.name} prepared=${job.opt("prepared") == true} " +
             "staged_api=${capabilities.notationPreviewApi} local_api=${capabilities.jobNotationPreviewApi} " +
-            "bound=${notation != null} cues=${cues.size}")
+            "bound=${notation != null} cues=${transcript.cues.size}")
         return RemoteBooksWindow(start, end, revision, transcript,
             capabilities.summaryApi && capabilities.summaryProvider != null, capabilities.sectionPlanApi,
             capabilities.recapApi && capabilities.summaryProvider != null,
@@ -168,11 +179,31 @@ internal class RemoteBooksTranscript(
             capabilities.stemRelevanceApi && notation?.jobId != null)
     }
 
+    private fun parseWindow(result: JSONObject, sourceId: String, itemId: String, revision: String,
+                            start: Long, end: Long): BooksTranscript {
+        require(result.getString("schema") == "fitbaus.transcript/v1" &&
+            result.getString("source_id") == sourceId && result.getString("item_id") == itemId &&
+            result.getString("audio_revision") == revision)
+        val coverage = result.getJSONObject("coverage")
+        require(integer(coverage, "start_ms") == start && integer(coverage, "end_ms") == end)
+        val rows = result.getJSONArray("cues")
+        require(rows.length() <= 5000)
+        val cues = (0 until rows.length()).map { index ->
+            val row = rows.getJSONObject(index)
+            val cue = BooksCue(integer(row, "start_ms"), integer(row, "end_ms"), row.getString("text"))
+            require(cue.startMs >= start && cue.endMs <= end)
+            cue
+        }
+        return BooksTranscript(cues, allowEmpty = true)
+    }
+
     private fun requireMatchingSource(sourceUrl: String?) {
         if (sourceUrl == null || sourceUrl.trimEnd('/') != books.address.trimEnd('/')) {
             throw IOException("Transcriber Audiobookshelf source differs or is not advertised; check server version and Settings")
         }
     }
+
+    private class NarratorSourceUnavailable : IOException("Original EPUB unavailable")
 
     private class TranscriptSuperseded : IOException("Superior transcript available")
 
@@ -186,6 +217,10 @@ internal class RemoteBooksTranscript(
             if (check.status != 200) throw IOException("Transcriber connection rejected; check Settings")
             requireMatchingSource(JSONObject(check.body).optString("source_url", "").takeIf { it.isNotBlank() })
             throw BooksHttpFailure(401)
+        }
+        if (response.status == 404 && path.contains("/narrator-source/") && response.body.length in 1..4096 &&
+            runCatching { JSONObject(response.body).opt("error") == "narrator_source_unavailable" }.getOrDefault(false)) {
+            throw NarratorSourceUnavailable()
         }
         if (response.status == 409 && path.startsWith("/v1/jobs/") && response.body.length in 1..4096 &&
             runCatching { JSONObject(response.body).opt("error") == "superior_transcript_available" }.getOrDefault(false)) {
