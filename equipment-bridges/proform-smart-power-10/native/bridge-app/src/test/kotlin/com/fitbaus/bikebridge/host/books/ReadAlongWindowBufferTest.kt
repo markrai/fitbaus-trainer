@@ -131,4 +131,20 @@ class ReadAlongWindowBufferTest {
         assertNull(buffer.pendingStart)
         assertNull(buffer.current(1_249_000, duration))
     }
+
+    @Test
+    fun switchingToOriginalSourceEvictsWhisperWindowsAndRetainsBinding() {
+        val buffer = ReadAlongWindowBuffer()
+        ready(buffer, 0)
+        buffer.begin(ReadAlongWindowRequest(300_000, false))
+        buffer.complete(window(300_000).copy(narrationModel = BooksNarrationModel.ORIGINAL_EPUB,
+            sourceBinding = "a".repeat(64)), 100, duration)
+        assertNull(buffer.current(100, duration))
+        assertEquals("a".repeat(64), buffer.sourceBinding)
+        assertEquals(BooksNarrationModel.ORIGINAL_EPUB, buffer.current(300_000, duration)?.narrationModel)
+        assertEquals(ReadAlongWindowRequest(0, false), buffer.plan(100, duration, true))
+        buffer.clear()
+        assertNull(buffer.sourceBinding)
+    }
+
 }
