@@ -168,7 +168,7 @@ internal class RemoteBooksTranscript(
         } else null
         BooksNotationDiagnostics.report("source window=$start model=${model.name} prepared=${job.opt("prepared") == true} " +
             "staged_api=${capabilities.notationPreviewApi} local_api=${capabilities.jobNotationPreviewApi} " +
-            "bound=${notation != null} cues=${transcript.cues.size}")
+            "bound=${notation != null} cues=${transcript.overlappingCues(start, end).size}")
         return RemoteBooksWindow(start, end, revision, transcript,
             capabilities.summaryApi && capabilities.summaryProvider != null, capabilities.sectionPlanApi,
             capabilities.recapApi && capabilities.summaryProvider != null,
@@ -190,7 +190,9 @@ internal class RemoteBooksTranscript(
         require(rows.length() <= 5000)
         val cues = (0 until rows.length()).map { index ->
             val row = rows.getJSONObject(index)
-            val cue = BooksCue(integer(row, "start_ms"), integer(row, "end_ms"), row.getString("text"))
+            val text = row.get("text")
+            require(text is String)
+            val cue = BooksCue(integer(row, "start_ms"), integer(row, "end_ms"), text)
             require(cue.startMs >= start && cue.endMs <= end)
             cue
         }
