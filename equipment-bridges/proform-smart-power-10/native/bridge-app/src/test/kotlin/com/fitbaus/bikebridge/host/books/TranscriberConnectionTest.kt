@@ -132,4 +132,14 @@ class TranscriberConnectionTest {
         assertFalse(connection.test(BooksHttp { _, _ -> BooksHttpResponse(200, response) }).stemRelevanceApi)
     }
 
+
+    @Test
+    fun originalSourceCapabilityIsIndependentOfWhisperReadiness() {
+        val body = JSONObject(response).put("engine_ready", false).put("narrator_source_api", true)
+        val caps = connection.test(BooksHttp { _, _ -> BooksHttpResponse(200, body.toString()) })
+        assertFalse(caps.ready)
+        assertTrue(caps.narratorSourceApi)
+        assertFalse(connection.test(BooksHttp { _, _ -> BooksHttpResponse(200, response) }).narratorSourceApi)
+    }
+
 }
