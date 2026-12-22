@@ -33,7 +33,8 @@ internal class TranscriberConnection(val address: String, val token: String) {
             cumulativeRecapLimit(json), diagramSupported(json), json.opt("summary_concept_api") == true,
             json.opt("concept_elaboration_api") == true, json.opt("concept_elaboration_stream_api") == true,
             json.opt("visual_preview_api") == true, json.opt("notation_preview_api") == true,
-            json.opt("job_notation_preview_api") == true, json.opt("stem_relevance_api") == true)
+            json.opt("job_notation_preview_api") == true, json.opt("stem_relevance_api") == true,
+            json.opt("narrator_source_api") == true)
     }
 
     companion object {
@@ -97,6 +98,7 @@ internal data class TranscriberCapabilities(
     val notationPreviewApi: Boolean = false,
     val jobNotationPreviewApi: Boolean = false,
     val stemRelevanceApi: Boolean = false,
+    val narratorSourceApi: Boolean = false,
 )
 
 internal data class SummaryProviderCapability(val model: String) {
