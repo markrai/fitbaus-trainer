@@ -1,6 +1,7 @@
 package com.fitbaus.bikebridge.host.books
 
 internal enum class BooksNarrationModel(val label: String) {
+    ORIGINAL_EPUB("Original EPUB"),
     LARGE_V3("Large-v3 · GPU"),
     SMALL("Small"),
     BASE("Base"),
