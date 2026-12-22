@@ -362,4 +362,93 @@ class RemoteBooksTranscriptTest {
         assertEquals(4, reads)
     }
 
+
+    private val binding = "e".repeat(64)
+    private fun sourceEnvelope() = JSONObject().put("schema", "fitbaus.narrator-published-source/v1")
+        .put("state", "published").put("publication_authorized", true)
+        .put("text_basis", "intended-source-text").put("binding_sha256", binding)
+        .put("window", JSONObject(result.toString()))
+
+    private fun sourceClient(response: BooksHttpResponse, engineReady: Boolean = true,
+                             allowJobs: Boolean = false): RemoteBooksTranscript {
+        val caps = JSONObject(capabilities).put("narrator_source_api", true)
+            .put("engine_ready", engineReady).put("summary_api", true)
+            .put("summary_provider", JSONObject().put("configured", true)
+                .put("protocol", "openai-chat/v1").put("model", "fixture"))
+        return RemoteBooksTranscript(paired, books, TranscriberHttp { url, headers, body ->
+            when {
+                url.endsWith("/v1/capabilities") -> BooksHttpResponse(200, caps.toString())
+                url.endsWith("/manifest") -> BooksHttpResponse(200, manifest.toString())
+                url.contains("/narrator-source/") -> {
+                    assertEquals(paired.address + "/v1/items/book/narrator-source/$revision/300000/600000", url)
+                    assertEquals("source-token", headers["X-Audiobookshelf-Token"])
+                    assertEquals("Bearer $token", headers["Authorization"])
+                    assertNull(body)
+                    response
+                }
+                allowJobs && url.endsWith("/v1/jobs") -> BooksHttpResponse(200,
+                    JSONObject(job.toString()).put("state", "ready").put("prepared", true)
+                        .put("profile", "faster-whisper-1.2.1-large-v3-fp16-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-beam5-segments-v1:auto").toString())
+                allowJobs && url.endsWith("/transcript") -> BooksHttpResponse(200, result.toString())
+                else -> error("Unexpected transcription request: $url")
+            }
+        }, pause = {})
+    }
+
+    @Test
+    fun publishedOriginalTextWinsEvenWithoutWhisper() {
+        for (ready in listOf(true, false)) {
+            val window = sourceClient(BooksHttpResponse(200, sourceEnvelope().toString()), ready)
+                .load("book", playback, 301500, revision, true)
+            assertEquals(BooksNarrationModel.ORIGINAL_EPUB, window.narrationModel)
+            assertEquals(binding, window.sourceBinding)
+            assertEquals("Narration", window.transcript.cueAt(301500)?.text)
+            assertNull(window.transcript.cueAt(303000))
+            assertFalse(window.summaryAvailable)
+            assertFalse(window.visualPreviewAvailable)
+            assertNull(window.notationSource)
+        }
+    }
+
+    @Test
+    fun onlyExplicitAbsenceAllowsPreparedTranscriptFallback() {
+        val absent = BooksHttpResponse(404, """{"error":"narrator_source_unavailable"}""")
+        assertEquals(BooksNarrationModel.LARGE_V3,
+            sourceClient(absent, allowJobs = true).load("book", playback, 301500, revision, false).narrationModel)
+        for (response in listOf(
+            BooksHttpResponse(404, """{"error":"not_found"}"""),
+            BooksHttpResponse(403, ""), BooksHttpResponse(409, ""), BooksHttpResponse(429, ""),
+            BooksHttpResponse(503, ""), BooksHttpResponse(404, ""))) {
+            assertThrows(IOException::class.java) {
+                sourceClient(response).load("book", playback, 301500, revision, false)
+            }
+        }
+        assertThrows(IOException::class.java) {
+            sourceClient(absent, false).load("book", playback, 301500, revision, false)
+        }
+        assertThrows(IOException::class.java) {
+            sourceClient(absent).load("book", playback, 301500, revision, false, binding)
+        }
+    }
+
+    @Test
+    fun rejectsUnpublishedChangedOrMismatchedSourceWindows() {
+        for (envelope in listOf(
+            sourceEnvelope().put("publication_authorized", false),
+            sourceEnvelope().put("binding_sha256", "invalid"),
+            sourceEnvelope().put("text_basis", "unknown"),
+            sourceEnvelope().apply { getJSONObject("window").put("audio_revision", "d".repeat(64)) },
+            sourceEnvelope().apply { getJSONObject("window").getJSONObject("coverage").put("end_ms", 599999) }
+        )) {
+            assertThrows(IllegalArgumentException::class.java) {
+                sourceClient(BooksHttpResponse(200, envelope.toString()))
+                    .load("book", playback, 301500, revision, false)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            sourceClient(BooksHttpResponse(200, sourceEnvelope().toString()))
+                .load("book", playback, 301500, revision, false, "f".repeat(64))
+        }
+    }
+
 }
