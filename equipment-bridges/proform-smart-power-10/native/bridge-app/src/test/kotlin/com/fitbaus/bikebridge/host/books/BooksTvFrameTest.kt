@@ -27,6 +27,49 @@ class BooksTvFrameTest {
     }
 
     @Test
+    fun longPassagesRequireBothCapabilities() {
+        assertTrue(extendedTvPassages(true, true))
+        assertEquals(false, extendedTvPassages(false, true))
+        assertEquals(false, extendedTvPassages(true, false))
+        assertEquals(false, extendedTvPassages(false, false))
+    }
+
+    @Test
+    fun extendedFrameRetainsFullSourceCueAndOriginalTiming() {
+        val text = "The quiet forest. ".repeat(35) + "End."
+        val cue = BooksCue(1000, 47700, text)
+        val frame = BooksTvFrame("Book", "Author", "", text, "", "PLAYING", 0)
+        val timed = BooksTvTimedCues(3, 7, listOf(cue))
+        val extended = JSONObject(frame.payload("a".repeat(32), 1, timed, true)).getJSONObject("frame")
+        val row = extended.getJSONObject("timed_cues").getJSONArray("rows").getJSONObject(0)
+        assertEquals(text, extended.getString("narration"))
+        assertEquals(text, row.getString("text"))
+        assertEquals(cue.startMs, row.getLong("start_ms"))
+        assertEquals(cue.endMs, row.getLong("end_ms"))
+        val legacy = JSONObject(frame.payload("a".repeat(32), 1, timed)).getJSONObject("frame")
+        assertEquals(text.take(480), legacy.getString("narration"))
+        assertEquals(text.take(480), legacy.getJSONObject("timed_cues")
+            .getJSONArray("rows").getJSONObject(0).getString("text"))
+    }
+
+    @Test
+    fun extendedUnicodeFrameKeepsFirstCompleteCueWithinBothBudgets() {
+        val text = "界".repeat(1200)
+        val frame = BooksTvFrame("界".repeat(200), "界".repeat(160), "", text,
+            "界".repeat(240), "PLAYING", 0)
+        val cues = (0 until 12).map { BooksCue(it * 1000L, (it + 1) * 1000L, text) }
+        val encoded = frame.payload("a".repeat(32), 1, BooksTvTimedCues(0, 0, cues), true)
+        assertTrue(encoded.toByteArray(Charsets.UTF_8).size <= 16384)
+        assertTrue(fitsTvFrame(encoded, true, true))
+        val rows = JSONObject(encoded).getJSONObject("frame").getJSONObject("timed_cues").getJSONArray("rows")
+        assertTrue(rows.length() in 1..11)
+        for (index in 0 until rows.length()) {
+            assertEquals(text, rows.getJSONObject(index).getString("text"))
+            assertEquals(cues[index].startMs, rows.getJSONObject(index).getLong("start_ms"))
+        }
+    }
+
+    @Test
     fun timedPacketRespectsBothWireBudgetsAndPreservesOrderedPrefix() {
         val frame = BooksTvFrame("Book", "Author", "", "Narration", "Summary", "PLAYING", 1)
         val cues = (0 until 12).map { index ->
