@@ -1,5 +1,6 @@
 package com.fitbaus.bikebridge.host.books
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -21,7 +22,11 @@ internal data class RemoteBooksWindow(
     val notationSource: BooksNotationSource? = null,
     val stemRelevanceAvailable: Boolean = false,
     val sourceBinding: String? = null,
-)
+    val passageBounds: Map<BooksCue, BooksCue> = emptyMap(),
+) {
+    fun presentationCue(cue: BooksCue): BooksCue =
+        if (sourceBinding != null) passageBounds[cue] ?: cue else cue
+}
 
 internal fun interface TranscriberHttp {
     fun request(url: String, headers: Map<String, String>, body: String?): BooksHttpResponse
@@ -102,8 +107,10 @@ internal class RemoteBooksTranscript(
                 val binding = published.opt("binding_sha256") as? String
                 require(binding != null && binding.matches(Regex("[0-9a-f]{64}")))
                 val transcript = parseWindow(published.getJSONObject("window"), sourceId, itemId, revision, start, end)
+                val passageBounds = parsePassageBounds(published, transcript, start, end, duration)
                 return RemoteBooksWindow(start, end, revision, transcript,
-                    narrationModel = BooksNarrationModel.ORIGINAL_EPUB, sourceBinding = binding)
+                    narrationModel = BooksNarrationModel.ORIGINAL_EPUB, sourceBinding = binding,
+                    passageBounds = passageBounds)
             }
         }
         if (expectedSourceBinding != null) throw PublishedSourceUnavailable()
@@ -194,6 +201,32 @@ internal class RemoteBooksTranscript(
             capabilities.summaryConceptApi && capabilities.summaryProvider != null && capabilities.summaryApi,
             model, capabilities.visualPreviewApi, notation,
             capabilities.stemRelevanceApi && notation?.jobId != null)
+    }
+
+    private fun parsePassageBounds(published: JSONObject, transcript: BooksTranscript, start: Long, end: Long,
+                                   duration: Long): Map<BooksCue, BooksCue> {
+        if (!published.has("passage_bounds")) return emptyMap()
+        val rows = published.opt("passage_bounds")
+        require(rows is JSONArray && rows.length() <= 2)
+        val cues = transcript.overlappingCues(start, end)
+        val bounds = linkedMapOf<BooksCue, BooksCue>()
+        var previousIndex = -1L
+        for (index in 0 until rows.length()) {
+            val row = rows.opt(index)
+            require(row is JSONObject && row.length() == 3 &&
+                row.has("cue_index") && row.has("start_ms") && row.has("end_ms"))
+            val cueIndex = integer(row, "cue_index")
+            require(cueIndex > previousIndex && cueIndex >= 0 && cueIndex < cues.size)
+            val cue = cues[cueIndex.toInt()]
+            val first = integer(row, "start_ms")
+            val last = integer(row, "end_ms")
+            require(first >= 0 && last <= duration && first < last &&
+                (first < start || last > end) &&
+                maxOf(first, start) == cue.startMs && minOf(last, end) == cue.endMs)
+            bounds[cue] = BooksCue(first, last, cue.text)
+            previousIndex = cueIndex
+        }
+        return bounds
     }
 
     private fun parseWindow(result: JSONObject, sourceId: String, itemId: String, revision: String,
