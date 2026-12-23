@@ -1,10 +1,11 @@
 package com.fitbaus.bikebridge.host.books
 
-internal data class ReadAlongWindowRequest(val startMs: Long, val retry: Boolean)
+internal data class ReadAlongWindowRequest(val startMs: Long, val retry: Boolean, val sourceOnly: Boolean = false)
 
 internal class ReadAlongWindowBuffer {
     private val windows = mutableMapOf<Long, RemoteBooksWindow>()
     private val failures = mutableMapOf<Long, Boolean>()
+    private var nextSourceCheck: Long? = null
     var pendingStart: Long? = null
         private set
     var revision: String? = null
@@ -57,6 +58,31 @@ internal class ReadAlongWindowBuffer {
         return ReadAlongWindowRequest(next, false)
     }
 
+    fun planSourceCheck(positionMs: Long, durationMs: Long, nowMs: Long): ReadAlongWindowRequest? {
+        val current = RemoteBooksTranscript.windowStart(positionMs, durationMs)
+        if (pendingStart != null || (!windows.containsKey(current) && sourceBinding == null)) return null
+        val due = nextSourceCheck
+        if (due == null) {
+            nextSourceCheck = nowMs + SOURCE_CHECK_INTERVAL_MS
+            return null
+        }
+        if (nowMs < due) return null
+        nextSourceCheck = nowMs + SOURCE_CHECK_INTERVAL_MS
+        return ReadAlongWindowRequest(current, false, sourceOnly = true)
+    }
+
+    fun finishSourceCheck() {
+        pendingStart = null
+    }
+
+    fun invalidateTimeline(positionMs: Long, durationMs: Long) {
+        windows.clear()
+        failures.clear()
+        pendingStart = null
+        resetCapabilities()
+        failures[RemoteBooksTranscript.windowStart(positionMs, durationMs)] = true
+    }
+
     fun begin(request: ReadAlongWindowRequest) {
         pendingStart = request.startMs
     }
@@ -64,8 +90,8 @@ internal class ReadAlongWindowBuffer {
     fun complete(window: RemoteBooksWindow, positionMs: Long, durationMs: Long) {
         require(pendingStart == window.startMs)
         require(revision == null || revision == window.revision)
-        require(sourceBinding == null || sourceBinding == window.sourceBinding)
-        if (sourceBinding == null && window.sourceBinding != null) {
+        require(sourceBinding == null || window.sourceBinding != null)
+        if (window.sourceBinding != null && sourceBinding != window.sourceBinding) {
             windows.clear()
             failures.clear()
             sourceBinding = window.sourceBinding
@@ -106,12 +132,21 @@ internal class ReadAlongWindowBuffer {
         pendingStart = null
         revision = null
         sourceBinding = null
+        nextSourceCheck = null
+        resetCapabilities()
+    }
+
+    private fun resetCapabilities() {
         summaryAvailable = false
         diagramAvailable = false
         conceptAvailable = false
         sectionPlanAvailable = false
         recapAvailable = false
         cumulativeRecapMaxPositionMs = null
+    }
+
+    private companion object {
+        const val SOURCE_CHECK_INTERVAL_MS = 30_000L
     }
 
     private fun retain(current: Long) {

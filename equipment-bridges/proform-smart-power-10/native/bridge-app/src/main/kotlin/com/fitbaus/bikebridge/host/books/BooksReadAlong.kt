@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -1076,7 +1077,9 @@ internal class BooksReadAlong(
             (planningSelection != null && (!planningMatches() || !canRequestSectionSummary())) ||
             recapSelection?.let { !recapMatches(it) } == true) dismissSummary()
         if (ready && !localMode) {
-            windows.plan(state.positionMs, session.durationMs, state.wantsPlay)?.let(::load)
+            val next = windows.plan(state.positionMs, session.durationMs, state.wantsPlay)
+                ?: windows.planSourceCheck(state.positionMs, session.durationMs, SystemClock.elapsedRealtime())
+            next?.let(::load)
         }
         val window = session?.let { windows.current(state.positionMs, it.durationMs) }
         val document = if (localMode) transcript else window?.transcript
@@ -1179,6 +1182,20 @@ internal class BooksReadAlong(
         render(currentState)
     }
 
+    private fun resetTimelinePresentation() {
+        clearNotation()
+        hideIllustrationsControls()
+        previewAvailable = false
+        visualPreview.clear()
+        inlineAttempt.reset()
+        sectionPlans.clear()
+        readingSelection.reset()
+        dismissSummary()
+        sourcePassage = null
+        displayed = null
+        scroll.scrollTo(0, 0)
+    }
+
     private fun load(target: ReadAlongWindowRequest) {
         val key = request ?: return
         val connection = books ?: return
@@ -1196,12 +1213,14 @@ internal class BooksReadAlong(
                 val pairedSnapshot = transcriberStore.snapshot()
                 val paired = pairedSnapshot?.connection()
                 if (paired == null) {
-                    check(revision == null)
+                    check(revision == null && !target.sourceOnly)
                     Loaded(source.load(key), null)
                 } else {
-                    val remote = RemoteBooksTranscript(paired, connection).load(
-                        key.itemId, session, target.startMs, revision, target.retry, sourceBinding)
-                    val recommendation = if (initialStem && remote.stemRelevanceAvailable) {
+                    val client = RemoteBooksTranscript(paired, connection)
+                    val remote = if (target.sourceOnly) client.probeSource(
+                        key.itemId, session, target.startMs, revision, sourceBinding)
+                    else client.load(key.itemId, session, target.startMs, revision, target.retry, sourceBinding)
+                    val recommendation = if (initialStem && remote?.stemRelevanceAvailable == true) {
                         runCatching {
                             RemoteBooksStemRelevance(paired, connection, current = {
                                 pairedSnapshot?.isCurrent() == true && connectionCurrent(connection)
@@ -1214,11 +1233,23 @@ internal class BooksReadAlong(
             main.post {
                 if (ticket == generation && request == key && !destroyed) {
                     pending = null
+                    if (currentState.session !== session || books !== connection ||
+                        (target.sourceOnly && (currentState.seekGeneration != seek ||
+                            RemoteBooksTranscript.windowStart(currentState.positionMs, session.durationMs) != target.startMs))) {
+                        windows.finishSourceCheck()
+                        render(currentState)
+                        return@post
+                    }
                     result.fold(
                         onSuccess = { loaded ->
                             val remote = loaded.remote
-                            if (remote != null) {
+                            if (loaded.pairedSnapshot?.isCurrent() == false) {
+                                if (target.sourceOnly) windows.finishSourceCheck()
+                                else windows.fail(currentState.positionMs, session.durationMs)
+                            } else if (remote != null) {
+                                val previousBinding = windows.sourceBinding
                                 windows.complete(remote, currentState.positionMs, session.durationMs)
+                                if (previousBinding != windows.sourceBinding) resetTimelinePresentation()
                                 if (stemSelection.needsInitialRecommendation && currentState.session === session &&
                                     currentState.seekGeneration == seek && books === connection &&
                                     connectionCurrent(connection) && loaded.pairedSnapshot?.isCurrent() == true &&
@@ -1226,14 +1257,23 @@ internal class BooksReadAlong(
                                     windows.current(currentState.positionMs, session.durationMs) === remote) {
                                     stemSelection.resolveInitial(loaded.stemRecommendation)
                                 }
+                            } else if (target.sourceOnly) {
+                                windows.finishSourceCheck()
                             } else {
                                 windows.clear()
                                 localMode = true
                                 transcript = loaded.local?.transcript
                             }
                         },
-                        onFailure = {
-                            windows.fail(currentState.positionMs, session.durationMs)
+                        onFailure = { error ->
+                            if (error is PublishedSourceUnavailable || error is BooksAudioRevisionChanged) {
+                                windows.invalidateTimeline(currentState.positionMs, session.durationMs)
+                                resetTimelinePresentation()
+                            } else if (target.sourceOnly) {
+                                windows.finishSourceCheck()
+                            } else {
+                                windows.fail(currentState.positionMs, session.durationMs)
+                            }
                         },
                     )
                     render(currentState)

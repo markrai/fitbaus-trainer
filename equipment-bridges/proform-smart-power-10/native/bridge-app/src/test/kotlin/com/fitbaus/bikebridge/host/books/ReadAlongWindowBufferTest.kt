@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class ReadAlongWindowBufferTest {
@@ -130,6 +131,75 @@ class ReadAlongWindowBufferTest {
         assertNull(buffer.revision)
         assertNull(buffer.pendingStart)
         assertNull(buffer.current(1_249_000, duration))
+    }
+
+    private fun original(start: Long, binding: String) = window(start).copy(
+        narrationModel = BooksNarrationModel.ORIGINAL_EPUB, sourceBinding = binding)
+
+    @Test
+    fun replacementAndRollbackNeverMixCachedGenerations() {
+        val buffer = ReadAlongWindowBuffer()
+        val old = "a".repeat(64)
+        val new = "b".repeat(64)
+        buffer.begin(ReadAlongWindowRequest(0, false))
+        buffer.complete(original(0, old), 0, duration)
+        buffer.begin(ReadAlongWindowRequest(300_000, false))
+        buffer.complete(original(300_000, old), 100, duration)
+        buffer.begin(ReadAlongWindowRequest(0, false, sourceOnly = true))
+        buffer.complete(original(0, new), 100, duration)
+        assertEquals(new, buffer.sourceBinding)
+        assertNull(buffer.current(300_000, duration))
+        assertEquals(listOf("Window 0"), buffer.timedCues("revision", 0, 301_000, duration).map { it.text })
+        buffer.begin(ReadAlongWindowRequest(300_000, false))
+        buffer.complete(original(300_000, new), 100, duration)
+        buffer.begin(ReadAlongWindowRequest(0, false, sourceOnly = true))
+        buffer.complete(original(0, old), 100, duration)
+        assertEquals(old, buffer.sourceBinding)
+        assertNull(buffer.current(300_000, duration))
+        buffer.begin(ReadAlongWindowRequest(300_000, false))
+        assertThrows(IllegalArgumentException::class.java) {
+            buffer.complete(window(300_000), 100, duration)
+        }
+    }
+
+    @Test
+    fun explicitUnavailabilityClearsTextAndCapabilitiesButPinsSource() {
+        val buffer = ReadAlongWindowBuffer()
+        val binding = "a".repeat(64)
+        buffer.begin(ReadAlongWindowRequest(0, false))
+        buffer.complete(original(0, binding), 0, duration)
+        buffer.begin(ReadAlongWindowRequest(300_000, false))
+        buffer.complete(original(300_000, binding), 100, duration)
+        buffer.invalidateTimeline(100, duration)
+        assertEquals(binding, buffer.sourceBinding)
+        assertEquals("revision", buffer.revision)
+        assertNull(buffer.current(100, duration))
+        assertNull(buffer.current(300_000, duration))
+        assertTrue(buffer.failed(100, duration))
+        assertTrue(buffer.timedCues("revision", 0, 301_000, duration).isEmpty())
+        assertFalse(buffer.summaryAvailable)
+        assertNull(buffer.plan(100, duration, true))
+        buffer.begin(buffer.reload(100, duration))
+        buffer.complete(original(0, binding), 100, duration)
+        assertFalse(buffer.failed(100, duration))
+    }
+
+    @Test
+    fun refreshIsBoundedSourceOnlyAndDoesNotDiscardOnTransientFailure() {
+        val buffer = ReadAlongWindowBuffer()
+        ready(buffer, 0)
+        assertNull(buffer.planSourceCheck(100, duration, 10))
+        assertNull(buffer.planSourceCheck(100, duration, 30_009))
+        val probe = requireNotNull(buffer.planSourceCheck(100, duration, 30_010))
+        assertEquals(ReadAlongWindowRequest(0, false, sourceOnly = true), probe)
+        buffer.begin(probe)
+        assertNull(buffer.planSourceCheck(100, duration, 60_010))
+        buffer.finishSourceCheck()
+        assertEquals("Window 0", buffer.current(100, duration)?.transcript?.cueAt(100)?.text)
+        assertNull(buffer.planSourceCheck(100, duration, 60_009))
+        assertEquals(probe, buffer.planSourceCheck(100, duration, 60_010))
+        buffer.clear()
+        assertNull(buffer.planSourceCheck(100, duration, 90_010))
     }
 
     @Test
