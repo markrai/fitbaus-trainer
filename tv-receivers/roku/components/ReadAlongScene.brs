@@ -9,6 +9,11 @@ sub init()
     m.author = m.top.FindNode("author")
     m.clock = m.top.FindNode("clock")
     m.narration = m.top.FindNode("narration")
+    m.passageHint = m.top.FindNode("passageHint")
+    m.passageKey = ""
+    m.passageText = ""
+    m.passageOffset = 0.0
+    m.passageHeight = 306.0
     m.timedNarration = false
     m.timedCuePacket = invalid
     m.remoteNarrationState = "loading"
@@ -48,7 +53,7 @@ sub clearDisplay(message as String)
     m.bookTitle.text = "FitBaus Audiobooks"
     m.author.text = ""
     m.clock.text = ""
-    m.narration.text = ""
+    showPassage("", "")
     showSummary("")
     showProgress(0, false)
     m.status.text = message
@@ -73,7 +78,9 @@ sub onFrame()
     if m.timedNarration
         if validTimedCues(frame.timed_cues) then m.timedCuePacket = frame.timed_cues
     else
-        m.narration.text = frame.narration
+        scope = frame.title + "|" + frame.author
+        if type(frame.control) = "roAssociativeArray" then scope = frame.control.session
+        showPassage(frame.narration, scope)
     end if
     showSummary(frame.summary)
     showProgress(frame.progress, true)
@@ -97,6 +104,8 @@ sub applyNarrationFont()
     level = m.top.narrationFontLevel
     if level < 0 or level >= m.narrationFonts.Count() then level = 0
     m.narration.font = m.narrationFonts[level]
+    m.passageOffset = 0.0
+    layoutPassage()
 end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
@@ -106,6 +115,15 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
         else if not m.okHeld
             m.okHeld = true
             requestPlaybackControl()
+        end if
+        return true
+    end if
+    if key = "left" or key = "right"
+        if press and m.passageHint.visible
+            direction = 1
+            if key = "left" then direction = -1
+            m.passageOffset = m.passageOffset + direction * 225.0
+            layoutPassage()
         end if
         return true
     end if
@@ -198,7 +216,7 @@ function validTimedCues(packet as Dynamic) as Boolean
         if not isAudioInteger(cue.start_ms) or not isAudioInteger(cue.end_ms) then return false
         if cue.start_ms < previousEnd or cue.end_ms <= cue.start_ms then return false
         if type(cue.text) <> "roString" and type(cue.text) <> "String" then return false
-        if Len(cue.text) = 0 or Len(cue.text) > 1920 then return false
+        if Len(cue.text) = 0 or Len(cue.text) > 1200 then return false
         previousEnd = cue.end_ms
     end for
     return true
@@ -207,6 +225,7 @@ end function
 sub renderTimedNarration(state as String)
     if not m.timedNarration then return
     text = "…"
+    key = ""
     packet = m.timedCuePacket
     command = m.remoteCommand
     if packet <> invalid and command <> invalid
@@ -217,13 +236,44 @@ sub renderTimedNarration(state as String)
                     if position < cue.start_ms then exit for
                     if position < cue.end_ms and cue.end_ms <= command.duration_ms
                         text = cue.text
+                        key = command.session + ":" + command.track.ToStr() + ":" + command.seek.ToStr() + ":" + cue.start_ms.ToStr() + ":" + cue.end_ms.ToStr()
                         exit for
                     end if
                 end for
             end if
         end if
     end if
-    if m.narration.text <> text then m.narration.text = text
+    showPassage(text, key)
+end sub
+
+sub showPassage(text as String, key as String)
+    if key = m.passageKey and text = m.passageText then return
+    m.passageKey = key
+    m.passageText = text
+    m.passageOffset = 0.0
+    m.narration.text = text
+    layoutPassage()
+end sub
+
+sub layoutPassage()
+    bounds = m.narration.localBoundingRect()
+    height = bounds.height
+    limit = height - m.passageHeight
+    if limit < 0 then limit = 0
+    if m.passageOffset < 0 then m.passageOffset = 0
+    if m.passageOffset > limit then m.passageOffset = limit
+    top = -m.passageOffset
+    if limit = 0 then top = (m.passageHeight - height) / 2.0
+    m.narration.translation = [0, top]
+    m.passageHint.visible = limit > 0
+    if limit > 0
+        hint = "Right: more text"
+        if m.passageOffset > 0 then hint = "Left: previous text  |  Right: more text"
+        if m.passageOffset >= limit then hint = "Left: previous text"
+        m.passageHint.text = hint
+    else
+        m.passageHint.text = ""
+    end if
 end sub
 
 sub restoreHeaderWidth()
