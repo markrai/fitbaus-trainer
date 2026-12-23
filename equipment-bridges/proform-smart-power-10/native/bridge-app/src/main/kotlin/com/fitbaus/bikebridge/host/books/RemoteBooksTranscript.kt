@@ -27,6 +27,9 @@ internal fun interface TranscriberHttp {
     fun request(url: String, headers: Map<String, String>, body: String?): BooksHttpResponse
 }
 
+internal class PublishedSourceUnavailable : IOException("Original EPUB source unavailable")
+internal class BooksAudioRevisionChanged : IOException("Audiobook changed; reopen Read Along")
+
 internal class RemoteBooksTranscript(
     private val transcriber: TranscriberConnection,
     private val books: BooksConnection,
@@ -43,20 +46,34 @@ internal class RemoteBooksTranscript(
     }
 
     fun load(itemId: String, playback: BooksPlaybackSession, positionMs: Long, expectedRevision: String?, retry: Boolean,
-             expectedSourceBinding: String? = null): RemoteBooksWindow {
+             expectedSourceBinding: String? = null): RemoteBooksWindow =
+        requireNotNull(loadWindow(itemId, playback, positionMs, expectedRevision, retry, expectedSourceBinding, false))
+
+    fun probeSource(itemId: String, playback: BooksPlaybackSession, positionMs: Long, expectedRevision: String?,
+                    expectedSourceBinding: String?): RemoteBooksWindow? =
+        loadWindow(itemId, playback, positionMs, expectedRevision, false, expectedSourceBinding, true)
+
+    private fun loadWindow(itemId: String, playback: BooksPlaybackSession, positionMs: Long,
+                           expectedRevision: String?, retry: Boolean, expectedSourceBinding: String?,
+                           sourceOnly: Boolean): RemoteBooksWindow? {
         require(BooksIdentifier.isValid(itemId))
         val capabilities = transcriber.test(BooksHttp { url, token ->
             http.request(url, mapOf("Authorization" to "Bearer $token"), null)
         })
-        if (capabilities.sourceId == null || (!capabilities.ready && !capabilities.narratorSourceApi) ||
-            capabilities.maxWindowMs < WINDOW_MS) throw IOException("Transcriber not ready or incompatible window size")
         requireMatchingSource(capabilities.sourceUrl)
+        if (capabilities.sourceId == null || capabilities.maxWindowMs < WINDOW_MS)
+            throw IOException("Transcriber not ready or incompatible window size")
+        if (!capabilities.narratorSourceApi) {
+            if (expectedSourceBinding != null) throw PublishedSourceUnavailable()
+            if (sourceOnly) return null
+            if (!capabilities.ready) throw IOException("Transcriber not ready")
+        }
         val sourceId = requireNotNull(capabilities.sourceId)
         val manifest = request("/v1/items/$itemId/manifest")
         require(manifest.getString("source_id") == sourceId && manifest.getString("item_id") == itemId)
         val revision = manifest.getString("audio_revision")
         require(revision.matches(Regex("[0-9a-f]{64}")))
-        if (expectedRevision != null && expectedRevision != revision) throw IOException("Audiobook changed; reopen Read Along")
+        if (expectedRevision != null && expectedRevision != revision) throw BooksAudioRevisionChanged()
         val duration = integer(manifest, "duration_ms")
         require(duration in 1..BooksTranscript.MAX_TIME_MS && abs(duration - playback.durationMs) <= 1000)
         val tracks = manifest.getJSONArray("tracks")
@@ -84,13 +101,13 @@ internal class RemoteBooksTranscript(
                     published.opt("text_basis") == "intended-source-text")
                 val binding = published.opt("binding_sha256") as? String
                 require(binding != null && binding.matches(Regex("[0-9a-f]{64}")))
-                require(expectedSourceBinding == null || expectedSourceBinding == binding)
                 val transcript = parseWindow(published.getJSONObject("window"), sourceId, itemId, revision, start, end)
                 return RemoteBooksWindow(start, end, revision, transcript,
                     narrationModel = BooksNarrationModel.ORIGINAL_EPUB, sourceBinding = binding)
             }
         }
-        if (expectedSourceBinding != null) throw IOException("Original EPUB source changed; reopen Read Along")
+        if (expectedSourceBinding != null) throw PublishedSourceUnavailable()
+        if (sourceOnly) return null
         if (!capabilities.ready) throw IOException("Transcriber not ready")
         val body = JSONObject().put("source_id", sourceId).put("item_id", itemId)
             .put("audio_revision", revision).put("start_ms", start).put("end_ms", end).put("retry", retry)
