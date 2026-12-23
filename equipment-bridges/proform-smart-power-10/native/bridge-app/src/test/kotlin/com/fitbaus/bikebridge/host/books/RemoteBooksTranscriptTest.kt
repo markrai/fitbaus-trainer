@@ -432,7 +432,7 @@ class RemoteBooksTranscriptTest {
     }
 
     @Test
-    fun rejectsUnpublishedChangedOrMismatchedSourceWindows() {
+    fun rejectsUnpublishedMalformedOrMismatchedSourceWindows() {
         for (envelope in listOf(
             sourceEnvelope().put("publication_authorized", false),
             sourceEnvelope().put("binding_sha256", "invalid"),
@@ -445,10 +445,46 @@ class RemoteBooksTranscriptTest {
                     .load("book", playback, 301500, revision, false)
             }
         }
-        assertThrows(IllegalArgumentException::class.java) {
-            sourceClient(BooksHttpResponse(200, sourceEnvelope().toString()))
-                .load("book", playback, 301500, revision, false, "f".repeat(64))
+    }
+
+    @Test
+    fun validatedReplacementForSameAudioRevisionIsAcceptedWithoutWhisper() {
+        val window = sourceClient(BooksHttpResponse(200, sourceEnvelope().toString()), false)
+            .load("book", playback, 301500, revision, false, "f".repeat(64))
+        assertEquals(binding, window.sourceBinding)
+        assertEquals("Narration", window.transcript.cueAt(301500)?.text)
+        assertEquals(revision, window.revision)
+    }
+
+    @Test
+    fun sourceOnlyProbeNeverSubmitsTranscriptionAndCanFindReplacement() {
+        val absent = BooksHttpResponse(404, """{"error":"narrator_source_unavailable"}""")
+        assertNull(sourceClient(absent, false).probeSource("book", playback, 301500, revision, null))
+        assertThrows(PublishedSourceUnavailable::class.java) {
+            sourceClient(absent).probeSource("book", playback, 301500, revision, binding)
         }
+        val replacement = sourceClient(BooksHttpResponse(200, sourceEnvelope().toString()), false)
+            .probeSource("book", playback, 301500, revision, "f".repeat(64))
+        assertEquals(binding, replacement?.sourceBinding)
+        assertThrows(IOException::class.java) {
+            sourceClient(BooksHttpResponse(503, "")).probeSource("book", playback, 301500, revision, binding)
+        }
+    }
+
+    @Test
+    fun sourceOnlyProbeOnLegacyServerDoesNotRequestJobsOrManifest() {
+        var calls = 0
+        val legacy = RemoteBooksTranscript(paired, books, TranscriberHttp { url, _, body ->
+            calls++
+            assertEquals(paired.address + "/v1/capabilities", url)
+            assertNull(body)
+            BooksHttpResponse(200, capabilities)
+        }, pause = {})
+        assertNull(legacy.probeSource("book", playback, 301500, revision, null))
+        assertThrows(PublishedSourceUnavailable::class.java) {
+            legacy.probeSource("book", playback, 301500, revision, binding)
+        }
+        assertEquals(2, calls)
     }
 
 }
