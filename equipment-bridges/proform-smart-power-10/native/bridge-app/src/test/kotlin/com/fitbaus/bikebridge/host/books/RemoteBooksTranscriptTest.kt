@@ -1,5 +1,6 @@
 package com.fitbaus.bikebridge.host.books
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -440,6 +441,51 @@ class RemoteBooksTranscriptTest {
             sourceEnvelope().apply { getJSONObject("window").put("audio_revision", "d".repeat(64)) },
             sourceEnvelope().apply { getJSONObject("window").getJSONObject("coverage").put("end_ms", 599999) }
         )) {
+            assertThrows(IllegalArgumentException::class.java) {
+                sourceClient(BooksHttpResponse(200, envelope.toString()))
+                    .load("book", playback, 301500, revision, false)
+            }
+        }
+    }
+
+    private fun crossingEnvelope(): JSONObject = sourceEnvelope().apply {
+        getJSONObject("window").getJSONArray("cues").getJSONObject(0).put("start_ms", 300000)
+        put("passage_bounds", JSONArray().put(JSONObject().put("cue_index", 0)
+            .put("start_ms", 290000).put("end_ms", 303000)))
+    }
+
+    @Test
+    fun crossingProvenanceKeepsTranscriptClippedAndRestoresOnlyPresentationBounds() {
+        val window = sourceClient(BooksHttpResponse(200, crossingEnvelope().toString()))
+            .load("book", playback, 301500, revision, false)
+        val fragment = requireNotNull(window.transcript.cueAt(301500))
+        assertEquals(BooksCue(300000, 303000, "Narration"), fragment)
+        assertEquals(BooksCue(290000, 303000, "Narration"), window.presentationCue(fragment))
+        assertNull(window.transcript.cueAt(299999))
+        assertEquals(binding, window.sourceBinding)
+        val legacyEnvelope = crossingEnvelope().apply { remove("passage_bounds") }
+        val legacy = sourceClient(BooksHttpResponse(200, legacyEnvelope.toString()))
+            .load("book", playback, 301500, revision, false)
+        assertEquals(fragment, legacy.presentationCue(fragment))
+        assertTrue(legacy.passageBounds.isEmpty())
+    }
+
+    @Test
+    fun invalidCrossingProvenanceCannotExtendOrJoinUnrelatedCues() {
+        val valid = crossingEnvelope().getJSONArray("passage_bounds").getJSONObject(0)
+        val malformed = listOf(
+            JSONArray().put(JSONObject(valid.toString()).put("cue_index", 1)),
+            JSONArray().put(JSONObject(valid.toString()).put("start_ms", -1)),
+            JSONArray().put(JSONObject(valid.toString()).put("start_ms", 300000)),
+            JSONArray().put(JSONObject(valid.toString()).put("end_ms", 303001)),
+            JSONArray().put(JSONObject(valid.toString()).put("end_ms", 650001)),
+            JSONArray().put(JSONObject(valid.toString()).put("start_ms", "290000")),
+            JSONArray().put(valid).put(valid),
+            JSONArray().put(valid).put(valid).put(valid),
+            JSONObject(valid.toString())
+        )
+        for (bounds in malformed) {
+            val envelope = crossingEnvelope().put("passage_bounds", bounds)
             assertThrows(IllegalArgumentException::class.java) {
                 sourceClient(BooksHttpResponse(200, envelope.toString()))
                     .load("book", playback, 301500, revision, false)

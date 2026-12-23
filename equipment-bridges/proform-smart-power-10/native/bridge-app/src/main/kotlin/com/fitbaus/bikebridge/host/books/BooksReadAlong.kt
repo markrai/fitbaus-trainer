@@ -1103,7 +1103,8 @@ internal class BooksReadAlong(
         updateReadingChrome()
         val cue = if (hasNarration) document?.cueAt(state.positionMs) else null
         val text = if (hasNarration) cue?.text ?: "…" else null
-        val nextPassage = BooksSourcePassage.from(window?.sourceBinding, cue)
+        val nextPassage = BooksSourcePassage.from(window?.sourceBinding,
+            cue?.let { window?.presentationCue(it) ?: it })
         val passageChanged = nextPassage != sourcePassage
         sourcePassage = nextPassage
         val notationEligible = stemEnabled && !localMode && hasNarration && previewSurfaceActive && !destroyed &&
