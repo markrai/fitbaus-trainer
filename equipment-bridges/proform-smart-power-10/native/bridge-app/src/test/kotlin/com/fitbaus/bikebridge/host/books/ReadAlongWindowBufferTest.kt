@@ -136,6 +136,91 @@ class ReadAlongWindowBufferTest {
     private fun original(start: Long, binding: String) = window(start).copy(
         narrationModel = BooksNarrationModel.ORIGINAL_EPUB, sourceBinding = binding)
 
+    private val crossing = BooksCue(275_000, 310_000, "The quiet forest. ".repeat(35))
+    private val beforeCrossing = crossing.copy(endMs = 300_000)
+    private val afterCrossing = crossing.copy(startMs = 300_000)
+    private val repeated = crossing.copy(startMs = 310_000, endMs = 320_000)
+
+    private fun crossingWindow(start: Long, binding: String, provenance: Boolean = true,
+                               full: BooksCue = crossing): RemoteBooksWindow {
+        val fragment = if (start == 0L) beforeCrossing else afterCrossing
+        val cues = if (start == 0L) listOf(fragment) else listOf(fragment, repeated)
+        return original(start, binding).copy(transcript = BooksTranscript(cues),
+            passageBounds = if (provenance) mapOf(fragment to full) else emptyMap())
+    }
+
+    @Test
+    fun sourceCrossingUsesSamePassageOnTrainerAndOneCompleteCueOnTv() {
+        val buffer = ReadAlongWindowBuffer()
+        val binding = "a".repeat(64)
+        buffer.begin(ReadAlongWindowRequest(0, false))
+        buffer.complete(crossingWindow(0, binding), 299_000, duration)
+        buffer.begin(ReadAlongWindowRequest(300_000, false))
+        buffer.complete(crossingWindow(300_000, binding), 299_000, duration)
+        val left = requireNotNull(buffer.current(299_999, duration))
+        val right = requireNotNull(buffer.current(300_000, duration))
+        fun passage(window: RemoteBooksWindow, position: Long): BooksSourcePassage? =
+            BooksSourcePassage.from(window.sourceBinding,
+                window.transcript.cueAt(position)?.let(window::presentationCue))
+        assertEquals(passage(left, 299_999), passage(right, 300_000))
+        assertEquals(crossing, passage(right, 300_000)?.cue)
+        assertFalse(passage(right, 310_000) == passage(right, 300_000))
+        assertEquals(beforeCrossing, left.transcript.cueAt(299_999))
+        assertEquals(afterCrossing, right.transcript.cueAt(300_000))
+        assertEquals(listOf(crossing, repeated), buffer.timedCues("revision", 299_000, 320_000, duration))
+        assertEquals(listOf(crossing, repeated), buffer.timedCues("revision", 300_000, 320_000, duration))
+        val track = BooksAudioTrack("http://example.test", 0, duration, "mp3")
+        val tvRows = trackLocalTvCues(track, buffer.timedCues("revision", 299_000, 320_000, duration))
+        assertEquals(listOf(crossing, repeated), tvRows)
+        val frame = BooksTvFrame("Book", "Author", "", crossing.text, "", "PLAYING", 0)
+        val first = org.json.JSONObject(frame.payload("a".repeat(32), 1, BooksTvTimedCues(0, 0, tvRows), true))
+            .getJSONObject("frame").getJSONObject("timed_cues").getJSONArray("rows").getJSONObject(0)
+        assertEquals(crossing.startMs, first.getLong("start_ms"))
+        assertEquals(crossing.endMs, first.getLong("end_ms"))
+        assertEquals(crossing.text, first.getString("text"))
+    }
+
+    @Test
+    fun crossingWithoutCompleteConsistentProvenanceFallsBackToOriginalFragments() {
+        val binding = "a".repeat(64)
+        for (right in listOf(crossingWindow(300_000, binding, provenance = false),
+            crossingWindow(300_000, binding, full = crossing.copy(startMs = 274_000)))) {
+            val buffer = ReadAlongWindowBuffer()
+            buffer.begin(ReadAlongWindowRequest(0, false))
+            buffer.complete(crossingWindow(0, binding), 299_000, duration)
+            buffer.begin(ReadAlongWindowRequest(300_000, false))
+            buffer.complete(right, 299_000, duration)
+            assertEquals(listOf(beforeCrossing, afterCrossing, repeated),
+                buffer.timedCues("revision", 299_000, 320_000, duration))
+        }
+        val legacy = ReadAlongWindowBuffer()
+        legacy.begin(ReadAlongWindowRequest(0, false))
+        legacy.complete(crossingWindow(0, binding, provenance = false), 299_000, duration)
+        legacy.begin(ReadAlongWindowRequest(300_000, false))
+        legacy.complete(crossingWindow(300_000, binding, provenance = false), 299_000, duration)
+        assertEquals(listOf(beforeCrossing, afterCrossing, repeated),
+            legacy.timedCues("revision", 299_000, 320_000, duration))
+    }
+
+    @Test
+    fun replacementCannotReuseOldCrossingPassageIdentity() {
+        val buffer = ReadAlongWindowBuffer()
+        val old = "a".repeat(64)
+        val new = "b".repeat(64)
+        buffer.begin(ReadAlongWindowRequest(0, false))
+        buffer.complete(crossingWindow(0, old), 299_000, duration)
+        val previous = BooksSourcePassage.from(old, crossing)
+        buffer.begin(ReadAlongWindowRequest(300_000, false))
+        buffer.complete(crossingWindow(300_000, new), 300_000, duration)
+        assertNull(buffer.current(299_999, duration))
+        val current = requireNotNull(buffer.current(300_000, duration))
+        assertFalse(previous == BooksSourcePassage.from(current.sourceBinding,
+            current.presentationCue(afterCrossing)))
+        assertEquals(listOf(crossing, repeated), buffer.timedCues("revision", 300_000, 320_000, duration))
+        buffer.invalidateTimeline(300_000, duration)
+        assertTrue(buffer.timedCues("revision", 299_000, 320_000, duration).isEmpty())
+    }
+
     @Test
     fun replacementAndRollbackNeverMixCachedGenerations() {
         val buffer = ReadAlongWindowBuffer()
