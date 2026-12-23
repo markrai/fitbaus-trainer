@@ -74,7 +74,12 @@ internal class BooksReadAlong(
     private val illustrationsButton = flatAction("Illustrations")
     private val stemButton = flatAction("STEM")
     private var illustrationsDialog: AlertDialog? = null
-    private val scroll = ScrollView(context)
+    private val scroll = PassageScrollView(context)
+    private val passageControls = LinearLayout(context)
+    private val passagePrevious = flatAction("↑ Previous")
+    private val passageNext = flatAction("Next ↓")
+    private val passageHint = label("Scroll passage", 14f)
+    private var sourcePassage: BooksSourcePassage? = null
     private var previewAvailable = false
     private var previewSurfaceActive = true
     private val visualPreview = BooksVisualPreviewPanel(context, transcriberStore, connectionCurrent,
@@ -169,6 +174,21 @@ internal class BooksReadAlong(
         narration.setLineSpacing(dp(4).toFloat(), 1.12f)
         scroll.isFillViewport = true
         scroll.addView(narration, FrameLayout.LayoutParams(MATCH, WRAP))
+        passageControls.orientation = HORIZONTAL
+        passageControls.gravity = Gravity.CENTER_VERTICAL
+        passageControls.visibility = GONE
+        passagePrevious.contentDescription = "Scroll to previous part of passage"
+        passageNext.contentDescription = "Scroll to next part of passage"
+        passagePrevious.setOnClickListener { pagePassage(-1) }
+        passageNext.setOnClickListener { pagePassage(1) }
+        passageHint.gravity = Gravity.CENTER
+        passageHint.setTextColor(0xffa0a0a0.toInt())
+        passageControls.addView(passagePrevious, LayoutParams(0, dp(44), 1f))
+        passageControls.addView(passageHint, LayoutParams(0, dp(44), 1f))
+        passageControls.addView(passageNext, LayoutParams(0, dp(44), 1f))
+        scroll.changed = ::updatePassageControls
+        scroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updatePassageControls() }
+        narration.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updatePassageControls() }
         cover.scaleType = ImageView.ScaleType.FIT_CENTER
         cover.contentDescription = "Audiobook cover"
         val stage = FrameLayout(context)
@@ -177,6 +197,7 @@ internal class BooksReadAlong(
             orientation = VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             addView(scroll, LayoutParams(MATCH, 0, 1f))
+            addView(passageControls, LayoutParams(MATCH, dp(44)))
             addView(visualPreview.view, LayoutParams(MATCH, 0).apply { gravity = Gravity.CENTER_HORIZONTAL })
             addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
                 visualPreview.resize(right - left, bottom - top)
@@ -409,6 +430,7 @@ internal class BooksReadAlong(
         actions.visibility = if (fullscreenButton.visibility == VISIBLE) VISIBLE else GONE
         cover.visibility = if (showNarration && !hasNarration) VISIBLE else GONE
         scroll.visibility = if (showNarration && hasNarration) VISIBLE else GONE
+        updatePassageControls()
         if (!showNarration || !hasNarration) clearNotation()
         updateStemButton()
         updateVisualPreview()
@@ -986,6 +1008,9 @@ internal class BooksReadAlong(
         localMode = false
         transcript = null
         displayed = null
+        sourcePassage = null
+        scroll.scrollTo(0, 0)
+        passageControls.visibility = GONE
         currentState = BooksPlayerState()
         narration.text = ""
         details.text = ""
@@ -1073,7 +1098,11 @@ internal class BooksReadAlong(
         reload.visibility = if (ready && presentation == BooksNarrationPresentation.UNAVAILABLE) VISIBLE else GONE
         reload.isEnabled = pending == null
         updateReadingChrome()
-        val text = if (hasNarration) document?.cueAt(state.positionMs)?.text ?: "…" else null
+        val cue = if (hasNarration) document?.cueAt(state.positionMs) else null
+        val text = if (hasNarration) cue?.text ?: "…" else null
+        val nextPassage = BooksSourcePassage.from(window?.sourceBinding, cue)
+        val passageChanged = nextPassage != sourcePassage
+        sourcePassage = nextPassage
         val notationEligible = stemEnabled && !localMode && hasNarration && previewSurfaceActive && !destroyed &&
             isShown && windowVisibility == VISIBLE && scroll.visibility == VISIBLE &&
             recapSelection == null && readingSelection.visibleMode(fullscreen) == BooksReadingMode.NARRATION
@@ -1108,10 +1137,34 @@ internal class BooksReadAlong(
             displayedNotation = visibleOverlays
             displayedNotationWidth = notationWidth
             narration.text = BooksNotationText.render(text.orEmpty(), visibleOverlays, notationWidth)
-            if (changed) scroll.scrollTo(0, 0)
             scroll.requestLayout()
         }
+        if (changed || passageChanged) scroll.scrollTo(0, 0)
+        updatePassageControls()
         maybeStartInlineSummary()
+    }
+
+    private fun updatePassageControls() {
+        val shown = passageControls.visibility == VISIBLE
+        val viewport = scroll.height + if (shown) dp(44) else 0
+        val contentHeight = narration.layout?.height?.let {
+            it + narration.compoundPaddingTop + narration.compoundPaddingBottom
+        } ?: 0
+        val show = sourcePassage != null && scroll.visibility == VISIBLE &&
+            BooksPassagePaging.needsControls(contentHeight, viewport)
+        if (show != shown) passageControls.visibility = if (show) VISIBLE else GONE
+        if (!show) return
+        val limit = BooksPassagePaging.maxScroll(narration.height, scroll.height)
+        passagePrevious.isEnabled = scroll.scrollY > 0
+        passageNext.isEnabled = scroll.scrollY < limit
+    }
+
+    private fun pagePassage(direction: Int) {
+        if (sourcePassage == null || passageControls.visibility != VISIBLE) return
+        val target = BooksPassagePaging.target(scroll.scrollY, narration.height, scroll.height,
+            narration.lineHeight, direction)
+        scroll.scrollTo(0, target)
+        updatePassageControls()
     }
 
     private fun reloadCurrent() {
@@ -1205,6 +1258,15 @@ internal class BooksReadAlong(
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    private class PassageScrollView(context: Context) : ScrollView(context) {
+        var changed: (() -> Unit)? = null
+
+        override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+            super.onScrollChanged(l, t, oldl, oldt)
+            changed?.invoke()
+        }
+    }
 
     private class NarrationFullscreenButton(context: Context) : ImageButton(context) {
         var expanded = false
