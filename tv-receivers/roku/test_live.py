@@ -107,7 +107,16 @@ class LivePackageTests(unittest.TestCase):
                 self.assertEqual(cover.get("visible"), "false")
                 self.assertEqual(scene.find(".//Label[@id='bookTitle']").get("translation"), "[160,40]")
                 self.assertEqual(scene.find(".//Label[@id='author']").get("translation"), "[160,88]")
-                self.assertEqual(scene.find(".//Label[@id='narration']").get("translation"), "[90,155]")
+                viewport = scene.find(".//Group[@id='passageViewport']")
+                self.assertEqual(viewport.get("translation"), "[90,155]")
+                self.assertEqual(viewport.get("clippingRect"), "[0,0,1100,306]")
+                narration = viewport.find("Label[@id='narration']")
+                self.assertEqual(narration.get("translation"), "[0,0]")
+                self.assertEqual(narration.get("height"), "0")
+                self.assertEqual(narration.get("numLines"), "0")
+                self.assertEqual(narration.get("maxLines"), "0")
+                self.assertEqual(narration.get("wrap"), "true")
+                self.assertEqual(scene.find(".//Label[@id='passageHint']").get("visible"), "false")
                 self.assertEqual(scene.find(".//Label[@id='summary']").get("translation"), "[150,470]")
                 percent = scene.find(".//Label[@id='progressPercent']")
                 self.assertEqual(percent.get("horizAlign"), "center")
@@ -164,6 +173,31 @@ class LivePackageTests(unittest.TestCase):
             build_live("https://example.test", path)
             with ZipFile(path) as archive:
                 self.assertNotEqual(json.loads(archive.read("config.json"))["token"], config["token"])
+
+    def test_long_passage_receiver_keeps_text_and_navigation_separate_from_audio(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "receiver.zip"
+            build_live("https://example.test", path)
+            with ZipFile(path) as archive:
+                scene = archive.read("components/ReadAlongScene.brs").decode("utf-8")
+                reader = archive.read("components/FrameReader.brs").decode("utf-8")
+            self.assertIn('transfer.AddHeader("X-Fitbaus-Long-Passages", "v1")', reader)
+            self.assertIn("if live then limit = 24000", reader)
+            self.assertIn('if key = "narration" and schema = "fitbaus.display/v1" then limit = 1200', reader)
+            self.assertIn("Len(cue.text) > 1200", scene)
+            self.assertIn("showPassage(text, key)", scene)
+            self.assertIn("if key = m.passageKey and text = m.passageText then return", scene)
+            self.assertIn("m.narration.text = text", scene)
+            self.assertIn("bounds = m.narration.localBoundingRect()", scene)
+            self.assertIn("if m.passageOffset > limit then m.passageOffset = limit", scene)
+            self.assertIn("m.narration.translation = [0, top]", scene)
+            keys = scene.split('if key = "left" or key = "right"', 1)[1].split('if key <> "up"', 1)[0]
+            self.assertIn("layoutPassage()", keys)
+            self.assertNotIn("requestPlaybackControl()", keys)
+            self.assertNotIn("remoteAudio", keys)
+            self.assertIn("command.seek.ToStr()", scene)
+            self.assertIn("cue.start_ms.ToStr()", scene)
+            self.assertIn("cue.end_ms.ToStr()", scene)
 
     def test_no_argument_rebuild_preserves_receiver(self):
         with tempfile.TemporaryDirectory() as directory:

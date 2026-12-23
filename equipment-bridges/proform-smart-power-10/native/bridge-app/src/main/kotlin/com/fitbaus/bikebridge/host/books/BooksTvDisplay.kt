@@ -9,7 +9,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
-internal data class BooksTvTarget(val id: String, val name: String, val audio: Boolean = false)
+internal data class BooksTvTarget(val id: String, val name: String, val audio: Boolean = false,
+                                  val longPassages: Boolean = false)
 
 internal data class BooksTvFrame(
     val title: String, val author: String, val clock: String, val narration: String,
@@ -19,8 +20,10 @@ internal data class BooksTvFrame(
         value.filter { it == '\n' || (it >= ' ' && it != '\u007f') }.take(limit)
             .let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
 
-    fun payload(session: String, sequence: Long, timed: BooksTvTimedCues? = null): String {
-        var text = clean(narration, 480)
+    fun payload(session: String, sequence: Long, timed: BooksTvTimedCues? = null,
+                longPassages: Boolean = false): String {
+        val limit = if (longPassages) BooksTranscript.MAX_CUE_CHARS else 480
+        var text = clean(narration, limit)
         var recap = clean(summary, 240)
         while (true) {
             val frame = JSONObject().put("title", clean(title, 200)).put("author", clean(author, 160))
@@ -30,13 +33,13 @@ internal data class BooksTvFrame(
             if (timed != null) frame.put("timed_cues", JSONObject().put("track", timed.track)
                 .put("seek", timed.seek).put("rows", rows))
             val body = JSONObject().put("session", session).put("sequence", sequence).put("frame", frame)
-            if (fitsTvFrame(body.toString(), timed != null)) {
+            if (fitsTvFrame(body.toString(), timed != null, longPassages)) {
                 if (timed != null) {
                     for (cue in timed.rows.take(12)) {
-                        val value = clean(cue.text, 480)
+                        val value = clean(cue.text, limit)
                         if (value.isBlank()) continue
                         rows.put(JSONObject().put("start_ms", cue.startMs).put("end_ms", cue.endMs).put("text", value))
-                        if (!fitsTvFrame(body.toString(), true)) {
+                        if (!fitsTvFrame(body.toString(), true, longPassages)) {
                             rows.remove(rows.length() - 1)
                             break
                         }
@@ -51,9 +54,14 @@ internal data class BooksTvFrame(
     }
 }
 
-internal fun fitsTvFrame(value: String, timed: Boolean): Boolean =
-    value.toByteArray(Charsets.UTF_8).size <= 4096 &&
-        (!timed || value.length + 5 * value.count { it.code > 127 } <= 6500)
+internal fun fitsTvFrame(value: String, timed: Boolean, longPassages: Boolean = false): Boolean {
+    val bytes = value.toByteArray(Charsets.UTF_8).size
+    val escaped = value.length + 5 * value.count { it.code > 127 }
+    if (!longPassages) return bytes <= 4096 && (!timed || escaped <= 6500)
+    return bytes <= 16384 && escaped + value.count { it == ',' || it == ':' } <= 22000
+}
+
+internal fun extendedTvPassages(receiver: Boolean, server: Boolean): Boolean = receiver && server
 
 internal data class BooksTvTimedCues(val track: Int, val seek: Int, val rows: List<BooksCue>)
 
@@ -89,7 +97,7 @@ internal class BooksTvDisplay(
     private data class Session(
         val discovery: Discovery, val id: String, val target: BooksTvTarget,
         val playback: BooksPlaybackSession, val books: BooksConnection, val itemId: String, val sourceId: String,
-        val revision: String, val timedCues: Boolean = false,
+        val revision: String, val timedCues: Boolean = false, val longPassages: Boolean = false,
         val commands: BooksTvAudioCommands = BooksTvAudioCommands(playback),
         var sequence: Long = 0, var grantUntil: Long = 0, var sent: BooksTvAudioCommand? = null,
         var commandAt: Long = 0, var lastReport: Long = 0, var stopping: Boolean = false,
@@ -115,10 +123,12 @@ internal class BooksTvDisplay(
     private fun post(connection: TranscriberConnection, action: String, body: JSONObject): JSONObject =
         request(connection, action, body.toString())
 
-    private fun request(connection: TranscriberConnection, action: String, body: String? = null): JSONObject {
+    private fun request(connection: TranscriberConnection, action: String, body: String? = null,
+                        longPassages: Boolean = false): JSONObject {
         val url = "${connection.address}/v1/display/$action"
         val headers = mapOf("Authorization" to "Bearer ${connection.token}").let {
-            if (action == "publish") it + ("X-Fitbaus-Playback-Control" to "v1") else it
+            if (action == "publish") it + ("X-Fitbaus-Playback-Control" to "v1") +
+                (if (longPassages) mapOf("X-Fitbaus-Long-Passages" to "v1") else emptyMap()) else it
         }
         val response = if (body == null) http.get(url, connection.token)
             else http.post(url, headers, body)
@@ -232,7 +242,8 @@ internal class BooksTvDisplay(
                 val row = rows.getJSONObject(index)
                 val id = row.getString("id")
                 require(id.matches(Regex("[0-9a-f]{64}")))
-                BooksTvTarget(id, "Roku · " + id.takeLast(6).uppercase(java.util.Locale.US), row.opt("audio") == true)
+                BooksTvTarget(id, "Roku · " + id.takeLast(6).uppercase(java.util.Locale.US), row.opt("audio") == true,
+                    row.opt("long_passages") == true)
             }
             require(targets.map { it.id }.distinct().size == targets.size)
             Discovery(snapshot, connection, targets)
@@ -304,7 +315,8 @@ internal class BooksTvDisplay(
             val id = result.getString("session")
             require(id.matches(Regex("[0-9a-f]{32}")))
             Session(found, id, target, playback, source, item, sourceId, revision,
-                capability.opt("display_timed_cues_api") == true)
+                capability.opt("display_timed_cues_api") == true,
+                extendedTvPassages(target.longPassages, capability.opt("display_long_passages_api") == true))
         }) { result ->
             val started = result.getOrNull()
             if (ticket != generation || destroyed || owner !== playback || books !== source || !found.snapshot.isCurrent()) {
@@ -346,7 +358,7 @@ internal class BooksTvDisplay(
         val timed = if (active.timedCues && command.track in 0..999) {
             val track = playback.tracks[command.track]
             val anchor = (active.cuePosition ?: command.positionMs).coerceIn(0, track.durationMs)
-            val from = track.offsetMs + (anchor - 1000L).coerceAtLeast(0L)
+            val from = track.offsetMs + (if (active.longPassages) anchor else (anchor - 1000L).coerceAtLeast(0L))
             val until = track.offsetMs + minOf(track.durationMs, anchor + 30_000L)
             val rows = if (from < until) trackLocalTvCues(track,
                 narrationCues(playback, active.revision, from, until)) else emptyList()
@@ -357,7 +369,8 @@ internal class BooksTvDisplay(
         task({
             check(ticket == generation && active.discovery.snapshot.isCurrent())
             val connection = active.discovery.connection
-            val result = request(connection, "publish", frame.payload(active.id, sequence, timed))
+            val result = request(connection, "publish", frame.payload(active.id, sequence, timed, active.longPassages),
+                longPassages = active.longPassages)
             if (renew) {
                 check(ticket == generation && active.discovery.snapshot.isCurrent())
                 val body = JSONObject().put("session", active.id).put("item_id", active.itemId)

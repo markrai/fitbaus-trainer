@@ -8,7 +8,9 @@ function validFrame(frame as Dynamic, schema as String) as Boolean
     for each key in ["title", "author", "clock", "narration", "summary", "status"]
         value = frame[key]
         if type(value) <> "roString" and type(value) <> "String" then return false
-        if Len(value) > 1024 then return false
+        limit = 1024
+        if key = "narration" and schema = "fitbaus.display/v1" then limit = 1200
+        if Len(value) > limit then return false
     end for
     value = frame.progress
     if type(value) <> "roInt" and type(value) <> "Integer" and type(value) <> "roInteger" then return false
@@ -76,6 +78,7 @@ sub poll()
             transfer.AddHeader("Authorization", "Bearer " + config.token)
             transfer.AddHeader("X-Fitbaus-Receiver", "roku-v1")
             transfer.AddHeader("X-Fitbaus-Audio-Receiver", "v1")
+            transfer.AddHeader("X-Fitbaus-Long-Passages", "v1")
         end if
         transfer.AddHeader("Accept", "application/json")
         transfer.AddHeader("Cache-Control", "no-cache")
@@ -87,7 +90,9 @@ sub poll()
                 if live and event.GetResponseCode() = 404 then waitingForTrainer = true
                 if event.GetResponseCode() = 200
                     body = event.GetString()
-                    if Len(body) <= 8192 then frame = ParseJson(body)
+                    limit = 8192
+                    if live then limit = 24000
+                    if Len(body) <= limit then frame = ParseJson(body)
                 end if
             else
                 transfer.AsyncCancel()
