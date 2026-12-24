@@ -9,10 +9,9 @@ sub init()
     m.author = m.top.FindNode("author")
     m.clock = m.top.FindNode("clock")
     m.narration = m.top.FindNode("narration")
-    m.passageHint = m.top.FindNode("passageHint")
     m.passageKey = ""
     m.passageText = ""
-    m.passageOffset = 0.0
+    m.passageWidth = 1100.0
     m.passageHeight = 306.0
     m.timedNarration = false
     m.timedCuePacket = invalid
@@ -104,7 +103,6 @@ sub applyNarrationFont()
     level = m.top.narrationFontLevel
     if level < 0 or level >= m.narrationFonts.Count() then level = 0
     m.narration.font = m.narrationFonts[level]
-    m.passageOffset = 0.0
     layoutPassage()
 end sub
 
@@ -115,15 +113,6 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
         else if not m.okHeld
             m.okHeld = true
             requestPlaybackControl()
-        end if
-        return true
-    end if
-    if key = "left" or key = "right"
-        if press and m.passageHint.visible
-            direction = 1
-            if key = "left" then direction = -1
-            m.passageOffset = m.passageOffset + direction * 225.0
-            layoutPassage()
         end if
         return true
     end if
@@ -250,30 +239,49 @@ sub showPassage(text as String, key as String)
     if key = m.passageKey and text = m.passageText then return
     m.passageKey = key
     m.passageText = text
-    m.passageOffset = 0.0
     m.narration.text = text
     layoutPassage()
 end sub
 
 sub layoutPassage()
+    m.narration.width = m.passageWidth
+    m.narration.scale = [1.0, 1.0]
+    m.narration.translation = [0.0, 0.0]
+    if m.passageText = "" then return
+
     bounds = m.narration.localBoundingRect()
-    height = bounds.height
-    limit = height - m.passageHeight
-    if limit < 0 then limit = 0
-    if m.passageOffset < 0 then m.passageOffset = 0
-    if m.passageOffset > limit then m.passageOffset = limit
-    top = -m.passageOffset
-    if limit = 0 then top = (m.passageHeight - height) / 2.0
-    m.narration.translation = [0, top]
-    m.passageHint.visible = limit > 0
-    if limit > 0
-        hint = "Right: more text"
-        if m.passageOffset > 0 then hint = "Left: previous text  |  Right: more text"
-        if m.passageOffset >= limit then hint = "Left: previous text"
-        m.passageHint.text = hint
-    else
-        m.passageHint.text = ""
+    factor = 1.0
+    if bounds.height > m.passageHeight or bounds.width > m.passageWidth
+        lower = 0.25
+        upper = 1.0
+        for attempt = 1 to 8
+            candidate = (lower + upper) / 2.0
+            m.narration.width = m.passageWidth / candidate
+            bounds = m.narration.localBoundingRect()
+            if bounds.height * candidate <= m.passageHeight and bounds.width * candidate <= m.passageWidth
+                lower = candidate
+            else
+                upper = candidate
+            end if
+        end for
+        factor = lower
+        m.narration.width = m.passageWidth / factor
+        bounds = m.narration.localBoundingRect()
+        if bounds.height * factor > m.passageHeight
+            factor = m.passageHeight / bounds.height
+        end if
+        if bounds.width * factor > m.passageWidth
+            factor = m.passageWidth / bounds.width
+        end if
     end if
+
+    m.narration.scale = [factor, factor]
+    width = m.narration.width
+    if bounds.width > width then width = bounds.width
+    m.narration.translation = [
+        (m.passageWidth - width * factor) / 2.0,
+        (m.passageHeight - bounds.height * factor) / 2.0
+    ]
 end sub
 
 sub restoreHeaderWidth()
