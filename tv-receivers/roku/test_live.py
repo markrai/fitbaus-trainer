@@ -116,7 +116,8 @@ class LivePackageTests(unittest.TestCase):
                 self.assertEqual(narration.get("numLines"), "0")
                 self.assertEqual(narration.get("maxLines"), "0")
                 self.assertEqual(narration.get("wrap"), "true")
-                self.assertEqual(scene.find(".//Label[@id='passageHint']").get("visible"), "false")
+                self.assertEqual(narration.get("scaleRotateCenter"), "[0,0]")
+                self.assertIsNone(scene.find(".//Label[@id='passageHint']"))
                 self.assertEqual(scene.find(".//Label[@id='summary']").get("translation"), "[150,470]")
                 percent = scene.find(".//Label[@id='progressPercent']")
                 self.assertEqual(percent.get("horizAlign"), "center")
@@ -174,7 +175,7 @@ class LivePackageTests(unittest.TestCase):
             with ZipFile(path) as archive:
                 self.assertNotEqual(json.loads(archive.read("config.json"))["token"], config["token"])
 
-    def test_long_passage_receiver_keeps_text_and_navigation_separate_from_audio(self):
+    def test_long_passage_receiver_fits_complete_text_without_navigation(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "receiver.zip"
             build_live("https://example.test", path)
@@ -188,16 +189,58 @@ class LivePackageTests(unittest.TestCase):
             self.assertIn("showPassage(text, key)", scene)
             self.assertIn("if key = m.passageKey and text = m.passageText then return", scene)
             self.assertIn("m.narration.text = text", scene)
-            self.assertIn("bounds = m.narration.localBoundingRect()", scene)
-            self.assertIn("if m.passageOffset > limit then m.passageOffset = limit", scene)
-            self.assertIn("m.narration.translation = [0, top]", scene)
-            keys = scene.split('if key = "left" or key = "right"', 1)[1].split('if key <> "up"', 1)[0]
-            self.assertIn("layoutPassage()", keys)
-            self.assertNotIn("requestPlaybackControl()", keys)
-            self.assertNotIn("remoteAudio", keys)
+            self.assertNotIn("passageOffset", scene)
+            self.assertNotIn("passageHint", scene)
+            keys = scene.split("function onKeyEvent", 1)[1].split("end function", 1)[0]
+            self.assertNotIn('key = "left"', keys)
+            self.assertNotIn('key = "right"', keys)
+            self.assertIn('if key = "OK"', keys)
+            self.assertIn("requestPlaybackControl()", keys)
+            self.assertIn('if key <> "up" and key <> "down" then return false', keys)
+            self.assertIn("m.top.narrationFontLevel = level + 1", keys)
+            self.assertIn("m.top.narrationFontLevel = level - 1", keys)
+            fit = scene.split("sub layoutPassage()", 1)[1].split("end sub", 1)[0]
+            self.assertIn("bounds = m.narration.localBoundingRect()", fit)
+            self.assertIn("for attempt = 1 to 8", fit)
+            self.assertIn("m.narration.width = m.passageWidth / candidate", fit)
+            self.assertIn("bounds.height * candidate <= m.passageHeight and bounds.width * candidate <= m.passageWidth", fit)
+            self.assertIn("factor = m.passageHeight / bounds.height", fit)
+            self.assertIn("factor = m.passageWidth / bounds.width", fit)
+            self.assertIn("m.narration.scale = [factor, factor]", fit)
+            self.assertIn("(m.passageWidth - width * factor) / 2.0", fit)
+            self.assertIn("(m.passageHeight - bounds.height * factor) / 2.0", fit)
+            self.assertNotIn("m.narration.text =", fit)
+            self.assertNotIn("remoteAudio", fit)
+            self.assertNotIn("m.top.narrationFontLevel =", fit)
             self.assertIn("command.seek.ToStr()", scene)
             self.assertIn("cue.start_ms.ToStr()", scene)
             self.assertIn("cue.end_ms.ToStr()", scene)
+
+    def test_narration_fit_resets_to_preferred_size_and_skips_identical_frames(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for mode in ("demo", "live"):
+                path = Path(directory) / (mode + ".zip")
+                if mode == "demo":
+                    build("192.168.1.10", 8765, path)
+                else:
+                    build_live("https://example.test", path)
+                with ZipFile(path) as archive:
+                    scene = archive.read("components/ReadAlongScene.brs").decode("utf-8")
+                    main = archive.read("source/main.brs").decode("utf-8")
+                show = scene.split("sub showPassage(", 1)[1].split("end sub", 1)[0]
+                self.assertLess(show.index("if key = m.passageKey and text = m.passageText then return"),
+                                show.index("m.narration.text = text"))
+                self.assertIn("layoutPassage()", show)
+                fit = scene.split("sub layoutPassage()", 1)[1].split("end sub", 1)[0]
+                self.assertLess(fit.index("m.narration.scale = [1.0, 1.0]"),
+                                fit.index("bounds = m.narration.localBoundingRect()"))
+                self.assertLess(fit.index("m.narration.width = m.passageWidth"),
+                                fit.index('if m.passageText = "" then return'))
+                self.assertIn("factor = 1.0", fit)
+                font = scene.split("sub applyNarrationFont()", 1)[1].split("end sub", 1)[0]
+                self.assertIn("m.narration.font = m.narrationFonts[level]", font)
+                self.assertIn("layoutPassage()", font)
+                self.assertIn('registry.Write("narration_font_level", levels[level])', main)
 
     def test_no_argument_rebuild_preserves_receiver(self):
         with tempfile.TemporaryDirectory() as directory:
