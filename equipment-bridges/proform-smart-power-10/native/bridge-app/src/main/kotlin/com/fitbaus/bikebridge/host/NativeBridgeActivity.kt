@@ -14,6 +14,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.StatFs
+import android.os.SystemClock
+import android.util.Log
 import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
@@ -69,6 +72,8 @@ import com.fitbaus.bikebridge.protocol.NativeTelemetrySnapshot
 class NativeBridgeActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var appliedBrightnessRevision = -1
+    private val storageMonitor = ConsoleStorageMonitor()
+    private lateinit var storageWarning: TextView
     private lateinit var dashboardContent: BridgeDashboardView
     private lateinit var arcadeContent: ArcadeContent
     private lateinit var youtubeContent: YouTubeContent
@@ -213,6 +218,7 @@ class NativeBridgeActivity : Activity() {
         appliedBrightnessRevision = -1
         applyStoredBrightness()
         bindHttpEndpoint(force = true)
+        refreshStorage(force = true)
         handler.removeCallbacks(refresh)
         handler.post(refresh)
         modeController.onHostResume()
@@ -421,7 +427,26 @@ class NativeBridgeActivity : Activity() {
             )
         }
         bindHttpEndpoint(force = false)
+        refreshStorage()
         applyStoredBrightness()
+    }
+
+    private fun refreshStorage(force: Boolean = false) {
+        val result = storageMonitor.sample(SystemClock.elapsedRealtime(), force) {
+            StatFs(filesDir.absolutePath).availableBytes
+        } ?: return
+        val text = result.warning
+        if (::storageWarning.isInitialized) {
+            if (storageWarning.text.toString() != text) storageWarning.text = text
+            val visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+            if (storageWarning.visibility != visibility) storageWarning.visibility = visibility
+            val color = if (result.level == ConsoleStorageLevel.Critical) Color.rgb(255, 115, 115)
+                else Color.rgb(255, 199, 87)
+            if (storageWarning.currentTextColor != color) storageWarning.setTextColor(color)
+        }
+        if (result.changed) {
+            Log.w("FitBausStorage", "Internal storage: ${result.level}; availableMiB=${result.availableMiB ?: "unknown"}")
+        }
     }
 
     private fun arcadeTick() {
@@ -623,6 +648,15 @@ class NativeBridgeActivity : Activity() {
         )
         val titleRow = navigationHeader.view
         root.addView(titleRow)
+        storageWarning = TextView(this).apply {
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(3), 0, dp(3))
+            visibility = View.GONE
+        }
+        root.addView(storageWarning, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
 
         val contentHost = FrameLayout(this)
         dashboardContent = BridgeDashboardView(this)
