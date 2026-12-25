@@ -12,6 +12,7 @@ import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.ProtocolException
 
 internal class BooksAudioDataSource(
     private val session: BooksSession,
@@ -42,13 +43,13 @@ internal class BooksAudioDataSource(
                     }
                     val status = candidate.responseCode
                     if (status == 401) throw BooksHttpFailure(status)
-                    if (status != 200 && status != 206) throw IOException("Audio HTTP $status")
+                    if (status != 200 && status != 206) throw BooksHttpFailure(status)
                     if (status == 206) {
                         val range = candidate.getHeaderField("Content-Range").orEmpty()
                         val start = range.substringAfter("bytes ", "").substringBefore('-').toLongOrNull()
-                        if (start != dataSpec.position) throw IOException("Invalid audio range")
+                        if (start != dataSpec.position) throw ProtocolException("Invalid audio range")
                     } else if (dataSpec.position != 0L) {
-                        throw IOException("Server does not support audio range requests")
+                        throw ProtocolException("Server does not support audio range requests")
                     }
                     candidate
                 } catch (error: Exception) {
