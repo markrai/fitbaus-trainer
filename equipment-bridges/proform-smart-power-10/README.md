@@ -105,6 +105,7 @@ For Android 5.1.1 Wi-Fi framework crash triage and a read-only evidence capture,
 see [NR.2 native Wi-Fi reliability](docs/NATIVE-WIFI-RELIABILITY.md).
 For storage warning thresholds and safe core-dump retention, see
 [NR.5 native storage safeguards](docs/NATIVE-STORAGE-RELIABILITY.md).
+For the combined release gate, use [NR.6 physical qualification](docs/NATIVE-RELIABILITY-QUALIFICATION.md).
 
 Arcade lives in `equipment-bridges/shared/arcade/` and is linked from Native.
 It does not own USB or resistance.
