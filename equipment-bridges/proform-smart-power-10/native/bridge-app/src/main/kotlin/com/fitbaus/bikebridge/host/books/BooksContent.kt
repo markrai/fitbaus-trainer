@@ -185,6 +185,10 @@ internal class BooksContent(
         message.text = ""
     }
 
+    fun trimImageCache() {
+        loader?.trimCache()
+    }
+
     fun destroy() {
         stop()
         preparationAuthorization.close()

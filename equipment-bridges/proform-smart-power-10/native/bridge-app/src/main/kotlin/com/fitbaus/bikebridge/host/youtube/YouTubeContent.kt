@@ -242,6 +242,8 @@ internal class YouTubeContent(
         loader.pause()
     }
 
+    fun trimImageCache() = loader.trimCache()
+
     fun destroy() {
         restoreFullPlayer()
         clearPlaybackFeedback()

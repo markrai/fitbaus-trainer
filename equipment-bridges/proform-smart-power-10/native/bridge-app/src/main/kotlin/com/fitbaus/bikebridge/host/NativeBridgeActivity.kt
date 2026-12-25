@@ -5,6 +5,7 @@ package com.fitbaus.bikebridge.host
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -256,6 +257,21 @@ class NativeBridgeActivity : Activity() {
         if (!YouTubeCredentialsImport.validNonce(nonce)) return
         modeController.select(ArcadeMode.YouTube)
         youtubeContent.importGoogleCredentials(nonce)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) trimImageCaches()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        trimImageCaches()
+    }
+
+    private fun trimImageCaches() {
+        if (::youtubeContent.isInitialized) youtubeContent.trimImageCache()
+        if (::booksContent.isInitialized) booksContent.trimImageCache()
     }
 
     override fun onDestroy() {
