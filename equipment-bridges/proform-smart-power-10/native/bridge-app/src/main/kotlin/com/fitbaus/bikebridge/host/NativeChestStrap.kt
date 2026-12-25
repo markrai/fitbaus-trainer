@@ -236,6 +236,7 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
             }
         }
 
+        @Deprecated("Required by Android API 22; the byte-array callback was added in API 33")
         override fun onCharacteristicChanged(connection: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             if (characteristic.uuid != HR_MEASUREMENT || characteristic.service?.uuid != HR_SERVICE) return
             val bytes = characteristic.value?.copyOf() ?: return
