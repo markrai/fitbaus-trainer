@@ -71,6 +71,10 @@ internal class ThumbnailLoader(
         cache.evictAll()
     }
 
+    fun trimCache() {
+        cache.evictAll()
+    }
+
     fun shutdown() {
         closed = true
         pause()
@@ -123,13 +127,16 @@ internal class ThumbnailLoader(
         val bounds = BitmapFactory.Options()
         bounds.inJustDecodeBounds = true
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0) return null
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= targetWidth) sample *= 2
+        val sample = ThumbnailDecodeBudget.sample(bounds.outWidth, bounds.outHeight, targetWidth) ?: return null
         val options = BitmapFactory.Options()
         options.inSampleSize = sample
         options.inPreferredConfig = Bitmap.Config.RGB_565
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        if (!ThumbnailDecodeBudget.acceptDecoded(bitmap.width, bitmap.height, bitmap.byteCount)) {
+            bitmap.recycle()
+            return null
+        }
+        return bitmap
     }
 
     companion object {
@@ -137,6 +144,23 @@ internal class ThumbnailLoader(
         const val MAX_IMAGE_BYTES: Int = 512 * 1024
         private const val THREADS = 2
     }
+}
+
+internal object ThumbnailDecodeBudget {
+    private const val MAX_SOURCE_EDGE = 16384
+    private const val MAX_DECODED_EDGE = 1024
+    private const val MAX_DECODED_BYTES = 4 * 1024 * 1024
+
+    fun sample(width: Int, height: Int, targetWidth: Int): Int? {
+        if (width !in 1..MAX_SOURCE_EDGE || height !in 1..MAX_SOURCE_EDGE || targetWidth <= 0) return null
+        var sample = 1
+        while (width / (sample * 2) >= targetWidth) sample *= 2
+        while ((maxOf(width, height) + sample - 1) / sample > MAX_DECODED_EDGE) sample *= 2
+        return sample
+    }
+
+    fun acceptDecoded(width: Int, height: Int, bytes: Int): Boolean =
+        width in 1..MAX_DECODED_EDGE && height in 1..MAX_DECODED_EDGE && bytes in 1..MAX_DECODED_BYTES
 }
 
 internal class ThumbnailRequests<V : Any> {

@@ -138,6 +138,7 @@ public class GhoulRunView(context: Context) : FrameLayout(context) {
     // Map layer: explored tiles pre-drawn once into one bitmap, extended incrementally.
     private var mapLayer: Bitmap? = null
     private var mapLayerCanvas: Canvas? = null
+    private var failedMapLayerSize: Pair<Int, Int>? = null
     private var mapLayerGame: GhoulRunGame? = null
     private var mapLayerSeed = Long.MIN_VALUE
     private var mapLayerCount = 0
@@ -1288,12 +1289,16 @@ public class GhoulRunView(context: Context) : FrameLayout(context) {
         } else {
             updateMapLayer(tw, th)
             val layer = mapLayer
-            if (layer != null) canvas.drawBitmap(
-                layer,
-                ox - mapOriginX - mapCamera.x(camR, camC, tw),
-                oy - mapOriginY - mapCamera.y(camR, camC, th),
-                layerPaint,
-            )
+            if (layer != null) {
+                canvas.drawBitmap(
+                    layer,
+                    ox - mapOriginX - mapCamera.x(camR, camC, tw),
+                    oy - mapOriginY - mapCamera.y(camR, camC, th),
+                    layerPaint,
+                )
+            } else {
+                drawOrbitMaze(canvas, ox, oy, tw, th, camR, camC)
+            }
         }
         drawNoiseTint(canvas, ox, oy, tw, th, camR, camC)
     }
@@ -1493,16 +1498,30 @@ public class GhoulRunView(context: Context) : FrameLayout(context) {
         val maxY = maxOf(0f, rowY, colY, rowY + colY)
         val targetWidth = ceil(maxX - minX + tw + 6f).toInt()
         val targetHeight = ceil(maxY - minY + th * 1.55f + 6f).toInt()
+        if (!GhoulMapLayerBudget.permits(targetWidth, targetHeight)) {
+            clearMapLayer()
+            return
+        }
+        val size = targetWidth to targetHeight
+        if (failedMapLayerSize == size) return
         val stale = mapLayer == null || mapLayerGame !== game || mapLayerSeed != game.world.seed ||
             mapLayerQuarter != quarter || explored.size < mapLayerCount ||
             mapLayer?.width != targetWidth || mapLayer?.height != targetHeight
         if (stale) {
-            mapLayer?.recycle()
+            clearMapLayer()
             mapOriginX = tw / 2f + 3f - minX
             mapOriginY = th * 1.05f + 3f - minY
-            val bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-            mapLayer = bitmap
-            mapLayerCanvas = Canvas(bitmap)
+            try {
+                val bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                mapLayerCanvas = Canvas(bitmap)
+                mapLayer = bitmap
+                failedMapLayerSize = null
+            } catch (_: OutOfMemoryError) {
+                clearMapLayer()
+                failedMapLayerSize = size
+                Log.w(TAG, "Maze layer allocation failed; using direct drawing")
+                return
+            }
             mapLayerGame = game
             mapLayerSeed = game.world.seed
             mapLayerQuarter = quarter
@@ -1568,8 +1587,14 @@ public class GhoulRunView(context: Context) : FrameLayout(context) {
         val bitmap = Bitmap.createBitmap(w, ceil(wallTileTop + th / 2f).toInt() + 2, Bitmap.Config.ARGB_8888)
         drawWallBlock(Canvas(bitmap), w / 2f, wallTileTop, tw, th, true)
         wallLitTile = bitmap
-        mapLayer?.recycle()
+        clearMapLayer()
+    }
+
+    private fun clearMapLayer() {
+        mapLayerCanvas = null
         mapLayer = null
+        mapLayerGame = null
+        mapLayerCount = 0
     }
 
     private fun drawWallBlock(canvas: Canvas, cx: Float, cy: Float, tw: Float, th: Float, lit: Boolean) {
