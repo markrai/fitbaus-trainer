@@ -152,6 +152,20 @@ internal object BridgeUiStateMapper {
             state.statusText
         }
 
+    fun dashboardNotice(state: BridgeUiState, snapshot: NativeTelemetrySnapshot?, httpError: String?): String? {
+        if (!httpError.isNullOrBlank()) return "Bridge unavailable. See Settings > Diagnostics."
+        return when (state.phase) {
+            UsbPhase.Starting, UsbPhase.UsbConnected, UsbPhase.Initializing -> state.statusText
+            UsbPhase.DeviceNotFound, UsbPhase.PermissionRequired, UsbPhase.InitializationFailed, UsbPhase.Disconnected ->
+                state.statusText + ". See Settings > Diagnostics."
+            UsbPhase.Initialized, UsbPhase.Streaming -> when {
+                snapshot == null || !snapshot.connected || !snapshot.initialized -> "Bike not ready. See Settings > Diagnostics."
+                !snapshot.machine.canSetResistance -> "Resistance control unavailable. See Settings > Diagnostics."
+                else -> null
+            }
+        }
+    }
+
     fun bikeRow(snapshot: NativeTelemetrySnapshot?): String {
         val connected = snapshot != null && snapshot.connected
         val initialized = snapshot != null && snapshot.initialized

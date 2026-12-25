@@ -27,4 +27,5 @@
     <string name="webcam_widest">Widest</string>
     <string name="webcam_camera_default">Camera Default</string>
     <string name="webcam_authorize">Authorize / Refresh</string>
+    <string name="settings_tab_diagnostics">Diagnostics</string>
 </resources>

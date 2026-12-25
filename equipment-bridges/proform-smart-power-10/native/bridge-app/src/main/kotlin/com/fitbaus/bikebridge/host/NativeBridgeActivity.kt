@@ -217,7 +217,6 @@ class NativeBridgeActivity : Activity() {
         controllerOwnership.onHostResume()
         appliedBrightnessRevision = -1
         applyStoredBrightness()
-        bindHttpEndpoint(force = true)
         refreshStorage(force = true)
         handler.removeCallbacks(refresh)
         handler.post(refresh)
@@ -412,7 +411,7 @@ class NativeBridgeActivity : Activity() {
         }
         val serviceForHr = NativeBridgeService.instance
         val heartRate = if (serviceForHr == null) BridgeProcess.heartRate().view() else serviceForHr.displayedHeartRate()
-        dashboardContent.bind(state, telemetry, heartRate)
+        dashboardContent.bind(state, telemetry, heartRate, service?.httpError())
         val mediaHud = when (modeController.mode) {
             ArcadeMode.YouTube -> youtubeContent.hud
             ArcadeMode.Books -> booksContent.hud
@@ -427,7 +426,6 @@ class NativeBridgeActivity : Activity() {
                 heartRate?.fresh == true,
             )
         }
-        bindHttpEndpoint(force = false)
         refreshStorage()
         applyStoredBrightness()
     }
@@ -609,12 +607,6 @@ class NativeBridgeActivity : Activity() {
         booksContent.visibility = if (mode == ArcadeMode.Books) View.VISIBLE else View.GONE
         arcadeContent.show(mode)
         navigationHeader.render(mode)
-    }
-
-    private fun bindHttpEndpoint(force: Boolean) {
-        if (!::dashboardContent.isInitialized) return
-        val service = NativeBridgeService.instance
-        dashboardContent.bindHttpEndpoint(force, service?.isHttpListening(), service?.httpError())
     }
 
     private fun applyStoredBrightness() {
