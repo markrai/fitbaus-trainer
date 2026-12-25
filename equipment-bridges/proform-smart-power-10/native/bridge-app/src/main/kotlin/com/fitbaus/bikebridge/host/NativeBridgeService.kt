@@ -29,6 +29,7 @@ class NativeBridgeService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var http: NativeHttpServer? = null
     private var usb: NativeUsbSession? = null
+    private var coreRetention: ConsoleCoreRetentionWorker? = null
     private var receiverRegistered = false
     private val permissionLatch = AtomicReference<CountDownLatch?>(null)
     private val permissionGranted = AtomicBoolean(false)
@@ -87,6 +88,7 @@ class NativeBridgeService : Service() {
             pairingToken = { pairing.token() },
         )
         startHttpAndUsb()
+        coreRetention = ConsoleCoreRetentionWorker.start(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -98,6 +100,8 @@ class NativeBridgeService : Service() {
     }
 
     override fun onDestroy() {
+        coreRetention?.close()
+        coreRetention = null
         handler.removeCallbacks(bindRetry)
         handler.removeCallbacks(usbOwnerRetry)
         val stop = usb?.stop()

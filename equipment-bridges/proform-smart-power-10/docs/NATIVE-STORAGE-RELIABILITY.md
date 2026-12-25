@@ -51,7 +51,69 @@ not a health PASS. Inspect output and any permission failures. The NR.2
 snapshot also now inventories retained crash logs and mount information.
 Use its full capture before any maintenance.
 
-## Archive-first, explicit cleanup
+## NR.5A: autonomous core retention
+
+The production bridge service starts a single low-priority worker on the
+known API 22 console fingerprint only. It checks shared storage every
+60 seconds while the service is running, including when the Activity is
+not visible. WRITE_EXTERNAL_STORAGE is limited to API 22. No root,
+shell invocation, firmware modification, or broader Android version
+permission is used.
+
+The only deletion candidates are direct regular single-link files whose
+names end in .core under /sdcard/logs/crashlog<number>/. Root and parent
+directories must be real directories, not symlinks. The external-storage
+alias itself is resolved before checking the logs directory. Names are
+restricted to ASCII letters, digits, dot, underscore and hyphen. File
+identity, size, mtime and ctime must remain unchanged for at least 60
+seconds of monotonic time, and both timestamps must be at least 30
+minutes old. Every deletion rechecks the canonical scope and observed
+metadata. A missing, unreadable or changing inventory fails closed.
+No directories, other logs, tombstones, or /logs/core staging dumps
+are deleted. No new file is created by the worker.
+
+Normally the newest candidate is kept only if it is at most 128 MiB;
+other eligible files are removed oldest first. Below 512 MiB available
+on the internal app filesystem, all eligible cores may be removed.
+Fresh, unstable and inaccessible files are exempt, so these are
+eventual retention limits rather than hard filesystem quotas. Automatic
+cleanup intentionally does not archive full memory dumps; the operator
+has authorized this tradeoff. Tombstones remain untouched. The previous
+manual archive workflow is available for deliberate retention before
+the policy makes a file eligible.
+
+FitBausCoreRetention logs status changes, successful deletions and failures.
+The storage warning remains the fallback. A permission failure does not
+trigger privilege escalation. The service may not run after process death
+or while Android prevents it from starting. Age/stability are conservative
+heuristics, not proof that the vendor has closed every writer; the legacy
+Java/Android path APIs do not offer an atomic compare-and-remove operation.
+The public API 21 Os.remove call can also remove an empty directory, so the
+worker repeats the regular-file and identity checks directly before removal;
+a concurrent path substitution after the final check remains a residual risk.
+Do not interpret the policy as a vendor crash daemon fix or an absolute
+guarantee against space exhaustion.
+
+### NR.5A physical qualification
+
+First record the build fingerprint and package permission from adb; do not
+change the firmware or enable root. Preserve the NR.2 snapshot. On the real
+console verify the FitBausCoreRetention status log and package permission.
+Use an explicitly disposable test .core in an isolated unused numeric
+crashlog directory, not a real crash dump; leave adequate free storage.
+A small newest core should remain at normal storage. Add a second small
+test core and let both age naturally for at least 30 minutes, then observe
+at least two scans. Confirm the older test core is deleted and the newest
+retained. Confirm unrelated sibling files, nested files and existing
+tombstone hashes are unchanged. Verify service lifecycle and no unexpected
+deletion in the device inventory. Do not create huge files or deliberately
+fill the console. Simulate the 128 MiB limit and low-space override in
+unit tests rather than by exhausting physical storage. Remove test artifacts
+manually after qualification. If the fingerprint or permission gate blocks
+cleanup, report PARTIAL rather than broadening the path or permissions.
+Review NR.6 endurance evidence before claiming storage reliability.
+
+## Archive-first, explicit cleanup (fallback)
 
 Perform maintenance stationary, with no active resistance-changing workout
 and stable ADB access. The following is an operator procedure, not an
@@ -111,5 +173,6 @@ filling the physical console. Confirm ordinary gameplay, media, USB and
 resistance are not disrupted. Run the inventory and NR.2 snapshot on the
 actual console; verify both core locations and host evidence preservation.
 Check before/after free space and new dump growth during NR.6 endurance
-testing. PASS is limited to warning and operator workflow behavior; this
-does not guarantee vendor core dump accumulation is prevented.
+testing. PASS is limited to warning and operator workflow behavior, plus the separately
+qualified NR.5A autonomous retention policy. This does not guarantee vendor
+core dump accumulation is prevented.
