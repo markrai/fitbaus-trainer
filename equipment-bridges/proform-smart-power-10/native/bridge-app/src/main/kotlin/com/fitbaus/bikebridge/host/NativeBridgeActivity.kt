@@ -410,7 +410,8 @@ class NativeBridgeActivity : Activity() {
         } else {
             BridgeUiStateMapper.map(session.phase(), session.statusLine(), telemetry)
         }
-        val heartRate = BridgeProcess.heartRate().view()
+        val serviceForHr = NativeBridgeService.instance
+        val heartRate = if (serviceForHr == null) BridgeProcess.heartRate().view() else serviceForHr.displayedHeartRate()
         dashboardContent.bind(state, telemetry, heartRate)
         val mediaHud = when (modeController.mode) {
             ArcadeMode.YouTube -> youtubeContent.hud
@@ -452,7 +453,8 @@ class NativeBridgeActivity : Activity() {
     private fun arcadeTick() {
         val now = System.nanoTime()
         val telemetry = NativeBridgeService.instance?.session()?.snapshot()
-        val heartRate = BridgeProcess.heartRate().view()
+        val serviceForHr = NativeBridgeService.instance
+        val heartRate = if (serviceForHr == null) BridgeProcess.heartRate().view() else serviceForHr.displayedHeartRate()
         arcadeContent.hud.bind(
             BridgeUiStateMapper.currentValue(telemetry?.rpm),
             BridgeUiStateMapper.currentValue(telemetry?.watts),

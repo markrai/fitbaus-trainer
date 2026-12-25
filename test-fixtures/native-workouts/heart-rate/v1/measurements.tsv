@@ -1,0 +1,13 @@
+8bit	00 48	72	0	-	-	-
+16bit	01 2c 01	300	1	-	-	-
+rr	10 3c 00 04	60	16	-	1000	-
+rr_multiple	10 78 00 02 08 02	120	16	-	500,507.8125	-
+energy_rr	18 50 2a 00 20 03	80	24	42	781.25	-
+observed_h613	16 76 fc 01	118	22	-	496.09375	-
+mandatory_missing	00	ERROR	-	-	-	-
+mandatory_16_missing	01 2c	ERROR	-	-	-	-
+energy_missing	08 46 01	70	8	-	-	Truncated Heart Rate Measurement: Energy Expended missing
+rr_partial	10 46 00	70	16	-	-	Truncated Heart Rate Measurement: RR-Interval field incomplete
+rr_missing	10 46	70	16	-	-	Truncated Heart Rate Measurement: RR-Interval field incomplete
+no_inferred_rr	06 64	100	6	-	-	-
+energy_rr_partial	18 46 2a 00 01	70	24	42	-	Truncated Heart Rate Measurement: RR-Interval field incomplete

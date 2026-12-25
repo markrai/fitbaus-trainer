@@ -277,6 +277,21 @@ meaning silently. A native history row is not automatically a complete
 Trainer WorkoutSummary. Do not attach structured WorkoutResponse to
 Freestyle or promote descriptive data to formal calibration.
 
+## Dashboard UX decision (operator direction, NW.3)
+
+Use the existing Dashboard bottom diagnostics area for native workout selection,
+active session controls and compact workout/history entry points. Preserve the
+large RPM/WATTS/RESISTANCE/HR tiles. Move all existing bottom diagnostic rows
+(including HTTP endpoint/status, USB/initialization, bike/control state,
+requested/observed resistance and machine/bridge identity) into a dedicated
+Diagnostics tab inside the existing Settings activity. Preserve diagnostic
+content and live refresh there; do not discard it or duplicate it on the normal
+Dashboard. Keep critical storage warnings and genuine safety/error feedback
+visible where needed. NW.2 adds only chest-strap configuration in Settings;
+NW.3 introduces the layout migration and user-facing workout flow. Do not add
+a separate top-level workout destination that consumes the reclaimed area
+without using it.
+
 ## Roadmap and acceptance gates
 
 | Phase | Deliverable | Exit gate |
