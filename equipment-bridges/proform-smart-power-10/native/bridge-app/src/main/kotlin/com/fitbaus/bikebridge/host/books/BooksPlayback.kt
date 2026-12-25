@@ -65,6 +65,8 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
     private var tvReportTime = 0L
     private var audioBlockedUntil = 0L
     private var tvFailure = false
+    private val recovery = BooksAudioRecovery()
+    private var retryTask: Runnable? = null
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -131,7 +133,13 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (player !== engine) return
+                    if (playbackState == Player.STATE_READY) {
+                        cancelRetry()
+                        recovery.reset()
+                    }
                     if (playbackState == Player.STATE_ENDED) {
+                        cancelRetry()
+                        recovery.reset()
                         sample()
                         touched = true
                         dirty = true
@@ -140,10 +148,27 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
                     publish()
                 }
 
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (player !== engine || tvIntent != null) return
+                    if (!playWhenReady) cancelRetry()
+                    publish()
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     if (player !== engine || tvIntent != null) return
                     sample()
-                    state = state.copy(failed = true, status = "Audio playback failed. Try again.")
+                    val position = currentPosition()
+                    cancelRetry()
+                    state = state.copy(positionMs = position)
+                    val networkCode = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                    if (BooksAudioRecovery.retryable(error, networkCode)) {
+                        recovery.failedAt(position)
+                        scheduleRetry(engine)
+                    } else {
+                        recovery.reset()
+                        state = state.copy(failed = true, status = "Audio playback failed. Try again.")
+                    }
                     sync()
                     publish()
                 }
@@ -165,6 +190,62 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
         }
     }
 
+    private fun cancelRetry() {
+        retryTask?.let { main.removeCallbacks(it) }
+        retryTask = null
+    }
+
+    private fun scheduleRetry(engine: ExoPlayer) {
+        if (!engine.playWhenReady || !localAudioAllowed() || tvIntent != null) return
+        val delay = recovery.nextDelayMs()
+        if (delay == null) {
+            engine.pause()
+            return
+        }
+        val ticket = generation
+        val task = object : Runnable {
+            override fun run() {
+                if (retryTask !== this) return
+                retryTask = null
+                if (destroyed || generation != ticket || player !== engine || tvIntent != null ||
+                    !engine.playWhenReady || !localAudioAllowed() || state.failed) return
+                retryLocal(engine)
+            }
+        }
+        retryTask = task
+        main.postDelayed(task, delay)
+    }
+
+    private fun retryLocal(engine: ExoPlayer) {
+        val session = state.session ?: return
+        val position = recovery.beginAttempt() ?: return
+        val target = session.locate(position)
+        try {
+            engine.seekTo(target.index, target.positionMs)
+            engine.prepare()
+        } catch (_: Exception) {
+            state = state.copy(positionMs = position, failed = true, status = "Could not prepare audiobook audio.")
+            recovery.reset()
+            engine.pause()
+        }
+        publish()
+    }
+
+    private fun setLocalPlaying(engine: ExoPlayer, playing: Boolean) {
+        if (!playing) {
+            cancelRetry()
+            engine.pause()
+        } else if (recovery.waiting) {
+            cancelRetry()
+            recovery.allowManualAttempt()
+            engine.play()
+            retryLocal(engine)
+        } else {
+            if (engine.playbackState == Player.STATE_ENDED) seek(0)
+            engine.play()
+        }
+    }
+
     fun toggle() {
         val engine = player ?: return
         if (state.failed) return
@@ -176,10 +257,7 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
         if (!localAudioAllowed()) return
         tvFailure = false
         sample()
-        if (engine.playbackState == Player.STATE_ENDED) {
-            seek(0)
-            engine.play()
-        } else if (engine.playWhenReady) engine.pause() else engine.play()
+        setLocalPlaying(engine, !engine.playWhenReady || engine.playbackState == Player.STATE_ENDED)
         publish()
     }
 
@@ -201,12 +279,7 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
         val current = engine.playWhenReady && engine.playbackState != Player.STATE_ENDED
         if (current == playing) return
         sample()
-        if (playing) {
-            if (engine.playbackState == Player.STATE_ENDED) seek(0)
-            engine.play()
-        } else {
-            engine.pause()
-        }
+        setLocalPlaying(engine, playing)
         publish()
     }
 
@@ -226,7 +299,8 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
         }
         val target = session.locate(positionMs)
         state = state.copy(seekGeneration = state.seekGeneration + 1)
-        engine.seekTo(target.index, target.positionMs)
+        recovery.moveTo(session.position(target.index, target.positionMs))
+        if (!recovery.waiting) engine.seekTo(target.index, target.positionMs)
         touched = true
         dirty = true
         publish()
@@ -244,7 +318,8 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
 
     fun beginTvAudio(session: BooksPlaybackSession): Boolean {
         val engine = player ?: return false
-        if (state.session !== session || state.failed || tvIntent != null || !localAudioAllowed() || speed != 1f) return false
+        if (state.session !== session || state.failed || tvIntent != null || recovery.active ||
+            !localAudioAllowed() || speed != 1f) return false
         sample()
         tvPosition = currentPosition()
         tvIntent = BooksTvAudioIntent(tvPosition, 0, engine.playWhenReady && engine.playbackState != Player.STATE_ENDED)
@@ -322,11 +397,13 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
 
     fun stop() {
         generation++
+        cancelRetry()
         main.removeCallbacks(ticker)
         sample()
         val session = state.session
         val client = api
         val position = currentPosition()
+        recovery.reset()
         val delta = listened
         val includeProgress = touched
         val engine = player
@@ -384,6 +461,8 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
         val engine = player ?: return state.positionMs
         val session = state.session ?: return 0
         if (engine.playbackState == Player.STATE_ENDED) return session.durationMs
+        recovery.positionMs?.let { return it }
+        if (engine.currentMediaItemIndex !in session.tracks.indices) return state.positionMs
         return session.position(engine.currentMediaItemIndex, engine.currentPosition)
     }
 
@@ -425,6 +504,7 @@ internal class BooksPlayback(context: Context, private val render: (BooksPlayerS
             !localAudioAllowed() -> "Waiting for Roku audio to stop…"
             tvFailure -> "Roku disconnected. Press Play to resume on bike."
             engine == null -> state.status
+            recovery.active -> recovery.status(engine.playWhenReady)
             engine.playbackState == Player.STATE_BUFFERING -> "Buffering…"
             engine.playbackState == Player.STATE_ENDED -> "Finished"
             engine.isPlaying -> "Playing"
