@@ -103,6 +103,7 @@ internal class AutoControllerOwnership(
         if (!running) return
         if (hid.disabledByUser()) {
             if (hid.isActive()) hid.stop()
+            attemptedClaims.clear()
             statusText = "Controller input disabled in settings"
             return
         }
@@ -120,6 +121,10 @@ internal class AutoControllerOwnership(
         if (active != null) {
             if (active.deviceName !in names) hid.stop() else return
         }
+        if (hid.isReleasePending()) {
+            statusText = "USB HID release pending; disconnect controller if necessary"
+            return
+        }
         val candidate = hid.selected()
         if (candidate == null) {
             statusText = "No unambiguous eligible USB HID gamepad; Android input still intercepted"
@@ -129,7 +134,10 @@ internal class AutoControllerOwnership(
         val device = manager.deviceList[name] ?: return
         if (manager.hasPermission(device)) {
             if (!attemptedClaims.add(name)) return
-            if (!hid.start()) statusText = hid.status()
+            if (!hid.start()) {
+                if (hid.isReleasePending()) attemptedClaims.remove(name)
+                statusText = hid.status()
+            }
             return
         }
         if (name == pendingDevice) return

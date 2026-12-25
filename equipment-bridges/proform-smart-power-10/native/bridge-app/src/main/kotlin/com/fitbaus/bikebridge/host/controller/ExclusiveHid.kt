@@ -153,9 +153,7 @@ internal class ExclusiveHid(
     private val report = AtomicReference<HidReport?>(null)
     private val reportByEndpoint = HashMap<Pair<Int, Int>, HidReport>()
     private val counter = AtomicLong(0L)
-    private var connection: UsbDeviceConnection? = null
-    private var claimedInterfaces: List<UsbInterface> = emptyList()
-    private var readers: List<HidReader> = emptyList()
+    private var session: HidRequestPump<HidReader>? = null
     private var active: HidCandidate? = null
     private var generation = 0L
     @Volatile private var stateText = "Released"
@@ -187,7 +185,8 @@ internal class ExclusiveHid(
     fun status(): String = stateText
     fun latest(): HidReport? = report.get()
     fun snapshots(): Map<Pair<Int, Int>, HidReport> = synchronized(lock) { reportByEndpoint.toMap() }
-    fun isActive(): Boolean = synchronized(lock) { connection != null && active != null }
+    fun isActive(): Boolean = synchronized(lock) { session != null && active != null }
+    fun isReleasePending(): Boolean = synchronized(lock) { active == null && claimGate.isHeld() }
     fun activeCandidate(): HidCandidate? = synchronized(lock) { active }
 
     fun hasCalibratedBricksInput(): Boolean {
@@ -212,7 +211,11 @@ internal class ExclusiveHid(
     )
 
     fun start(): Boolean = synchronized(lock) {
-        if (connection != null && active != null) return true
+        if (session != null && active != null) return true
+        if (claimGate.isHeld()) {
+            stateText = "USB HID release pending; disconnect controller if necessary"
+            return false
+        }
         val candidate = selected()
         if (candidate == null) {
             stateText = "No unambiguous USB HID gamepad detected"
@@ -228,8 +231,13 @@ internal class ExclusiveHid(
             stateText = "Unsafe or incomplete HID interface layout"
             return false
         }
-        val handle = manager.openDevice(device)
+        if (!claimGate.tryAcquire()) {
+            stateText = "USB HID release pending; disconnect controller if necessary"
+            return false
+        }
+        val handle = try { manager.openDevice(device) } catch (_: Exception) { null }
         if (handle == null) {
+            claimGate.release()
             stateText = "Could not open USB controller"
             return false
         }
@@ -264,13 +272,12 @@ internal class ExclusiveHid(
         if (failed || opened.isEmpty()) {
             opened.forEach { try { it.request.close() } catch (_: Exception) {} }
             interfaces.asReversed().forEach { try { handle.releaseInterface(it) } catch (_: Exception) {} }
-            handle.close()
-            stateText = "Failed to claim every USB HID interface"
+            val released = try { handle.close(); true } catch (_: Exception) { false }
+            if (released) claimGate.release()
+            stateText = if (released) "Failed to claim every USB HID interface"
+                else "USB HID cleanup failed; restart FitBaus"
             return false
         }
-        connection = handle
-        claimedInterfaces = interfaces
-        readers = opened
         active = candidate
         generation++
         val token = generation
@@ -278,71 +285,97 @@ internal class ExclusiveHid(
         reportByEndpoint.clear()
         androidLeak = false
         stateText = "Claimed ${interfaces.size} HID interfaces; awaiting reports"
-        Thread({ readLoop(handle, opened, token) }, "FitbausHid").apply { isDaemon = true; start() }
+        val pump = createPump(handle, opened, interfaces, token)
+        session = pump
+        try {
+            Thread({ pump.run() }, "FitbausHid").apply { isDaemon = true; start() }
+        } catch (_: Exception) {
+            pump.abandonBeforeStart()
+            return false
+        }
         return true
     }
 
     @Suppress("DEPRECATION")
-    private fun readLoop(handle: UsbDeviceConnection, opened: List<HidReader>, token: Long) {
-        try {
-            for (reader in opened) {
-                reader.buffer.clear()
-                if (!reader.request.queue(reader.buffer, reader.candidate.maxPacket)) return
-            }
-            while (synchronized(lock) { token == generation && connection === handle }) {
-                val completed = handle.requestWait() ?: break
-                val reader = opened.firstOrNull { it.request === completed } ?: break
-                val count = reader.buffer.position().coerceIn(0, reader.candidate.maxPacket)
-                if (count > 0) {
-                    reader.buffer.flip()
-                    val bytes = ByteArray(count)
-                    reader.buffer.get(bytes)
-                    synchronized(lock) {
-                        if (token == generation && connection === handle) {
-                            val nextReport = HidReport(bytes, counter.incrementAndGet(), reader.candidate.interfaceIndex, reader.candidate.endpointIndex)
-                            report.set(nextReport)
-                            reportByEndpoint[nextReport.interfaceIndex to nextReport.endpointIndex] = nextReport
-                            if (!androidLeak) stateText = "Reading USB HID reports from ${claimedInterfaces.size} claimed interfaces"
-                        }
+    private fun createPump(
+        handle: UsbDeviceConnection,
+        opened: List<HidReader>,
+        interfaces: List<UsbInterface>,
+        token: Long,
+    ): HidRequestPump<HidReader> = HidRequestPump(
+        requests = opened,
+        submit = { reader ->
+            reader.buffer.clear()
+            reader.request.queue(reader.buffer, reader.candidate.maxPacket)
+        },
+        awaitCompletion = {
+            val completed = handle.requestWait()
+            opened.firstOrNull { it.request === completed }
+        },
+        cancel = { it.request.cancel() },
+        consume = { reader ->
+            val count = reader.buffer.position().coerceIn(0, reader.candidate.maxPacket)
+            if (count > 0) {
+                reader.buffer.flip()
+                val bytes = ByteArray(count)
+                reader.buffer.get(bytes)
+                synchronized(lock) {
+                    if (token == generation && active != null) {
+                        val nextReport = HidReport(bytes, counter.incrementAndGet(), reader.candidate.interfaceIndex, reader.candidate.endpointIndex)
+                        report.set(nextReport)
+                        reportByEndpoint[nextReport.interfaceIndex to nextReport.endpointIndex] = nextReport
+                        if (!androidLeak) stateText = "Reading USB HID reports from ${interfaces.size} claimed interfaces"
                     }
                 }
-                if (!synchronized(lock) { token == generation && connection === handle }) break
-                reader.buffer.clear()
-                if (!reader.request.queue(reader.buffer, reader.candidate.maxPacket)) break
             }
-        } catch (_: Exception) {
-            if (synchronized(lock) { token == generation }) stateText = "USB HID read failed"
-        } finally {
+        },
+        release = { outstanding ->
+            if (!outstanding) {
+                opened.forEach { try { it.request.close() } catch (_: Exception) {} }
+            }
+            interfaces.asReversed().forEach { try { handle.releaseInterface(it) } catch (_: Exception) {} }
+            val released = try { handle.close(); true } catch (_: Exception) { false }
+            if (released && outstanding) {
+                opened.forEach { try { it.request.close() } catch (_: Exception) {} }
+            }
+            released
+        },
+        finished = { released ->
             synchronized(lock) {
-                if (token == generation && connection === handle) stopLocked("USB HID reader stopped; reconnect to retry")
+                val wasActive = active != null
+                clearInputLocked()
+                if (released) {
+                    session = null
+                    claimGate.release()
+                    stateText = if (wasActive) "USB HID reader stopped; reconnect to retry" else "Released"
+                } else {
+                    stateText = "USB HID cleanup failed; restart FitBaus"
+                }
+            }
+        },
+    )
+
+    fun stop() {
+        synchronized(lock) {
+            if (active != null) {
+                clearInputLocked()
+                stateText = "USB HID release pending; disconnect controller if necessary"
+                session?.requestStop()
             }
         }
     }
 
-    fun stop() = synchronized(lock) { stopLocked() }
-
-    private fun stopLocked(reason: String = "Released") {
+    private fun clearInputLocked() {
         generation++
-        val oldReaders = readers
-        val oldConnection = connection
-        val oldInterfaces = claimedInterfaces
-        readers = emptyList()
-        connection = null
-        claimedInterfaces = emptyList()
         active = null
         report.set(null)
         reportByEndpoint.clear()
         lastTick = -1L
-        stateText = reason
         androidLeak = false
-        oldReaders.forEach { try { it.request.cancel() } catch (_: Exception) {} }
-        oldReaders.forEach { try { it.request.close() } catch (_: Exception) {} }
-        if (oldConnection != null) {
-            oldInterfaces.asReversed().forEach {
-                try { oldConnection.releaseInterface(it) } catch (_: Exception) {}
-            }
-            try { oldConnection.close() } catch (_: Exception) {}
-        }
+    }
+
+    private companion object {
+        val claimGate = HidClaimGate()
     }
 
     fun belongsTo(device: android.view.InputDevice?): Boolean {
