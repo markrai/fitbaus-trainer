@@ -39,3 +39,4 @@ docs/*
 
 # Temporary architecture/research audit drafts — never commit
 docs/draft/
+/diagnostics/
