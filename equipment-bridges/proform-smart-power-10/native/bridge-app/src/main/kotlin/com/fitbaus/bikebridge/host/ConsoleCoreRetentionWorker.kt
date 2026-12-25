@@ -79,8 +79,11 @@ internal class ConsoleCoreRetentionWorker private constructor(private val app: C
                 observed
             },
             unlink = { candidate ->
-                val file = File(File(root, candidate.directory), candidate.name)
-                Os.unlink(file.path)
+                val directory = File(root, candidate.directory)
+                val file = File(directory, candidate.name)
+                if (!sameRoot(root, rootStat) || observe(root, directory, file) != candidate ||
+                    closed || Thread.currentThread().isInterrupted) throw IOException("Core changed before removal")
+                Os.remove(file.path)
                 Log.i(TAG, "Removed retained core ${candidate.directory}/${candidate.name}; bytes=${candidate.bytes}")
             },
         )

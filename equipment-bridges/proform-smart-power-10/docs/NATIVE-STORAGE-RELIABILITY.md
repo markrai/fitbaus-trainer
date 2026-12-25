@@ -87,7 +87,10 @@ The storage warning remains the fallback. A permission failure does not
 trigger privilege escalation. The service may not run after process death
 or while Android prevents it from starting. Age/stability are conservative
 heuristics, not proof that the vendor has closed every writer; the legacy
-Java/Android path APIs do not offer an atomic compare-and-unlink operation.
+Java/Android path APIs do not offer an atomic compare-and-remove operation.
+The public API 21 Os.remove call can also remove an empty directory, so the
+worker repeats the regular-file and identity checks directly before removal;
+a concurrent path substitution after the final check remains a residual risk.
 Do not interpret the policy as a vendor crash daemon fix or an absolute
 guarantee against space exhaustion.
 
