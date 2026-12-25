@@ -1545,6 +1545,10 @@ test("release inspect runs tag/source version guard before builds and signing", 
   assert.ok(helper > guard, "helper must be invoked by the guard step");
   assert.ok(appTests > helper, "version guard must precede application builds");
   assert.ok(bridgeTests > helper, "version guard must precede Bridge builds");
+  const bridgeTestStep = yml.slice(bridgeTests, yml.indexOf("- name:", bridgeTests));
+  assert.ok(bridgeTestStep.includes('if [[ -f workout-core/build.gradle.kts ]] || grep -Fq \'include(":workout-core")\' settings.gradle.kts; then'));
+  assert.match(bridgeTestStep, /tasks\+=\(:workout-core:test\)\s+fi/);
+  assert.ok(bridgeTestStep.includes('./gradlew "${tasks[@]}" --no-daemon --stacktrace'));
   assert.ok(secrets > helper, "version guard must precede signing");
   assert.match(
     yml.slice(guard, helper + 80),
@@ -1611,7 +1615,7 @@ test("ci workflow triggers avoid duplicate feature-branch push and PR runs", () 
   bridge((args) => native.push(["gradle", ...args]),
     (tool, args) => native.push([tool, ...args]), (flag) => native.push(["reject", flag]));
   assert.deepEqual(native, [
-    ["gradle", ":equipment-protocol:test", ":bridge-app:testReleaseUnitTest",
+    ["gradle", ":equipment-protocol:test", ":workout-core:test", ":bridge-app:testReleaseUnitTest",
       ":equipment-usb-probe:testDebugUnitTest", ":arcade:testDebugUnitTest", "--no-daemon", "--stacktrace"],
     ["gradle", ":printFitbausVersion", ":bridge-app:printFitbausVersion",
       ":equipment-protocol:printFitbausVersion", "--no-daemon", "--stacktrace"],

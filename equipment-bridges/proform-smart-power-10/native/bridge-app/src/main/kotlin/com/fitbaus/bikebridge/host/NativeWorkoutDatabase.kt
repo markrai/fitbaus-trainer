@@ -90,7 +90,7 @@ internal class NativeWorkoutDatabase(context: Context) :
                 }
                 db.insertOrThrow("workout_session", null, values(next))
             } else {
-                check(expected != null && !expected.terminal && next.athleteId == expected.athleteId &&
+                check(!expected.terminal && next.athleteId == expected.athleteId &&
                     next.startedWallMs == expected.startedWallMs && next.revision == expected.revision + 1)
                 check(db.update("workout_session", values(next), "id=? AND slot=1 AND revision=?",
                     arrayOf(next.id, expected.revision.toString())) == 1)

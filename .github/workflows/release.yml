@@ -150,7 +150,11 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew :equipment-protocol:test :bridge-app:testReleaseUnitTest :equipment-usb-probe:testDebugUnitTest :arcade:testDebugUnitTest --no-daemon --stacktrace
+          tasks=(:equipment-protocol:test :bridge-app:testReleaseUnitTest :equipment-usb-probe:testDebugUnitTest :arcade:testDebugUnitTest)
+          if [[ -f workout-core/build.gradle.kts ]] || grep -Fq 'include(":workout-core")' settings.gradle.kts; then
+            tasks+=(:workout-core:test)
+          fi
+          ./gradlew "${tasks[@]}" --no-daemon --stacktrace
 
       - name: Record product version from source
         id: version
