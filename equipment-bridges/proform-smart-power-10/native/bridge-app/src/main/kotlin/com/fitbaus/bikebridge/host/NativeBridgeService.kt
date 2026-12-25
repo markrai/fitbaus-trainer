@@ -30,6 +30,7 @@ class NativeBridgeService : Service() {
     private var http: NativeHttpServer? = null
     private var usb: NativeUsbSession? = null
     private var coreRetention: ConsoleCoreRetentionWorker? = null
+    private var workouts: NativeWorkoutRuntime? = null
     private var receiverRegistered = false
     private val permissionLatch = AtomicReference<CountDownLatch?>(null)
     private val permissionGranted = AtomicBoolean(false)
@@ -89,6 +90,7 @@ class NativeBridgeService : Service() {
         )
         startHttpAndUsb()
         coreRetention = ConsoleCoreRetentionWorker.start(this)
+        workouts = NativeWorkoutRuntime(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -100,6 +102,8 @@ class NativeBridgeService : Service() {
     }
 
     override fun onDestroy() {
+        workouts?.close()
+        workouts = null
         coreRetention?.close()
         coreRetention = null
         handler.removeCallbacks(bindRetry)
@@ -121,6 +125,8 @@ class NativeBridgeService : Service() {
         if (instance === this) instance = null
         super.onDestroy()
     }
+
+    internal fun workoutRuntime(): NativeWorkoutRuntime? = workouts
 
     internal fun session(): NativeUsbSession? = usb
 

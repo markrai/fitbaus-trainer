@@ -7,6 +7,7 @@ Package `com.fitbaus.bikebridge` (production) or `com.fitbaus.bikebridge.native`
 | Module | Contents |
 | --- | --- |
 | `equipment-protocol` | Pure Kotlin/JVM framing, identity, security hash, HTTP JSON contract. No Android / USB / network. |
+| `workout-core` | Pure Kotlin/JVM native workout lifecycle and persistence contract; no Android or machine control. |
 | `bridge-app` | Production Android host: USB session, AuthOnly init, HTTP, pairing, Arcade HUD. |
 | `equipment-usb-probe` | Operator-triggered read-only USB diagnostic APK. |
 | `:arcade` | Shared HUD library (`equipment-bridges/shared/arcade`). Passive; no USB or resistance writes. |
@@ -20,7 +21,7 @@ unit tests; set `bikebridge.signing.*` only when assembling a production APK.
 
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Microsoft\jdk-21.0.11.10-hotspot"
-.\gradlew.bat :equipment-protocol:test :bridge-app:testReleaseUnitTest :equipment-usb-probe:testDebugUnitTest :arcade:testDebugUnitTest
+.\gradlew.bat :equipment-protocol:test :workout-core:test :bridge-app:testReleaseUnitTest :equipment-usb-probe:testDebugUnitTest :arcade:testDebugUnitTest
 .\gradlew.bat :bridge-app:assembleRelease -PbridgeIdentity=production
 ```
 

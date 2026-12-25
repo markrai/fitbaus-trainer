@@ -204,6 +204,7 @@ kotlin {
 
 dependencies {
     implementation(project(":equipment-protocol"))
+    implementation(project(":workout-core"))
     implementation(project(":arcade"))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.2")
     implementation("com.github.SkyTubeTeam:NewPipeExtractor:skytube-2026-10-24")
