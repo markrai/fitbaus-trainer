@@ -26,6 +26,7 @@ dependencyResolutionManagement {
 rootProject.name = "fitbaus-bikebridge-native"
 
 include(":equipment-protocol")
+include(":workout-core")
 include(":equipment-usb-probe")
 include(":bridge-app")
 

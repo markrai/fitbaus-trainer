@@ -9,7 +9,7 @@ const BRIDGE = path.join(ROOT, "equipment-bridges", "proform-smart-power-10", "n
 const WINDOWS = process.platform === "win32";
 const SDK_PACKAGES = ["platform-tools", "platforms;android-34", "build-tools;34.0.0",
   "ndk;26.1.10909125", "cmake;3.22.1"];
-const BRIDGE_TESTS = [":equipment-protocol:test", ":bridge-app:testReleaseUnitTest",
+const BRIDGE_TESTS = [":equipment-protocol:test", ":workout-core:test", ":bridge-app:testReleaseUnitTest",
   ":equipment-usb-probe:testDebugUnitTest", ":arcade:testDebugUnitTest"];
 const BRIDGE_VERSIONS = [":printFitbausVersion", ":bridge-app:printFitbausVersion",
   ":equipment-protocol:printFitbausVersion"];

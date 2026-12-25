@@ -309,7 +309,7 @@ A local Android SDK is required (`native/local.properties` `sdk.dir=...`).
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Microsoft\jdk-21.0.11.10-hotspot"
 cd native
-.\gradlew.bat :equipment-protocol:test :bridge-app:testReleaseUnitTest :equipment-usb-probe:testDebugUnitTest :arcade:testDebugUnitTest
+.\gradlew.bat :equipment-protocol:test :workout-core:test :bridge-app:testReleaseUnitTest :equipment-usb-probe:testDebugUnitTest :arcade:testDebugUnitTest
 .\gradlew.bat :bridge-app:assembleRelease -PbridgeIdentity=production
 ```
 
