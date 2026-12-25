@@ -101,6 +101,9 @@ bootloader, relative ± resistance, ramping, or workout-control APIs.
 - `docs/` — architecture, protocol, Freestyle diagnostic, retired-host note
 - `scripts/` — operator helpers (APK identity, bounded resistance actuation)
 
+For Android 5.1.1 Wi-Fi framework crash triage and a read-only evidence capture,
+see [NR.2 native Wi-Fi reliability](docs/NATIVE-WIFI-RELIABILITY.md).
+
 Arcade lives in `equipment-bridges/shared/arcade/` and is linked from Native.
 It does not own USB or resistance.
 
