@@ -107,6 +107,8 @@ For storage warning thresholds and safe core-dump retention, see
 [NR.5 native storage safeguards](docs/NATIVE-STORAGE-RELIABILITY.md).
 For the combined release gate, use [NR.6 physical qualification](docs/NATIVE-RELIABILITY-QUALIFICATION.md).
 
+The selective native cardio migration is specified in [NW.0 Native Workouts architecture](docs/NATIVE-WORKOUTS-ARCHITECTURE.md) and its [parity plan](docs/NATIVE-WORKOUTS-PARITY.md).
+
 Arcade lives in `equipment-bridges/shared/arcade/` and is linked from Native.
 It does not own USB or resistance.
 
