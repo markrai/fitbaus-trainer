@@ -55,6 +55,11 @@ class PairingActivity : Activity() {
     private val uiHandler = Handler(Looper.getMainLooper())
     private lateinit var endpointValue: TextView
     private lateinit var tokenValue: TextView
+    private lateinit var strapStatus: TextView
+    private lateinit var strapScan: Button
+    private lateinit var strapChoose: Button
+    private lateinit var strapReconnect: Button
+    private lateinit var strapForget: Button
     private lateinit var pairingPanel: View
     private lateinit var webcamPanel: View
     private lateinit var controllerPanel: View
@@ -104,6 +109,13 @@ class PairingActivity : Activity() {
     private var updatingSeek = false
     private var destroyed = false
     private val zoomRequestSeq = AtomicInteger(0)
+    private val strapPoll = object : Runnable {
+        override fun run() {
+            if (!uiAlive(SettingsTab.Pairing)) return
+            refreshChestStrap()
+            uiHandler.postDelayed(this, 500L)
+        }
+    }
     private val controllerPoll = object : Runnable {
         override fun run() {
             if (!uiAlive(SettingsTab.Controllers)) return
@@ -145,6 +157,7 @@ class PairingActivity : Activity() {
         applyStoredBrightness()
         controllerOwnership.onHostResume()
         bindPairing()
+        if (activeTab == SettingsTab.Pairing) startStrapPolling()
         if (activeTab == SettingsTab.Webcams) refreshWebcams(startPreview = true)
         if (activeTab == SettingsTab.Controllers) startControllerPolling()
         if (activeTab == SettingsTab.Analytics) refreshAnalytics()
@@ -152,6 +165,7 @@ class PairingActivity : Activity() {
     }
 
     override fun onPause() {
+        stopStrapPolling()
         transcriberPanel.stop()
         controllerOwnership.onHostPause()
         uiHandler.removeCallbacks(controllerPoll)
@@ -160,6 +174,7 @@ class PairingActivity : Activity() {
     }
 
     override fun onDestroy() {
+        stopStrapPolling()
         transcriberPanel.destroy()
         controllerOwnership.onHostPause()
         destroyed = true
@@ -202,6 +217,7 @@ class PairingActivity : Activity() {
 
     private fun showTab(tab: SettingsTab) {
         activeTab = tab
+        if (tab == SettingsTab.Pairing) startStrapPolling() else stopStrapPolling()
         pairingPanel.visibility = if (tab == SettingsTab.Pairing) View.VISIBLE else View.GONE
         webcamPanel.visibility = if (tab == SettingsTab.Webcams) View.VISIBLE else View.GONE
         controllerPanel.visibility = if (tab == SettingsTab.Controllers) View.VISIBLE else View.GONE
@@ -823,7 +839,89 @@ class PairingActivity : Activity() {
         regenerate.setText(R.string.pairing_regenerate)
         regenerate.setOnClickListener { confirmRegenerate() }
         root.addView(regenerate)
+        val hrHeading = label("HEART-RATE CHEST STRAP", 11f, MUTE)
+        hrHeading.setTypeface(Typeface.DEFAULT_BOLD, Typeface.BOLD)
+        val hrHeadingLp = marginBottom(dp(4))
+        hrHeadingLp.topMargin = dp(18)
+        root.addView(hrHeading, hrHeadingLp)
+        strapStatus = label("Chest strap unavailable", 14f, Color.WHITE)
+        root.addView(strapStatus, marginBottom(dp(8)))
+        root.addView(label("Connect directly to the bike. If selected, the strap is the native HR source; no phone is needed.", 12f, MUTE), marginBottom(dp(8)))
+        val strapActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        strapScan = Button(this).apply {
+            text = "Find straps"
+            setOnClickListener {
+                NativeBridgeService.instance?.chestStrap()?.scan()
+                refreshChestStrap()
+            }
+        }
+        strapChoose = Button(this).apply {
+            text = "Choose strap"
+            setOnClickListener { chooseChestStrap() }
+        }
+        strapActions.addView(strapScan, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        strapActions.addView(strapChoose, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(strapActions)
+        val connectionActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        strapReconnect = Button(this).apply {
+            text = "Reconnect"
+            setOnClickListener {
+                NativeBridgeService.instance?.chestStrap()?.reconnect()
+                refreshChestStrap()
+            }
+        }
+        strapForget = Button(this).apply {
+            text = "Disconnect / forget"
+            setOnClickListener {
+                NativeBridgeService.instance?.chestStrap()?.forget()
+                refreshChestStrap()
+            }
+        }
+        connectionActions.addView(strapReconnect, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        connectionActions.addView(strapForget, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(connectionActions)
         return root
+    }
+
+    private fun startStrapPolling() {
+        uiHandler.removeCallbacks(strapPoll)
+        refreshChestStrap()
+        uiHandler.postDelayed(strapPoll, 500L)
+    }
+
+    private fun stopStrapPolling() {
+        uiHandler.removeCallbacks(strapPoll)
+        NativeBridgeService.instance?.chestStrap()?.stopScan()
+    }
+
+    private fun refreshChestStrap() {
+        if (!::strapStatus.isInitialized) return
+        val strap = NativeBridgeService.instance?.chestStrap()
+        val state = strap?.view()
+        val bpm = strap?.reading()?.bpm
+        strapStatus.text = if (state == null) "Direct chest strap unavailable on this device"
+            else listOfNotNull(state.name, state.status, bpm?.let { "$it BPM" },
+                state.scanStatus).joinToString("  |  ")
+        strapScan.isEnabled = state != null && !state.scanning
+        strapChoose.isEnabled = state != null && state.devices.isNotEmpty()
+        strapReconnect.isEnabled = state?.name != null
+        strapForget.isEnabled = state?.name != null
+    }
+
+    private fun chooseChestStrap() {
+        val strap = NativeBridgeService.instance?.chestStrap() ?: return
+        val devices = strap.view().devices
+        if (devices.isEmpty()) return
+        AlertDialog.Builder(this)
+            .setTitle("Choose heart-rate chest strap")
+            .setItems(devices.map { it.name + " (" + it.address + ")" }.toTypedArray()) { _, index ->
+                if (uiAlive(SettingsTab.Pairing) && NativeBridgeService.instance?.chestStrap() === strap) {
+                    strap.select(devices[index].address)
+                    refreshChestStrap()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun buildControllerPanel(): View {

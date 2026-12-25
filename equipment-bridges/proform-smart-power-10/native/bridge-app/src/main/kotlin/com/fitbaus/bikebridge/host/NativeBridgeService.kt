@@ -31,6 +31,7 @@ class NativeBridgeService : Service() {
     private var usb: NativeUsbSession? = null
     private var coreRetention: ConsoleCoreRetentionWorker? = null
     private var workouts: NativeWorkoutRuntime? = null
+    private var chestStrap: NativeChestStrap? = null
     private var receiverRegistered = false
     private val permissionLatch = AtomicReference<CountDownLatch?>(null)
     private val permissionGranted = AtomicBoolean(false)
@@ -91,6 +92,7 @@ class NativeBridgeService : Service() {
         startHttpAndUsb()
         coreRetention = ConsoleCoreRetentionWorker.start(this)
         workouts = NativeWorkoutRuntime(this)
+        chestStrap = NativeChestStrap.create(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -102,6 +104,8 @@ class NativeBridgeService : Service() {
     }
 
     override fun onDestroy() {
+        chestStrap?.close()
+        chestStrap = null
         workouts?.close()
         workouts = null
         coreRetention?.close()
@@ -127,6 +131,12 @@ class NativeBridgeService : Service() {
     }
 
     internal fun workoutRuntime(): NativeWorkoutRuntime? = workouts
+
+    internal fun chestStrap(): NativeChestStrap? = chestStrap
+
+    internal fun displayedHeartRate(): HeartRateView? =
+        if (chestStrap?.selected() == true) chestStrap?.reading()?.let { HeartRateView(it.bpm, true) }
+        else BridgeProcess.heartRate().view()
 
     internal fun session(): NativeUsbSession? = usb
 

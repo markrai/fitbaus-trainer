@@ -17,6 +17,10 @@ kotlin {
     }
 }
 
+sourceSets.named("test") {
+    resources.srcDir(rootProject.file("../../../test-fixtures/native-workouts/heart-rate/v1"))
+}
+
 dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.1")
