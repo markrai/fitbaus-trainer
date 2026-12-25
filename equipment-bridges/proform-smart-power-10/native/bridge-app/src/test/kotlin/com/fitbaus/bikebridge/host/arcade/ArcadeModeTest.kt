@@ -443,7 +443,7 @@ class ArcadeModeTest {
         val host = File("src/main/kotlin/com/fitbaus/bikebridge/host/NativeBridgeActivity.kt").readText()
         val arcade = File("src/main/kotlin/com/fitbaus/bikebridge/host/arcade/ExerciseHud.kt").readText()
         val showContent = host.substringAfter("private fun showContent(mode: ArcadeMode) {")
-            .substringBefore("private fun bindHttpEndpoint(")
+            .substringBefore("private fun applyStoredBrightness(")
         assertTrue(showContent.contains("arcadeContent.show(mode)"))
         assertFalse(showContent.contains("if (mode.isGame) arcadeContent.show(mode)"))
         assertTrue(arcade.contains("show(ArcadeMode.Dashboard)"))

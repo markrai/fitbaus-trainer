@@ -171,17 +171,23 @@ class BridgeUiStateTest {
     }
 
     @Test
-    fun dashboardSourceKeepsLegacyCaptionsAndPalette() {
+    fun dashboardKeepsTelemetryCaptionsAndPaletteWithoutDiagnosticRows() {
         val activity = File("src/main/kotlin/com/fitbaus/bikebridge/host/NativeBridgeActivity.kt").readText()
         val source = File("src/main/kotlin/com/fitbaus/bikebridge/host/BridgeDashboardView.kt").readText()
-        for (caption in listOf(
-            "\"RPM\"", "\"WATTS\"", "\"RESISTANCE\"", "\"HR\"", "\"DIAGNOSTICS\"", "\"STATUS\"", "\"USB\"",
-            "\"INIT\"", "\"BIKE\"", "\"CONTROL\"", "\"REQUESTED\"", "\"OBSERVED\"", "\"MACHINE\"", "\"BRIDGE\"",
-            "\"HTTP\"",
-        )) {
+        val diagnostics = File("src/main/kotlin/com/fitbaus/bikebridge/host/BridgeDiagnosticsView.kt").readText()
+        for (caption in listOf("\"RPM\"", "\"WATTS\"", "\"RESISTANCE\"", "\"HR\"")) {
             assertTrue(source.contains(caption), caption)
         }
+        for (caption in listOf(
+            "\"DIAGNOSTICS\"", "\"STATUS\"", "\"USB\"", "\"INIT\"", "\"BIKE\"", "\"CONTROL\"",
+            "\"REQUESTED\"", "\"OBSERVED\"", "\"MACHINE\"", "\"BRIDGE\"", "\"HTTP\"",
+        )) {
+            assertFalse(source.contains(caption), caption)
+            assertTrue(diagnostics.contains(caption), caption)
+        }
         assertFalse(source.contains("\"SHIRE\""))
+        assertTrue(source.contains("setWorkoutContent"))
+        assertFalse(activity.contains("bindHttpEndpoint("))
         for (color in listOf(
             "Color.rgb(180, 180, 180)", "Color.rgb(140, 140, 140)", "Color.rgb(48, 48, 48)",
             "Color.rgb(255, 0, 255)", "Color.rgb(0, 150, 255)", "Color.rgb(255, 140, 0)", "Color.rgb(255, 40, 40)",
@@ -191,6 +197,24 @@ class BridgeUiStateTest {
         val header = File("src/main/kotlin/com/fitbaus/bikebridge/host/BridgeNavigationHeader.kt").readText()
         assertTrue(header.contains("\"FITBAUS\""))
         assertTrue(activity.contains("FLAG_KEEP_SCREEN_ON"))
+    }
+
+    @Test
+    fun dashboardNoticePreservesEquipmentAndHttpProblemsButHidesNormalDiagnostics() {
+        val ready = BridgeUiStateMapper.map(UsbPhase.Streaming, "polling", streaming)
+        assertNull(BridgeUiStateMapper.dashboardNotice(ready, streaming, null))
+        assertEquals("Bridge unavailable. See Settings > Diagnostics.",
+            BridgeUiStateMapper.dashboardNotice(ready, streaming, "bind failed"))
+        assertEquals("Resistance control unavailable. See Settings > Diagnostics.",
+            BridgeUiStateMapper.dashboardNotice(ready, streaming.copy(machine = streaming.machine.copy(canSetResistance = false)), null))
+        assertEquals("Bike not ready. See Settings > Diagnostics.",
+            BridgeUiStateMapper.dashboardNotice(ready, streaming.copy(connected = false), null))
+        assertEquals("Starting", BridgeUiStateMapper.dashboardNotice(BridgeUiStateMapper.starting(), null, null))
+        for (phase in listOf(UsbPhase.DeviceNotFound, UsbPhase.PermissionRequired, UsbPhase.InitializationFailed, UsbPhase.Disconnected)) {
+            val state = BridgeUiStateMapper.map(phase, "test failure", streaming)
+            assertEquals(state.statusText + ". See Settings > Diagnostics.",
+                BridgeUiStateMapper.dashboardNotice(state, streaming, null))
+        }
     }
 
     @Test

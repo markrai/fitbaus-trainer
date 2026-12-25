@@ -118,6 +118,8 @@ JVM tests independently encode the previous connection format and decode newly w
 
 ### Native activity decomposition (Phase 4A)
 
+The following describes the historical Phase 4A baseline; [NW.3A](NATIVE-WORKOUTS-DASHBOARD.md) subsequently moves diagnostic rows and endpoint refresh to Settings > Diagnostics.
+
 `BridgeDashboardView` owns the dashboard widget tree, its fourteen telemetry and diagnostic view references, and endpoint display state. `NativeBridgeActivity` still acquires one telemetry/HR sample per UI refresh, maps the service phase, supplies the same data to dashboard and active media HUD, controls brightness, and owns the 200 ms refresh lifecycle. The dashboard receives values only: it does not acquire a service, start or stop USB, issue resistance commands, own a timer, or alter media/game lifecycles. `DashboardEndpointState` preserves address lookup every ten refreshes, forced lookup on resume, and immediate bind-error presentation. The existing caption/palette contract now checks the extracted view. JVM tests cover endpoint refresh and error behavior; existing mapper tests cover telemetry and diagnostics. Physical API 22 checks: compare dashboard layout and colors with the prior build, verify live/stale metrics and HR, diagnostics and endpoint, navigate among dashboard/games/media, and resume from Settings. No feature or protocol changes intended. Phase 4A is a bounded first extraction, not the full activity decomposition; subsequent slices should address distinct ownership boundaries separately.
 
 ### Native navigation header extraction (Phase 4B)

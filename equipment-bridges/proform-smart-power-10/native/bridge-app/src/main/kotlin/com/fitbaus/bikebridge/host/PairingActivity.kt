@@ -50,7 +50,7 @@ import java.util.concurrent.atomic.AtomicInteger
 internal const val CONTROLLER_GAME_CONTEXT = "com.fitbaus.bikebridge.CONTROLLER_GAME"
 
 class PairingActivity : Activity() {
-    private enum class SettingsTab { Pairing, Webcams, Controllers, Analytics, Transcriber }
+    private enum class SettingsTab { Pairing, Webcams, Controllers, Analytics, Transcriber, Diagnostics }
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private lateinit var endpointValue: TextView
@@ -70,6 +70,8 @@ class PairingActivity : Activity() {
     private lateinit var analyticsTab: TextView
     private lateinit var transcriberPanel: TranscriberSettingsPanel
     private lateinit var transcriberTab: TextView
+    private lateinit var diagnosticsPanel: BridgeDiagnosticsView
+    private lateinit var diagnosticsTab: TextView
     private lateinit var controllerList: TextView
     private lateinit var controllerSelection: TextView
     private lateinit var controllerEvents: TextView
@@ -109,6 +111,13 @@ class PairingActivity : Activity() {
     private var updatingSeek = false
     private var destroyed = false
     private val zoomRequestSeq = AtomicInteger(0)
+    private val diagnosticsPoll = object : Runnable {
+        override fun run() {
+            if (!uiAlive(SettingsTab.Diagnostics)) return
+            diagnosticsPanel.refresh()
+            uiHandler.postDelayed(this, 500L)
+        }
+    }
     private val strapPoll = object : Runnable {
         override fun run() {
             if (!uiAlive(SettingsTab.Pairing)) return
@@ -162,9 +171,11 @@ class PairingActivity : Activity() {
         if (activeTab == SettingsTab.Controllers) startControllerPolling()
         if (activeTab == SettingsTab.Analytics) refreshAnalytics()
         if (activeTab == SettingsTab.Transcriber) transcriberPanel.start()
+        if (activeTab == SettingsTab.Diagnostics) startDiagnosticsPolling()
     }
 
     override fun onPause() {
+        uiHandler.removeCallbacks(diagnosticsPoll)
         stopStrapPolling()
         transcriberPanel.stop()
         controllerOwnership.onHostPause()
@@ -174,6 +185,7 @@ class PairingActivity : Activity() {
     }
 
     override fun onDestroy() {
+        uiHandler.removeCallbacks(diagnosticsPoll)
         stopStrapPolling()
         transcriberPanel.destroy()
         controllerOwnership.onHostPause()
@@ -223,12 +235,15 @@ class PairingActivity : Activity() {
         controllerPanel.visibility = if (tab == SettingsTab.Controllers) View.VISIBLE else View.GONE
         analyticsPanel.visibility = if (tab == SettingsTab.Analytics) View.VISIBLE else View.GONE
         transcriberPanel.visibility = if (tab == SettingsTab.Transcriber) View.VISIBLE else View.GONE
+        diagnosticsPanel.visibility = if (tab == SettingsTab.Diagnostics) View.VISIBLE else View.GONE
+        if (tab == SettingsTab.Diagnostics) startDiagnosticsPolling() else uiHandler.removeCallbacks(diagnosticsPoll)
         if (tab == SettingsTab.Transcriber) transcriberPanel.start() else transcriberPanel.stop()
         styleTab(pairingTab, tab == SettingsTab.Pairing)
         styleTab(webcamTab, tab == SettingsTab.Webcams)
         styleTab(controllerTab, tab == SettingsTab.Controllers)
         styleTab(analyticsTab, tab == SettingsTab.Analytics)
         styleTab(transcriberTab, tab == SettingsTab.Transcriber)
+        styleTab(diagnosticsTab, tab == SettingsTab.Diagnostics)
         uiHandler.removeCallbacks(controllerPoll)
         if (tab != SettingsTab.Controllers) {
             awaitingGameButton = null
@@ -244,6 +259,13 @@ class PairingActivity : Activity() {
         }
         if (tab == SettingsTab.Controllers) startControllerPolling()
         if (tab == SettingsTab.Analytics) refreshAnalytics()
+    }
+
+    private fun startDiagnosticsPolling() {
+        uiHandler.removeCallbacks(diagnosticsPoll)
+        if (!uiAlive(SettingsTab.Diagnostics)) return
+        diagnosticsPanel.refresh(force = true)
+        uiHandler.postDelayed(diagnosticsPoll, 500L)
     }
 
     private fun refreshAnalytics() {
@@ -754,11 +776,13 @@ class PairingActivity : Activity() {
         controllerPanel = buildControllerPanel()
         analyticsPanel = CyclingAnalyticsPanel(this)
         transcriberPanel = TranscriberSettingsPanel(this)
+        diagnosticsPanel = BridgeDiagnosticsView(this)
         body.addView(pairingPanel)
         body.addView(webcamPanel)
         body.addView(controllerPanel)
         body.addView(analyticsPanel)
         body.addView(transcriberPanel)
+        body.addView(diagnosticsPanel)
         val scroll = ScrollView(this)
         scroll.isFillViewport = true
         scroll.addView(body)
@@ -797,20 +821,22 @@ class PairingActivity : Activity() {
             showTab(SettingsTab.Analytics)
         }
         transcriberTab = tabLabel("Transcriber") { showTab(SettingsTab.Transcriber) }
+        diagnosticsTab = tabLabel(getString(R.string.settings_tab_diagnostics)) { showTab(SettingsTab.Diagnostics) }
         row.addView(pairingTab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(webcamTab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(controllerTab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(analyticsTab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(transcriberTab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(diagnosticsTab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         return row
     }
 
     private fun tabLabel(text: String, onClick: () -> Unit): TextView {
         val tab = label(text, 12f, MUTE)
         tab.setTypeface(Typeface.DEFAULT_BOLD, Typeface.BOLD)
-        tab.letterSpacing = 0.1f
+        tab.letterSpacing = 0.05f
         tab.gravity = Gravity.CENTER
-        tab.setPadding(dp(12), dp(8), dp(12), dp(8))
+        tab.setPadding(dp(6), dp(8), dp(6), dp(8))
         tab.isClickable = true
         tab.setOnClickListener { onClick() }
         return tab
