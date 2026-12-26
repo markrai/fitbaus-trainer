@@ -9,9 +9,10 @@ is the behavioral reference, not proof of physical behavior.
 
 This slice adds an explicit per-ride Dashboard Enable resistance hold
 action for Freestyle and structured manual sessions. It starts OFF.
-While pedaling with fresh current bike telemetry, the rider enables hold,
-then changes resistance using the physical keys. An initial observed
-level is only a baseline. A changed level 1–15 observed on distinct
+The rider may enable hold before pedaling. The WAITING state is visibly
+armed but cannot write. Once a fresh current bike resistance reading and
+active cadence are available, the initial observed level becomes only
+a baseline. The rider then changes resistance using the physical keys. A changed level 1–15 observed on distinct
 field-2 polls for at least two seconds may be latched by writing that
 same level through the existing field-2 path. A successful Done is not
 observed confirmation; require a later field-2 poll matching the level.
@@ -56,3 +57,29 @@ partial; do not shorten the debounce blindly. If no spontaneous zero
 occurs, mark restoration unqualified; do not force a zero reset or
 fabricate evidence. No HR-driven automatic actuation until NW.5Q and
 manual retention qualification pass and operator explicitly approves.
+
+## NW.5C.0 activation correction
+
+The operator reported that the original Enable confirmation did not
+leave the button armed and hardware changes still reverted. Code review
+identified that the original controller immediately suspended on its
+first below-5-RPM poll, and the existing default field-2 schedule
+samples only once per eight cycles. Exact device-side cause is not yet
+confirmed. Enable now admits the running session, waits visibly for
+fresh bike/control evidence and pedaling, and only enters learning
+after a fresh field-2 baseline. While waiting, no write or target exists.
+Loss of continuity still invalidates the arm, and stopping after learning
+starts still suspends. No automatic re-arm. The button explicitly shows
+waiting/armed or suspended, the confirmation reports success/rejection,
+and FitBausWorkouts logs state transitions, reasons and decision origin.
+
+While explicitly armed, field 2 is read on cycles 1, 3 and 5 in each
+eight-cycle rotation instead of only 3. ActualResistance remains on
+cycle 7, watts/cadence on every cycle; the USB spacing and serialization
+are unchanged. Unarmed schedule is unchanged. The 2-second latch
+debounce and all write limits remain unchanged pending physical evidence.
+Test the new arm first at rest, then start pedaling, wait for the learning
+prompt, and select a comfortable resistance. If it suspends or resets
+before latching, capture FitBausWorkouts and FITBAUS_NATIVE_BRIDGE logs;
+do not infer success from a write acknowledgement or shorten safety
+bounds without evidence.

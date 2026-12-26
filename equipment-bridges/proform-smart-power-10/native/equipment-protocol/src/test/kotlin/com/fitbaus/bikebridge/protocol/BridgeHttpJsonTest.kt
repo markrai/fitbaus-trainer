@@ -362,6 +362,17 @@ class ContinuousReadPlanTest {
     }
 
     @Test
+    fun manualHoldSamplesResistanceMoreOftenWithoutChangingOtherFieldCadence() {
+        val normal = (0 until 16).map { ContinuousReadPlan.fieldsForCycle(it) }
+        val armed = (0 until 16).map { ContinuousReadPlan.fieldsForCycle(it, manualHold = true) }
+        assertEquals(listOf(3, 11), normal.indices.filter { BikeField.RESISTANCE in normal[it] })
+        assertEquals(listOf(1, 3, 5, 9, 11, 13), armed.indices.filter { BikeField.RESISTANCE in armed[it] })
+        for (i in armed.indices) {
+            assertEquals(normal[i].filterNot { it == BikeField.RESISTANCE }, armed[i].filterNot { it == BikeField.RESISTANCE })
+        }
+    }
+
+    @Test
     fun spacingIsARequestBoundNotAMeasuredRate() {
         assertEquals(100L, ContinuousReadPlan.CYCLE_SPACING_MS)
         assertTrue(ContinuousReadPlan.CYCLE_SPACING_MS < 1000L)

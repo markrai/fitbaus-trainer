@@ -18,14 +18,15 @@ public object ContinuousReadPlan {
     public const val RESISTANCE_EVERY: Int = 4
     public const val ACTUAL_RESISTANCE_EVERY: Int = 8
 
-    public fun fieldsForCycle(cycle: Int): List<BikeField> {
+    public fun fieldsForCycle(cycle: Int, manualHold: Boolean = false): List<BikeField> {
         val fields = ArrayList<BikeField>(4)
         fields.add(BikeField.WATTS)
         fields.add(BikeField.RPM)
         val safeCycle = if (cycle < 0) 0 else cycle
         if (safeCycle % ACTUAL_RESISTANCE_EVERY == ACTUAL_RESISTANCE_EVERY - 1) {
             fields.add(BikeField.ACTUAL_RESISTANCE)
-        } else if (safeCycle % RESISTANCE_EVERY == RESISTANCE_EVERY - 1) {
+        } else if (safeCycle % RESISTANCE_EVERY == RESISTANCE_EVERY - 1 ||
+            (manualHold && safeCycle % 2 == 1)) {
             fields.add(BikeField.RESISTANCE)
         }
         return fields

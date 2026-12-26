@@ -85,35 +85,72 @@ internal class NativeWorkoutRuntime(
 
     fun manualHoldView(): ManualHoldView = manualHold.view()
 
-    private fun holdAllowed(id: String): Boolean {
+    private fun holdSessionAllowed(id: String): Boolean {
         val current = latest
         val session = current.session ?: return false
         return !closed && current.ready && session.id == id && session.status == WorkoutStatus.RUNNING &&
-            session.plannedEndMs?.let { session.activeAt(SystemClock.elapsedRealtime()) >= it } != true && bikeReady()
+            session.plannedEndMs?.let { session.activeAt(SystemClock.elapsedRealtime()) >= it } != true
+    }
+
+    private fun holdAllowed(id: String): Boolean = holdSessionAllowed(id) && bikeReady()
+
+    fun manualHoldPolling(): Boolean = !closed && manualHold.view().armed
+
+    private fun traceHold(before: ManualHoldView, event: String) {
+        val after = manualHold.view()
+        if (before != after) {
+            Log.i(TAG, "Manual hold $event: status=${after.status} target=${after.target} " +
+                "candidate=${after.candidate} reason=${after.reason ?: "-"}")
+        }
     }
 
     fun armManualHold(id: String): Boolean {
-        if (!holdAllowed(id)) return false
-        manualHold.arm(id)
-        if (!holdAllowed(id)) {
-            manualHold.release()
+        if (!holdSessionAllowed(id)) {
+            Log.i(TAG, "Manual hold arm rejected: workout not running")
             return false
         }
+        val before = manualHold.view()
+        manualHold.arm(id)
+        if (!holdSessionAllowed(id)) {
+            releaseManualHold()
+            return false
+        }
+        traceHold(before, "armed")
         return true
     }
 
-    fun releaseManualHold() = manualHold.release()
+    fun releaseManualHold() {
+        val before = manualHold.view()
+        manualHold.release()
+        traceHold(before, "released")
+    }
 
-    fun externalResistanceRequested() = manualHold.suspend("External resistance request; re-arm manually")
+    private fun suspendManualHold(reason: String) {
+        val before = manualHold.view()
+        manualHold.suspend(reason)
+        traceHold(before, "suspended")
+    }
+
+    fun externalResistanceRequested() = suspendManualHold("External resistance request; re-arm manually")
 
     fun manualHoldPoll(rpm: Int?, resistance: Int?, resistancePolled: Boolean): ManualHoldWrite? {
         val id = latest.session?.id ?: return null
         val now = SystemClock.elapsedRealtime()
-        val decision = manualHold.observe(id, holdAllowed(id), rpm, resistancePolled, resistance, now) ?: return null
+        if (!holdSessionAllowed(id)) {
+            suspendManualHold("Workout no longer running; re-arm manually")
+            return null
+        }
+        val before = manualHold.view()
+        val decision = manualHold.observe(id, holdAllowed(id), rpm, resistancePolled, resistance, now)
+        if (before.armed) traceHold(before, "poll rpm=$rpm resistance=$resistance polled=$resistancePolled")
+        if (decision == null) return null
+        Log.i(TAG, "Manual hold decision: ${decision.trigger} level=${decision.level}")
         return ManualHoldWrite(decision.level, decision.trigger.name, {
             holdAllowed(id) && manualHold.authorized(decision) && SystemClock.elapsedRealtime() - now in 0L..1000L
         }, { accepted ->
+            val previous = manualHold.view()
             manualHold.complete(decision, accepted, SystemClock.elapsedRealtime())
+            traceHold(previous, "write accepted=$accepted")
         })
     }
 
@@ -168,7 +205,7 @@ internal class NativeWorkoutRuntime(
     }
 
     fun clearBike() {
-        manualHold.suspend("Bike continuity lost; re-arm manually")
+        suspendManualHold("Bike continuity lost; re-arm manually")
         while (true) {
             val old = bike.get()
             if (bike.compareAndSet(old, BikeReadings(null, null, null, old.continuity + 1))) break
@@ -219,7 +256,7 @@ internal class NativeWorkoutRuntime(
     fun discard(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { this.discard(id) }
 
     private fun submit(onResult: (WorkoutResult) -> Unit = {}, action: WorkoutCoordinator.() -> WorkoutResult) {
-        manualHold.release()
+        releaseManualHold()
         if (closed) {
             onResult(WorkoutResult.STORAGE_FAILED)
             return
@@ -229,7 +266,7 @@ internal class NativeWorkoutRuntime(
                 onResult(WorkoutResult.STORAGE_FAILED)
                 return@execute
             }
-            manualHold.release()
+            releaseManualHold()
             collect()
             val result = coordinator.action()
             publish()
@@ -263,7 +300,7 @@ internal class NativeWorkoutRuntime(
         val session = latest.session
         val recording = !closed && latest.ready && session?.status == WorkoutStatus.RUNNING
         if (!recording) {
-            manualHold.release()
+            releaseManualHold()
             sampling?.cancel(false)
             sampling = null
             clearBike()
@@ -305,7 +342,7 @@ internal class NativeWorkoutRuntime(
     override fun close() {
         if (closed) return
         closed = true
-        manualHold.release()
+        releaseManualHold()
         worker.execute {
             sampling?.cancel(false)
             sampling = null

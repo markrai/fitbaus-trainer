@@ -72,6 +72,12 @@ class NativeWorkoutPanelTest {
         assertTrue(usb.contains("pending.manualHold?.mayTransmit?.invoke()"))
         assertTrue(panel.contains("Enable resistance hold"))
         assertTrue(panel.contains("Release resistance hold"))
+        assertTrue(panel.contains("Hold enabled · release"))
+        assertTrue(panel.contains("Hold suspended · re-enable"))
+        assertTrue(panel.contains("Resistance hold enabled. Pedal, then change resistance."))
+        assertTrue(runtime.contains("fun manualHoldPolling()"))
+        assertTrue(usb.contains("fieldsForCycle(cycle, manualHoldPolling())"))
+        assertTrue(service.contains("manualHoldPolling = { workouts?.manualHoldPolling() == true }"))
         assertTrue(panel.contains("runtime?.releaseManualHold()"))
         assertFalse(runtime.contains("advisoryEngine.recommend"))
     }

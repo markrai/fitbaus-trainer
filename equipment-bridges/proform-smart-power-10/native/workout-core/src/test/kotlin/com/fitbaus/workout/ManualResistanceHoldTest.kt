@@ -34,6 +34,38 @@ class ManualResistanceHoldTest {
     }
 
     @Test
+    fun enabledBeforePedalingWaitsWithoutWritingOrDisarming() {
+        hold.arm("ride")
+        assertEquals(ManualHoldStatus.WAITING, hold.view().status)
+        assertTrue(hold.view().armed)
+        assertNull(poll(0, null, rpm = 0, ready = false))
+        assertNull(poll(500, 0, rpm = 0))
+        assertNull(poll(10_000, 0, rpm = 0))
+        assertEquals(ManualHoldStatus.WAITING, hold.view().status)
+        assertNull(poll(11_000, 0, rpm = 60))
+        assertEquals(ManualHoldStatus.LEARNING, hold.view().status)
+        assertNull(poll(11_500, 4))
+        assertNull(poll(12_500, 4))
+        assertEquals(4, poll(13_500, 4)?.level)
+    }
+
+    @Test
+    fun waitingDoesNotAdoptPreexistingLoadOrSurviveExplicitInterruption() {
+        hold.arm("ride")
+        assertNull(poll(0, 8, rpm = 0))
+        assertNull(poll(1000, 8))
+        assertNull(poll(2000, 8))
+        assertNull(poll(3000, 8))
+        assertNull(hold.view().target)
+        hold.suspend("Bike continuity lost")
+        assertFalse(hold.view().armed)
+        assertNull(poll(4000, 8))
+        hold.arm("ride")
+        assertNull(poll(5000, 0, id = "other"))
+        assertEquals(ManualHoldStatus.SUSPENDED, hold.view().status)
+    }
+
+    @Test
     fun noWritesUntilExplicitArmAndNewStableNonzeroEdge() {
         assertNull(poll(0, 8))
         hold.arm("ride")
