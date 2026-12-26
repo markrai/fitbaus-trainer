@@ -9,11 +9,11 @@ import java.io.File
 
 class PairingSettingsUiTest {
     @Test
-    fun settingsExposePairingAndExternalWebcamTabs() {
+    fun settingsExposeBasicAndExternalWebcamTabs() {
         val source = File(
             "src/main/kotlin/com/fitbaus/bikebridge/host/PairingActivity.kt",
         ).readText()
-        assertTrue(source.contains("SettingsTab.Pairing"))
+        assertTrue(source.contains("SettingsTab.Basic"))
         assertTrue(source.contains("SettingsTab.Webcams"))
         assertTrue(source.contains("SettingsTab.Analytics"))
         assertTrue(source.contains("SettingsTab.Diagnostics"))
@@ -25,7 +25,7 @@ class PairingSettingsUiTest {
             .contains("uiHandler.removeCallbacks(diagnosticsPoll)"))
         assertTrue(source.substringAfter("override fun onDestroy()").substringBefore("private fun uiAlive")
             .contains("uiHandler.removeCallbacks(diagnosticsPoll)"))
-        assertTrue(source.contains("settings_tab_pairing"))
+        assertTrue(source.contains("settings_tab_basic"))
         assertTrue(source.contains("settings_tab_webcams"))
         assertTrue(source.contains("ExternalWebcamPreview"))
         assertTrue(source.contains("UvcZoomPreference.Widest"))
@@ -56,6 +56,41 @@ class PairingSettingsUiTest {
         val resume = settings.substringAfter("override fun onResume()")
             .substringBefore("override fun onPause()")
         assertTrue(resume.contains("applyStoredBrightness()"))
+    }
+
+    @Test
+    fun basicTabRetainsPairingAndBrightnessIsAboveAllTabsAndUsesSharedPersistence() {
+        val settings = File("src/main/kotlin/com/fitbaus/bikebridge/host/PairingActivity.kt").readText()
+        val strings = File("src/main/res/values/strings.xml").readText()
+        val process = File("src/main/kotlin/com/fitbaus/bikebridge/host/BridgeProcess.kt").readText()
+        val dashboard = File("src/main/kotlin/com/fitbaus/bikebridge/host/NativeBridgeActivity.kt").readText()
+        assertTrue(strings.contains("settings_tab_basic\">Basic</string>"))
+        assertFalse(strings.contains("settings_tab_pairing"))
+        assertTrue(settings.contains("showTab(if (gameContext != null) SettingsTab.Controllers else SettingsTab.Basic)"))
+        val build = settings.substringAfter("private fun buildUi()").substringBefore("private fun buildTabs()")
+        assertTrue(build.indexOf("root.addView(buildBrightnessRow()") in 0 until build.indexOf("root.addView(buildTabs()"))
+        val basic = settings.substringAfter("private fun buildBasicPanel()").substringBefore("private fun startStrapPolling()")
+        assertTrue(basic.contains("R.string.pairing_heading"))
+        assertTrue(basic.contains("confirmRegenerate()"))
+        assertTrue(basic.contains("HEART-RATE CHEST STRAP"))
+        val row = settings.substringAfter("private fun buildBrightnessRow()").substringBefore("private fun bindPairing()")
+        assertTrue(row.contains("max = BrightnessLimits.MAX_PERCENT"))
+        assertTrue(row.contains("contentDescription = getString(R.string.settings_brightness)"))
+        assertTrue(row.indexOf("refreshBrightnessSlider()") in 0 until row.indexOf("setOnSeekBarChangeListener"))
+        assertTrue(row.contains("if (!fromUser) return"))
+        assertTrue(row.contains("BridgeProcess.brightness(this@PairingActivity)"))
+        assertTrue(row.contains("if (store.percent() != progress) store.record(progress)"))
+        assertTrue(row.contains("applyStoredBrightness()"))
+        val refresh = settings.substringAfter("private fun refreshBrightnessSlider()").substringBefore("private fun buildBrightnessRow()")
+        assertTrue(refresh.contains("brightnessSeek.progress = percent"))
+        assertFalse(refresh.contains(".record("))
+        val resume = settings.substringAfter("override fun onResume()").substringBefore("override fun onPause()")
+        assertTrue(resume.contains("refreshBrightnessSlider()"))
+        assertTrue(settings.contains("Settings.System.SCREEN_BRIGHTNESS, 128"))
+        assertTrue(process.contains("HostConstants.BRIGHTNESS_PREFS"))
+        assertTrue(process.contains("HostConstants.BRIGHTNESS_KEY"))
+        assertTrue(process.contains("prefs.edit().putInt(key, value).apply()"))
+        assertTrue(dashboard.contains("BridgeProcess.brightness(this@NativeBridgeActivity).record(percent)"))
     }
 
     @Test

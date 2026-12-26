@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -50,9 +51,11 @@ import java.util.concurrent.atomic.AtomicInteger
 internal const val CONTROLLER_GAME_CONTEXT = "com.fitbaus.bikebridge.CONTROLLER_GAME"
 
 class PairingActivity : Activity() {
-    private enum class SettingsTab { Pairing, Webcams, Controllers, Analytics, Transcriber, Diagnostics }
+    private enum class SettingsTab { Basic, Webcams, Controllers, Analytics, Transcriber, Diagnostics }
 
     private val uiHandler = Handler(Looper.getMainLooper())
+    private lateinit var brightnessSeek: SeekBar
+    private lateinit var brightnessValue: TextView
     private lateinit var endpointValue: TextView
     private lateinit var tokenValue: TextView
     private lateinit var strapStatus: TextView
@@ -60,11 +63,11 @@ class PairingActivity : Activity() {
     private lateinit var strapChoose: Button
     private lateinit var strapReconnect: Button
     private lateinit var strapForget: Button
-    private lateinit var pairingPanel: View
+    private lateinit var basicPanel: View
     private lateinit var webcamPanel: View
     private lateinit var controllerPanel: View
     private lateinit var analyticsPanel: CyclingAnalyticsPanel
-    private lateinit var pairingTab: TextView
+    private lateinit var basicTab: TextView
     private lateinit var webcamTab: TextView
     private lateinit var controllerTab: TextView
     private lateinit var analyticsTab: TextView
@@ -101,7 +104,7 @@ class PairingActivity : Activity() {
     private lateinit var defaultButton: Button
     private lateinit var authorizeButton: Button
 
-    private var activeTab = SettingsTab.Pairing
+    private var activeTab = SettingsTab.Basic
     private var preview: ExternalWebcamPreview? = null
     private var previewSessionId: Int = 0
     private var liveCapability: UvcZoomCapability = UvcZoomCapability.UNSUPPORTED
@@ -120,7 +123,7 @@ class PairingActivity : Activity() {
     }
     private val strapPoll = object : Runnable {
         override fun run() {
-            if (!uiAlive(SettingsTab.Pairing)) return
+            if (!uiAlive(SettingsTab.Basic)) return
             refreshChestStrap()
             uiHandler.postDelayed(this, 500L)
         }
@@ -158,15 +161,16 @@ class PairingActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyStoredBrightness()
         setContentView(buildUi())
-        showTab(if (gameContext != null) SettingsTab.Controllers else SettingsTab.Pairing)
+        showTab(if (gameContext != null) SettingsTab.Controllers else SettingsTab.Basic)
     }
 
     override fun onResume() {
         super.onResume()
         applyStoredBrightness()
+        refreshBrightnessSlider()
         controllerOwnership.onHostResume()
         bindPairing()
-        if (activeTab == SettingsTab.Pairing) startStrapPolling()
+        if (activeTab == SettingsTab.Basic) startStrapPolling()
         if (activeTab == SettingsTab.Webcams) refreshWebcams(startPreview = true)
         if (activeTab == SettingsTab.Controllers) startControllerPolling()
         if (activeTab == SettingsTab.Analytics) refreshAnalytics()
@@ -210,6 +214,46 @@ class PairingActivity : Activity() {
         window.attributes = attrs
     }
 
+    private fun brightnessPercent(): Int =
+        BridgeProcess.brightness(this).percent()
+            ?: (Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+                .coerceIn(0, 255) * 100 / 255)
+
+    private fun refreshBrightnessSlider() {
+        val percent = brightnessPercent()
+        brightnessSeek.progress = percent
+        brightnessValue.text = getString(R.string.settings_brightness_percent, percent)
+    }
+
+    private fun buildBrightnessRow(): View {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        val heading = label(getString(R.string.settings_brightness), 13f, Color.WHITE)
+        row.addView(heading, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        brightnessSeek = SeekBar(this).apply {
+            max = BrightnessLimits.MAX_PERCENT
+            contentDescription = getString(R.string.settings_brightness)
+        }
+        row.addView(brightnessSeek, LinearLayout.LayoutParams(0, dp(44), 1f))
+        brightnessValue = label("", 13f, Color.WHITE).apply { gravity = Gravity.END }
+        row.addView(brightnessValue, LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT))
+        refreshBrightnessSlider()
+        brightnessSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val store = BridgeProcess.brightness(this@PairingActivity)
+                if (store.percent() != progress) store.record(progress)
+                brightnessValue.text = getString(R.string.settings_brightness_percent, progress)
+                applyStoredBrightness()
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
+        })
+        return row
+    }
+
     private fun bindPairing() {
         endpointValue.text = "http://" + LanEndpointDisplay.format(BridgeHttpJson.DEFAULT_PORT)
         tokenValue.text = PairingToken.grouped(BridgeProcess.pairing(this).token())
@@ -229,8 +273,8 @@ class PairingActivity : Activity() {
 
     private fun showTab(tab: SettingsTab) {
         activeTab = tab
-        if (tab == SettingsTab.Pairing) startStrapPolling() else stopStrapPolling()
-        pairingPanel.visibility = if (tab == SettingsTab.Pairing) View.VISIBLE else View.GONE
+        if (tab == SettingsTab.Basic) startStrapPolling() else stopStrapPolling()
+        basicPanel.visibility = if (tab == SettingsTab.Basic) View.VISIBLE else View.GONE
         webcamPanel.visibility = if (tab == SettingsTab.Webcams) View.VISIBLE else View.GONE
         controllerPanel.visibility = if (tab == SettingsTab.Controllers) View.VISIBLE else View.GONE
         analyticsPanel.visibility = if (tab == SettingsTab.Analytics) View.VISIBLE else View.GONE
@@ -238,7 +282,7 @@ class PairingActivity : Activity() {
         diagnosticsPanel.visibility = if (tab == SettingsTab.Diagnostics) View.VISIBLE else View.GONE
         if (tab == SettingsTab.Diagnostics) startDiagnosticsPolling() else uiHandler.removeCallbacks(diagnosticsPoll)
         if (tab == SettingsTab.Transcriber) transcriberPanel.start() else transcriberPanel.stop()
-        styleTab(pairingTab, tab == SettingsTab.Pairing)
+        styleTab(basicTab, tab == SettingsTab.Basic)
         styleTab(webcamTab, tab == SettingsTab.Webcams)
         styleTab(controllerTab, tab == SettingsTab.Controllers)
         styleTab(analyticsTab, tab == SettingsTab.Analytics)
@@ -763,6 +807,7 @@ class PairingActivity : Activity() {
         title.letterSpacing = 0.18f
         root.addView(title, marginBottom(dp(4)))
 
+        root.addView(buildBrightnessRow(), marginBottom(dp(4)))
         root.addView(buildTabs(), marginBottom(dp(8)))
 
         val rule = View(this)
@@ -771,13 +816,13 @@ class PairingActivity : Activity() {
 
         val body = LinearLayout(this)
         body.orientation = LinearLayout.VERTICAL
-        pairingPanel = buildPairingPanel()
+        basicPanel = buildBasicPanel()
         webcamPanel = buildWebcamPanel()
         controllerPanel = buildControllerPanel()
         analyticsPanel = CyclingAnalyticsPanel(this)
         transcriberPanel = TranscriberSettingsPanel(this)
         diagnosticsPanel = BridgeDiagnosticsView(this)
-        body.addView(pairingPanel)
+        body.addView(basicPanel)
         body.addView(webcamPanel)
         body.addView(controllerPanel)
         body.addView(analyticsPanel)
@@ -808,8 +853,8 @@ class PairingActivity : Activity() {
         outline.setStroke(dp(1), DIVIDER)
         outline.cornerRadius = dp(4).toFloat()
         row.background = outline
-        pairingTab = tabLabel(getString(R.string.settings_tab_pairing)) {
-            showTab(SettingsTab.Pairing)
+        basicTab = tabLabel(getString(R.string.settings_tab_basic)) {
+            showTab(SettingsTab.Basic)
         }
         webcamTab = tabLabel(getString(R.string.settings_tab_webcams)) {
             showTab(SettingsTab.Webcams)
@@ -822,7 +867,7 @@ class PairingActivity : Activity() {
         }
         transcriberTab = tabLabel("Transcriber") { showTab(SettingsTab.Transcriber) }
         diagnosticsTab = tabLabel(getString(R.string.settings_tab_diagnostics)) { showTab(SettingsTab.Diagnostics) }
-        row.addView(pairingTab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(basicTab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(webcamTab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(controllerTab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(analyticsTab, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -842,7 +887,7 @@ class PairingActivity : Activity() {
         return tab
     }
 
-    private fun buildPairingPanel(): View {
+    private fun buildBasicPanel(): View {
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         root.setPadding(0, dp(8), 0, 0)
@@ -941,7 +986,7 @@ class PairingActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Choose heart-rate chest strap")
             .setItems(devices.map { it.name + " (" + it.address + ")" }.toTypedArray()) { _, index ->
-                if (uiAlive(SettingsTab.Pairing) && NativeBridgeService.instance?.chestStrap() === strap) {
+                if (uiAlive(SettingsTab.Basic) && NativeBridgeService.instance?.chestStrap() === strap) {
                     strap.select(devices[index].address)
                     refreshChestStrap()
                 }
