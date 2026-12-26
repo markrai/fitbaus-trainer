@@ -60,6 +60,23 @@ class NativeWorkoutPanelTest {
     }
 
     @Test
+    fun manualRetentionIsOptInAndUsesOnlyExistingSerializedUsbWritePath() {
+        val runtime = source("NativeWorkoutRuntime")
+        val service = source("NativeBridgeService")
+        val usb = source("NativeUsbSession")
+        val panel = source("NativeWorkoutPanel")
+        assertTrue(runtime.contains("ManualResistanceHold()"))
+        assertTrue(runtime.contains("manualHold.authorized(decision)"))
+        assertTrue(service.contains("workouts?.externalResistanceRequested()"))
+        assertTrue(usb.contains("pendingResistance.compareAndSet(null, local)"))
+        assertTrue(usb.contains("pending.manualHold?.mayTransmit?.invoke()"))
+        assertTrue(panel.contains("Enable resistance hold"))
+        assertTrue(panel.contains("Release resistance hold"))
+        assertTrue(panel.contains("runtime?.releaseManualHold()"))
+        assertFalse(runtime.contains("advisoryEngine.recommend"))
+    }
+
+    @Test
     fun workoutSamplesAreSeparateAndMigrationIsAdditive() {
         val store = source("NativeWorkoutDatabase")
         assertTrue(store.contains("\"fitbaus-workouts.db\", null, 3"))
