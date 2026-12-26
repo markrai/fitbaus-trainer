@@ -34,8 +34,10 @@ class NativeWorkoutPanelTest {
     @Test
     fun workoutSamplesAreSeparateAndMigrationIsAdditive() {
         val store = source("NativeWorkoutDatabase")
-        assertTrue(store.contains("\"fitbaus-workouts.db\", null, 2"))
-        assertTrue(store.contains("oldVersion == 1 && newVersion == 2"))
+        assertTrue(store.contains("\"fitbaus-workouts.db\", null, 3"))
+        assertTrue(store.contains("oldVersion in 1..2 && newVersion == 3"))
+        assertTrue(store.contains("ALTER TABLE workout_session ADD COLUMN frozen_plan TEXT"))
+        assertTrue(store.contains("ALTER TABLE workout_session ADD COLUMN early_cooldown_ms INTEGER"))
         assertTrue(store.contains("PRIMARY KEY(session_id, active_sec, metric)"))
         assertTrue(store.contains("UNIQUE(session_id, metric, source_id)"))
         assertTrue(store.contains("evidence.completed(next)"))
