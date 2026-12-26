@@ -12,11 +12,14 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import com.fitbaus.workout.WorkoutHistoryEntry
 import com.fitbaus.workout.FinishReason
 import com.fitbaus.workout.NativePhaseKind
+import com.fitbaus.workout.NativePrescriptionPhase
+import com.fitbaus.workout.WorkoutPhaseProjection
 import com.fitbaus.workout.WorkoutMetric
 import com.fitbaus.workout.WorkoutResult
 import com.fitbaus.workout.WorkoutStatus
@@ -36,6 +39,11 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val choose = Button(activity)
     private val cooldown = Button(activity)
     private val phase = label("", 16f, Color.rgb(250, 204, 21))
+    private val nextPhase = label("", 13f, Color.LTGRAY)
+    private val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+        max = 1000
+        visibility = View.GONE
+    }
     private var selectedPlanId: String? = null
     private var selectionDialog: AlertDialog? = null
     private var runtime: NativeWorkoutRuntime? = null
@@ -57,6 +65,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         addView(timer)
         addView(status)
         addView(phase)
+        addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)))
+        addView(nextPhase)
         addView(message)
         val row = LinearLayout(activity)
         row.orientation = HORIZONTAL
@@ -166,34 +176,51 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val ready = view?.ready == true
         val live = session != null && !session.terminal
         val sessionStatus = session?.status
-        val active = if (ready) session?.activeAt(SystemClock.elapsedRealtime()) ?: 0L else session?.activeMs ?: 0L
+        val now = SystemClock.elapsedRealtime()
+        val active = if (ready) session?.activeAt(now) ?: 0L else session?.activeMs ?: 0L
         val selected = runtime?.plans()?.firstOrNull { it.id == selectedPlanId }
         if (selected == null) selectedPlanId = null
         val name = if (live) session?.frozenPlan?.plan?.name ?: "Freestyle" else selected?.name ?: "Freestyle"
         setText(heading, if (live) "WORKOUTS · $name" else "WORKOUTS")
         setText(timer, if (live) duration(active) else name)
-        val phaseState = if (live) session?.phaseAt(active) else null
+        val projection = if (live && session != null) WorkoutPhaseProjection.project(session, active) else null
+        val phaseState = projection?.current
+        val cue = ready && sessionStatus == WorkoutStatus.RUNNING && projection != null &&
+            runtime?.phaseCue()?.visibleFor(projection.key, now) == true
         val phaseText = if (phaseState != null) {
             val p = phaseState.phase
-            val phaseName = when (p.kind) {
-                NativePhaseKind.WARMUP -> "Warm-up"
-                NativePhaseKind.WORK -> "Work"
-                NativePhaseKind.RECOVERY -> "Recovery"
-                NativePhaseKind.COOLDOWN -> "Cool-down"
-            }
-            val detail = p.detailName?.let { " · $it" }.orEmpty()
+            val prefix = if (cue) "Now: " else ""
             val remaining = duration(((phaseState.remainingMs + 999L) / 1000L) * 1000L)
-            "$phaseName$detail  |  $remaining left  |  HR ${p.heartRate.display} BPM"
+            "$prefix${phaseName(p)}  |  $remaining left  |  HR ${p.heartRate.display} BPM"
         } else if (!live && selected != null) {
             "${selected.totalSec / 60} min · fixed legacy HR targets · manual resistance"
         } else if (!live && ready && runtime?.plans().isNullOrEmpty()) "Structured workouts unavailable" else ""
         setText(phase, phaseText)
         phase.visibility = if (phaseText.isEmpty()) View.GONE else View.VISIBLE
+        val phaseColor = if (cue) Color.WHITE else Color.rgb(250, 204, 21)
+        if (phase.currentTextColor != phaseColor) phase.setTextColor(phaseColor)
+        val nextText = if (projection == null) "" else {
+            val upcoming = projection.next?.phase
+            val until = duration(((projection.untilNextMs + 999L) / 1000L) * 1000L)
+            val next = if (upcoming == null) "Finish" else phaseName(upcoming) + " · HR " + upcoming.heartRate.display + " BPM"
+            "Next: $next in $until  |  ${projection.progressPermille / 10}% of workout"
+        }
+        setText(nextPhase, nextText)
+        nextPhase.visibility = if (nextText.isEmpty()) View.GONE else View.VISIBLE
+        progress.visibility = if (projection == null) View.GONE else View.VISIBLE
+        val amount = projection?.progressPermille ?: 0
+        if (progress.progress != amount) progress.progress = amount
         setText(status, when {
             view == null -> "Workout service unavailable"
             view.storageError -> "Workout storage unavailable. Recover the last saved checkpoint."
             !ready -> "Opening workout storage"
-            session == null || session.terminal -> if (session?.status == WorkoutStatus.COMPLETED) "Last workout saved" else "Ride at your own pace"
+            session == null || session.terminal -> when (session?.finishReason) {
+                FinishReason.PLAN_COMPLETED -> "Planned workout completed · saved"
+                FinishReason.EARLY_COOLDOWN_COMPLETED -> "Early cooldown completed · saved"
+                FinishReason.USER_FINISHED, FinishReason.INTERRUPTED_FINISHED ->
+                    if (session.status == WorkoutStatus.COMPLETED) "Last workout saved" else "Ride at your own pace"
+                null -> "Ride at your own pace"
+            }
             session.status == WorkoutStatus.RUNNING -> "Recording · manual resistance"
             session.status == WorkoutStatus.PAUSED -> "Paused"
             session.status == WorkoutStatus.INTERRUPTED -> "Interrupted · saved time only"
@@ -316,6 +343,18 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         }
         lines.add("Observed work: " + (entry.observedWorkKj?.let { decimal(it) + " kJ" } ?: "unavailable"))
         return lines.joinToString("\n")
+    }
+
+    private fun phaseName(phase: NativePrescriptionPhase): String {
+        val name = when (phase.kind) {
+            NativePhaseKind.WARMUP -> "Warm-up"
+            NativePhaseKind.WORK -> "Work"
+            NativePhaseKind.RECOVERY -> "Recovery"
+            NativePhaseKind.COOLDOWN -> "Cool-down"
+        }
+        val detail = phase.detailName?.let { " · $it" }.orEmpty()
+        val interval = phase.intervalIndex?.let { " #$it" }.orEmpty()
+        return name + interval + detail
     }
 
     private fun decimal(value: Double?): String = if (value == null) "—" else String.format(Locale.US, "%.1f", value)

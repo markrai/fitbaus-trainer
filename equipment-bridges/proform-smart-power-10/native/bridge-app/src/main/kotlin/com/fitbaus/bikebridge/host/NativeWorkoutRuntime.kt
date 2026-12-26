@@ -18,6 +18,8 @@ import com.fitbaus.workout.WorkoutCoordinator
 import com.fitbaus.workout.WorkoutResult
 import com.fitbaus.workout.WorkoutStatus
 import com.fitbaus.workout.WorkoutView
+import com.fitbaus.workout.WorkoutPhaseCue
+import com.fitbaus.workout.WorkoutPhaseCueTracker
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
@@ -47,6 +49,8 @@ internal class NativeWorkoutRuntime(
     @Volatile private var latest = WorkoutView(null, false, false)
     private var checkpoint: ScheduledFuture<*>? = null
     private var sampling: ScheduledFuture<*>? = null
+    private val cueTracker = WorkoutPhaseCueTracker()
+    @Volatile private var latestCue: WorkoutPhaseCue? = null
     @Volatile private var catalog: NativeWorkoutCatalog? = null
 
     init {
@@ -60,6 +64,8 @@ internal class NativeWorkoutRuntime(
     }
 
     fun view(): WorkoutView = latest
+
+    fun phaseCue(): WorkoutPhaseCue? = if (closed) null else latestCue
 
     fun observeBike(rpm: Int?, watts: Int?, resistance: Int?, resistancePolled: Boolean) {
         if (closed || latest.session?.status != WorkoutStatus.RUNNING || !latest.ready) return
@@ -154,6 +160,7 @@ internal class NativeWorkoutRuntime(
     private fun publish() {
         val previous = latest
         latest = coordinator.view()
+        latestCue = cueTracker.update(latest, SystemClock.elapsedRealtime())
         if (latest.storageError && !previous.storageError) Log.e(TAG, "Workout persistence unavailable; restore required")
         val session = latest.session
         val recording = !closed && latest.ready && session?.status == WorkoutStatus.RUNNING
@@ -169,6 +176,7 @@ internal class NativeWorkoutRuntime(
                     if (current?.plannedEndMs != null && current.status == WorkoutStatus.RUNNING) {
                         val result = coordinator.completeIfDue(current.id)
                         if (result != WorkoutResult.NO_OP) publish()
+                        else latestCue = cueTracker.update(coordinator.view(), SystemClock.elapsedRealtime())
                     }
                 }
             }, 0L, 500L, TimeUnit.MILLISECONDS)

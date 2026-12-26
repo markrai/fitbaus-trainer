@@ -303,7 +303,8 @@ without using it.
 | NW.3B | Freestyle Start/Pause/Finish/Discard + saved History, local sample capture and initial descriptive summary (mean/min/max, observed work, coverage) | phone absent; completed session survives restart, correct pause/missing-data semantics, no duplicate saves, existing daily analytics unchanged |
 | NW.4A | Build-time generated bike catalog, exact Trainer resolver reference check and pure native phase lookup | both reference and JVM tests, no live session changes |
 | NW.4B | Frozen versioned plans, structured manual-resistance session lifecycle, HR target display, completion and early cooldown | durable plan recovery, phase/UI parity and physical checks; no automatic actuation |
-| NW.4C | Reviewed bike-specific aerobic routines and phase cues | explicit operator-reviewed definitions; no activity coercion |
+| NW.4C.1 | Dashboard visual phase cues, next phase and progress; aerobic candidates for review | no media/audio or actuation changes; no activity coercion |
+| NW.4C.2 | Publish approved cycling-specific aerobic definitions | explicit operator review of duration/targets and versioned IDs; preserve Trainer schedule |
 | NW.5 | ProForm baseline guidance + guarded local execution, command provenance | exact decision replay in TS/Kotlin, local failure tests, advisory-only physical qualification first, then explicit activation gate |
 | NW.6 | Persistent workout HUD across Books/YouTube/compatible games | one session/clock, no lost history, media and game lifecycle regressions, resource limits on API 22 |
 | NW.7 | Profile, workout response, selected passive fitness and machine-model learning | each algorithm separately qualified; durable derived evidence; no new live scientific authority |
