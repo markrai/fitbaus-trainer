@@ -85,6 +85,7 @@ class NativeBridgeService : Service() {
                 workouts?.observeBike(rpm, watts, resistance, resistancePolled)
             },
             onManualHoldPoll = { rpm, resistance, polled -> workouts?.manualHoldPoll(rpm, resistance, polled) },
+            manualHoldPolling = { workouts?.manualHoldPolling() == true },
         )
         usb = session
         http = NativeHttpServer(

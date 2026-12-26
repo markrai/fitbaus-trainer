@@ -101,6 +101,7 @@ internal class NativeUsbSession(
     private val workerOwnership: NativeUsbWorkerOwnership = NativeUsbWorkerOwnership.process,
     private val onWorkoutReading: (Int?, Int?, Int?, Boolean) -> Unit = { _, _, _, _ -> },
     private val onManualHoldPoll: (Int?, Int?, Boolean) -> ManualHoldWrite? = { _, _, _ -> null },
+    private val manualHoldPolling: () -> Boolean = { false },
 ) {
     private val running = AtomicBoolean(false)
     private val snapshot = AtomicReference(BridgeHttpJson.emptySnapshot(nowIso()))
@@ -501,7 +502,7 @@ internal class NativeUsbSession(
             drainResistanceWrite(transport, allowlist, primary, maxLevel) {
                 machine = it
             }
-            val fields = ContinuousReadPlan.fieldsForCycle(cycle)
+            val fields = ContinuousReadPlan.fieldsForCycle(cycle, manualHoldPolling())
             val poll = readCycle(transport, primary, fields) ?: run {
                 if (!running.get()) return SessionOutcome.Stopped
                 publishOffline()

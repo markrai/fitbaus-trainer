@@ -2,7 +2,7 @@
 
 package com.fitbaus.workout
 
-public enum class ManualHoldStatus { OFF, LEARNING, HOLDING, SUSPENDED }
+public enum class ManualHoldStatus { OFF, WAITING, LEARNING, HOLDING, SUSPENDED }
 public enum class ManualHoldTrigger { LATCH, ZERO_RESTORE }
 
 public data class ManualHoldDecision(
@@ -18,7 +18,8 @@ public data class ManualHoldView(
     public val candidate: Int?,
     public val reason: String?,
 ) {
-    public val armed: Boolean get() = status == ManualHoldStatus.LEARNING || status == ManualHoldStatus.HOLDING
+    public val armed: Boolean get() = status == ManualHoldStatus.WAITING ||
+        status == ManualHoldStatus.LEARNING || status == ManualHoldStatus.HOLDING
 }
 
 public class ManualResistanceHold {
@@ -45,7 +46,7 @@ public class ManualResistanceHold {
     @Synchronized
     public fun arm(sessionId: String) {
         require(sessionId.isNotBlank())
-        reset(ManualHoldStatus.LEARNING, null)
+        reset(ManualHoldStatus.WAITING, "Waiting for fresh bike readings and pedaling")
         owner = sessionId
     }
 
@@ -111,10 +112,39 @@ public class ManualResistanceHold {
     public fun observe(sessionId: String, ready: Boolean, rpm: Int?, resistancePolled: Boolean,
         observed: Int?, nowMs: Long): ManualHoldDecision? {
         if (owner == null) return null
-        if (owner != sessionId || !ready || rpm == null || rpm !in 5..250 || nowMs < 0 ||
-            lastPoll?.let { nowMs < it || nowMs - it > 2500L } == true ||
-            lastResistancePoll?.let { nowMs < it || nowMs - it > 2500L } == true) {
-            suspend("Ride or telemetry interrupted; re-arm manually")
+        if (owner != sessionId || nowMs < 0) {
+            suspend("Workout changed; re-arm manually")
+            return null
+        }
+        if (status == ManualHoldStatus.WAITING) {
+            reason = when {
+                !ready -> "Waiting for bike control and fresh telemetry"
+                rpm == null || rpm !in 5..250 -> "Waiting for pedaling (5 RPM or more)"
+                !resistancePolled || observed == null -> "Waiting for a fresh resistance reading"
+                observed !in 0..15 -> {
+                    suspend("Resistance outside hold range (0–15)")
+                    return null
+                }
+                else -> {
+                    baseline = observed
+                    lastPoll = nowMs
+                    lastResistancePoll = nowMs
+                    status = ManualHoldStatus.LEARNING
+                    null
+                }
+            }
+            return null
+        }
+        val interruption = when {
+            !ready -> "Bike control or telemetry unavailable"
+            rpm == null -> "Cadence unavailable"
+            rpm !in 5..250 -> "Pedaling stopped or outside hold range"
+            lastPoll?.let { nowMs < it || nowMs - it > 2500L } == true -> "Bike polling gap exceeded 2.5 seconds"
+            lastResistancePoll?.let { nowMs < it || nowMs - it > 2500L } == true -> "Resistance polling gap exceeded 2.5 seconds"
+            else -> null
+        }
+        if (interruption != null) {
+            suspend("$interruption; re-arm manually")
             return null
         }
         lastPoll = nowMs

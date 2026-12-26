@@ -15,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import com.fitbaus.workout.WorkoutHistoryEntry
 import com.fitbaus.workout.FinishReason
 import com.fitbaus.workout.NativePhaseKind
@@ -90,12 +91,17 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             } else {
                 val id = target.view().session?.id ?: return@setOnClickListener
                 AlertDialog.Builder(activity).setTitle("Hold rider-selected resistance?")
-                    .setMessage("While pedaling, stable changes from the bike keys can be retained (levels 1–15). A reset to zero may restore the last retained level. Release hold before intentionally unloading to zero. Stopping, interruption or leaving Dashboard releases hold. HR never controls resistance.")
+                    .setMessage("While pedaling, stable changes from the bike keys can be retained (levels 1–15). A reset to zero may restore the last retained level. Release hold before intentionally unloading to zero. You can enable before pedaling. After learning begins, stopping, interruption or leaving Dashboard releases hold. HR never controls resistance.")
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton("Enable hold") { _, _ ->
                         if (runtime === target && hostResumed && isShown && !busy) {
-                            if (!target.armManualHold(id)) outcome = "Hold unavailable; check bike connection"
+                            val armed = target.armManualHold(id)
+                            outcome = if (armed) "" else "Hold unavailable: workout is not running"
+                            Toast.makeText(activity, if (armed) "Resistance hold enabled. Pedal, then change resistance."
+                                else outcome, Toast.LENGTH_SHORT).show()
                             bind(target)
+                        } else {
+                            Toast.makeText(activity, "Hold not enabled: return to the active Dashboard", Toast.LENGTH_SHORT).show()
                         }
                     }.show()
             }
@@ -274,6 +280,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val holdView = runtime?.manualHoldView()
         val showHold = ready && sessionStatus == WorkoutStatus.RUNNING
         val holdText = when (holdView?.status) {
+            ManualHoldStatus.WAITING -> holdView.reason ?: "Hold enabled: waiting for fresh readings"
             ManualHoldStatus.LEARNING -> holdView.target?.let { "Hold: verifying observed R$it" }
                 ?: holdView.candidate?.let { "Hold: learning R$it" } ?: "Hold: pedal and change resistance with bike keys"
             ManualHoldStatus.HOLDING -> "Holding rider-selected R${holdView.target}"
@@ -282,7 +289,12 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         }
         setText(holdLine, holdText)
         holdLine.visibility = if (showHold && holdText.isNotEmpty()) View.VISIBLE else View.GONE
-        setText(hold, if (holdView?.armed == true) "Release resistance hold" else "Enable resistance hold")
+        setText(hold, when (holdView?.status) {
+            ManualHoldStatus.WAITING -> "Hold enabled · release"
+            ManualHoldStatus.LEARNING, ManualHoldStatus.HOLDING -> "Release resistance hold"
+            ManualHoldStatus.SUSPENDED -> "Hold suspended · re-enable"
+            else -> "Enable resistance hold"
+        })
         hold.visibility = if (showHold) View.VISIBLE else View.GONE
         hold.isEnabled = showHold && !busy
         setText(message, outcome)
