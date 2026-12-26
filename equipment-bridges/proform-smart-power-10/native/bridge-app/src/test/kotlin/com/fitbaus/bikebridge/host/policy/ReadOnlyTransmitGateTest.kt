@@ -58,6 +58,25 @@ class ReadOnlyTransmitGateTest {
     }
 
     @Test
+    fun equipmentStateFieldsPermitOnlyReadsNotStateWrites() {
+        for (field in listOf(BikeField.WORKOUT_MODE, BikeField.IDLE_TIMEOUT, BikeField.PAUSE_TIMEOUT,
+            BikeField.IDLE_MODE_LOCKOUT, BikeField.START_REQUESTED, BikeField.REQUIRE_START_REQUESTED)) {
+            val packet = EquipmentRequests.read(bike, listOf(field)).encode()
+            assertTrue(ReadOnlyTransmitGate.validateOutgoing(packet, confirmed) is TransmitDecision.Allow)
+            assertTrue(ReadOnlyTransmitGate.validateOutgoing(packet) is TransmitDecision.Reject)
+            val maskCount = field.id / 8 + 1
+            val content = ByteArray(1 + maskCount + field.width!! + 1)
+            content[0] = maskCount.toByte()
+            content[1 + field.id / 8] = (1 shl (field.id % 8)).toByte()
+            content[1 + maskCount] = 1
+            val write = craft(bike.id, EquipmentCommand.READ_WRITE_DATA.id, content)
+            assertTrue(ReadOnlyTransmitGate.validateOutgoing(write, confirmed) is TransmitDecision.Reject)
+            assertTrue(ReadOnlyTransmitGate.validateOutgoing(write,
+                SessionTransmitAuthorization.Confirmed(bike.id, allowResistanceWrite = true)) is TransmitDecision.Reject)
+        }
+    }
+
+    @Test
     fun confirmedAllowsExactlyOneQualifiedVerifySecurityWhenPermitted() {
         val packet = EquipmentRequests.verifySecurity(sampleIdentity(), bike).encode()
         assertEquals(40, packet.size)

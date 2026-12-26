@@ -141,6 +141,30 @@ class ReadWriteDataTest {
     }
 
     @Test
+    fun decodesEquipmentStateFieldsIndependently() {
+        for (field in listOf(BikeField.IDLE_TIMEOUT, BikeField.PAUSE_TIMEOUT)) {
+            val request = read(field)
+            assertEquals(2, request.expectedDataLength)
+            assertEquals(FieldValue.Number(30), values(request.decode(
+                IdentityFixtures.frame(0x02, 0x02, 0x02, 0x1E, 0x00),
+            ))[field])
+            assertSame(FieldValue.Sentinel, values(request.decode(
+                IdentityFixtures.frame(0x02, 0x02, 0x02, 0xFF, 0xFF),
+            ))[field])
+        }
+        for (field in listOf(BikeField.START_REQUESTED, BikeField.REQUIRE_START_REQUESTED)) {
+            val request = read(field)
+            assertEquals(1, request.expectedDataLength)
+            assertEquals(FieldValue.Flag(true), values(request.decode(
+                IdentityFixtures.frame(0x02, 0x02, 0x02, 0x01),
+            ))[field])
+            assertEquals(FieldValue.Flag(false), values(request.decode(
+                IdentityFixtures.frame(0x02, 0x02, 0x02, 0x00),
+            ))[field])
+        }
+    }
+
+    @Test
     fun decodesMixedWidthFields() {
         val request = read(
             BikeField.WATTS,

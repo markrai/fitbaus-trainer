@@ -38,6 +38,55 @@ class NativeUsbSessionTest {
     private val workerOwnership = NativeUsbWorkerOwnership()
 
     @Test
+    fun equipmentStateObservationReadsFieldsWithoutAnyWritesAndSkipsRefusedField() {
+        val transport = ScriptedBikeTransport(softwareVersion = 83)
+        val session = NativeUsbSession(
+            gateway = gatewayFor(transport),
+            requestPermission = { false },
+            sleeper = {},
+            minRequestSpacingMs = 0,
+            coldStartWritePlan = ColdStartWritePlan.WarmState,
+            workerOwnership = workerOwnership,
+            equipmentStateObservation = { true },
+        )
+        fun reads(field: Int): Int = transport.sent.count {
+            (it[2].toInt() and 0xFF) == EquipmentCommand.READ_WRITE_DATA.id &&
+                it[3].toInt() == 0 && readFieldIds(it) == listOf(field)
+        }
+        try {
+            session.start()
+            waitUntil(session) { reads(108) >= 2 }
+            assertTrue(reads(12) >= 2)
+            assertTrue(reads(34) >= 2)
+            assertTrue(reads(35) >= 2)
+            assertTrue(reads(95) >= 2)
+            assertEquals(1, reads(96))
+            assertTrue(session.snapshot().rpm.current)
+            assertEquals(0, transport.writesSeen.get())
+            assertEquals(0, commandCount(transport, EquipmentCommand.VERIFY_SECURITY))
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun equipmentStateObservationIsNotActiveWithoutExplicitRide() {
+        val transport = ScriptedBikeTransport(softwareVersion = 83)
+        val session = sessionFor(transport, TestClock())
+        try {
+            session.start()
+            waitUntil(session) { transport.sent.count { it[2].toInt() == 2 } >= 25 }
+            assertFalse(transport.sent.any {
+                it[2].toInt() == 2 && it[3].toInt() == 0 &&
+                    readFieldIds(it).any { field -> field in setOf(12, 34, 35, 95, 96, 108) }
+            })
+            assertEquals(0, transport.writesSeen.get())
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
     fun failedExchangeDoesNotRefreshSnapshotAtOrKeepMetricsCurrent() {
         val clock = TestClock()
         val transport = ScriptedBikeTransport()
@@ -1764,6 +1813,11 @@ private class ScriptedBikeTransport(
             val fields = readFieldIds(request)
             if (locked) return TransportResult.Ok(statusFrame(device, EquipmentCommand.READ_WRITE_DATA.id, EquipmentStatus.SECURITY_BLOCK.code!!))
             if (fields == listOf(42)) return TransportResult.Ok(rw(byteArrayOf(22)))
+            if (fields == listOf(12)) return TransportResult.Ok(rw(byteArrayOf(1)))
+            if (fields == listOf(34) || fields == listOf(35)) return TransportResult.Ok(rw(byteArrayOf(30, 0)))
+            if (fields == listOf(95) || fields == listOf(108)) return TransportResult.Ok(rw(byteArrayOf(1)))
+            if (fields == listOf(96)) return TransportResult.Ok(statusFrame(device,
+                EquipmentCommand.READ_WRITE_DATA.id, EquipmentStatus.COMMAND_NOT_SUPPORTED.code!!))
             val isPoll = fields.contains(3) || fields.contains(5) || fields == listOf(2) || fields == listOf(18)
             if (isPoll) {
                 if (failRemaining || successfulPolls >= failAfterSuccessfulPolls) {
