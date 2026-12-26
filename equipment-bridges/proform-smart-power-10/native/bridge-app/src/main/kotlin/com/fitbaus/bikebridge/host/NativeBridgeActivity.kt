@@ -75,6 +75,7 @@ class NativeBridgeActivity : Activity() {
     private val storageMonitor = ConsoleStorageMonitor()
     private lateinit var storageWarning: TextView
     private lateinit var dashboardContent: BridgeDashboardView
+    private lateinit var workoutPanel: NativeWorkoutPanel
     private lateinit var arcadeContent: ArcadeContent
     private lateinit var youtubeContent: YouTubeContent
     private lateinit var booksContent: BooksContent
@@ -214,6 +215,7 @@ class NativeBridgeActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        workoutPanel.onHostResume()
         controllerOwnership.onHostResume()
         appliedBrightnessRevision = -1
         applyStoredBrightness()
@@ -226,6 +228,7 @@ class NativeBridgeActivity : Activity() {
     }
 
     override fun onPause() {
+        workoutPanel.onHostPause()
         voiceSearch.cancel()
         controllerOwnership.onHostPause()
         gameController.resetTransient()
@@ -412,6 +415,7 @@ class NativeBridgeActivity : Activity() {
         val serviceForHr = NativeBridgeService.instance
         val heartRate = if (serviceForHr == null) BridgeProcess.heartRate().view() else serviceForHr.displayedHeartRate()
         dashboardContent.bind(state, telemetry, heartRate, service?.httpError())
+        if (modeController.mode == ArcadeMode.Dashboard) workoutPanel.bind(service?.workoutRuntime())
         val mediaHud = when (modeController.mode) {
             ArcadeMode.YouTube -> youtubeContent.hud
             ArcadeMode.Books -> booksContent.hud
@@ -654,6 +658,8 @@ class NativeBridgeActivity : Activity() {
 
         val contentHost = FrameLayout(this)
         dashboardContent = BridgeDashboardView(this)
+        workoutPanel = NativeWorkoutPanel(this)
+        dashboardContent.setWorkoutContent(workoutPanel)
         contentHost.addView(
             dashboardContent,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),

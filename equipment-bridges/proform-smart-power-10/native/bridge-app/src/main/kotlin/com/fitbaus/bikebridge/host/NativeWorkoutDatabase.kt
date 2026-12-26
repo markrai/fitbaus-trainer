@@ -8,6 +8,11 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.fitbaus.workout.FinishReason
+import com.fitbaus.workout.WorkoutEvidenceBuffer
+import com.fitbaus.workout.WorkoutHistoryEntry
+import com.fitbaus.workout.WorkoutMetric
+import com.fitbaus.workout.WorkoutMetricStats
+import com.fitbaus.workout.WorkoutMetricReading
 import com.fitbaus.workout.WorkoutRepository
 import com.fitbaus.workout.WorkoutSession
 import com.fitbaus.workout.WorkoutStatus
@@ -15,7 +20,8 @@ import com.fitbaus.workout.WorkoutSummary
 import java.util.UUID
 
 internal class NativeWorkoutDatabase(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "fitbaus-workouts.db", null, 1), WorkoutRepository {
+    SQLiteOpenHelper(context.applicationContext, "fitbaus-workouts.db", null, 2), WorkoutRepository {
+    private val evidence = WorkoutEvidenceBuffer()
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -32,10 +38,53 @@ internal class NativeWorkoutDatabase(context: Context) :
             "started_ms INTEGER NOT NULL, ended_ms INTEGER NOT NULL, active_ms INTEGER NOT NULL, paused_ms INTEGER NOT NULL, " +
             "unknown_gap INTEGER NOT NULL, finish_reason TEXT NOT NULL)")
         db.execSQL("CREATE INDEX workout_summary_started ON workout_summary(athlete_id, started_ms)")
+        createEvidence(db)
+    }
+
+    private fun createEvidence(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE workout_sample (session_id TEXT NOT NULL REFERENCES workout_session(id), " +
+            "active_sec INTEGER NOT NULL CHECK(active_sec>=0), metric TEXT NOT NULL, value INTEGER NOT NULL, " +
+            "source_id TEXT NOT NULL, received_elapsed_ms INTEGER NOT NULL, " +
+            "PRIMARY KEY(session_id, active_sec, metric), UNIQUE(session_id, metric, source_id))")
+        db.execSQL("CREATE INDEX workout_summary_history ON workout_summary(started_ms DESC, session_id DESC)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        error("Unsupported native workout schema migration $oldVersion to $newVersion")
+        check(oldVersion == 1 && newVersion == 2) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
+        createEvidence(db)
+    }
+
+    fun clearPending() = evidence.clear()
+
+    fun observe(session: WorkoutSession, metric: WorkoutMetric, reading: WorkoutMetricReading, nowMs: Long) {
+        evidence.observe(session, metric, reading, nowMs)
+    }
+
+    fun history(offset: Int): List<WorkoutHistoryEntry> {
+        require(offset >= 0)
+        val db = readableDatabase
+        val summaries = db.rawQuery("SELECT session_id, athlete_id, started_ms, ended_ms, active_ms, paused_ms, " +
+            "unknown_gap, finish_reason, schema_version FROM workout_summary ORDER BY started_ms DESC, session_id DESC LIMIT 20 OFFSET ?",
+            arrayOf(offset.toString())).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    check(c.getInt(8) == WorkoutSummary.SCHEMA_VERSION)
+                    add(WorkoutSummary(c.getString(0), c.getString(1), c.getLong(2), c.getLong(3), c.getLong(4),
+                        c.getLong(5), c.getInt(6) != 0, FinishReason.valueOf(c.getString(7))))
+                }
+            }
+        }
+        return summaries.map { summary ->
+            val stats = db.rawQuery("SELECT metric, COUNT(*), SUM(value), MIN(value), MAX(value) FROM workout_sample " +
+                "WHERE session_id=? AND active_sec<? GROUP BY metric",
+                arrayOf(summary.sessionId, (summary.activeMs / 1000L).toString())).use { c ->
+                buildMap {
+                    while (c.moveToNext()) put(WorkoutMetric.valueOf(c.getString(0)),
+                        WorkoutMetricStats(c.getLong(1), c.getLong(2), c.getInt(3), c.getInt(4)))
+                }
+            }
+            WorkoutHistoryEntry(summary, stats)
+        }
     }
 
     override fun athleteId(): String {
@@ -95,6 +144,20 @@ internal class NativeWorkoutDatabase(context: Context) :
                 check(db.update("workout_session", values(next), "id=? AND slot=1 AND revision=?",
                     arrayOf(next.id, expected.revision.toString())) == 1)
             }
+            if (next.status == WorkoutStatus.DISCARDED) {
+                db.delete("workout_sample", "session_id=?", arrayOf(next.id))
+            } else {
+                for (sample in evidence.completed(next)) {
+                    db.insertOrThrow("workout_sample", null, ContentValues().apply {
+                        put("session_id", sample.sessionId)
+                        put("active_sec", sample.activeSecond)
+                        put("metric", sample.metric.name)
+                        put("value", sample.reading.value)
+                        put("source_id", sample.reading.sourceId)
+                        put("received_elapsed_ms", sample.reading.receivedElapsedMs)
+                    })
+                }
+            }
             check((next.status == WorkoutStatus.COMPLETED) == (summary != null))
             if (summary != null) {
                 check(summary == WorkoutSummary.from(next))
@@ -114,6 +177,7 @@ internal class NativeWorkoutDatabase(context: Context) :
         } finally {
             db.endTransaction()
         }
+        evidence.committed(next)
     }
 
     private fun values(session: WorkoutSession): ContentValues = ContentValues().apply {

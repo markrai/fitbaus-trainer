@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package com.fitbaus.bikebridge.host
+
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.io.File
+
+class NativeWorkoutPanelTest {
+    private fun source(name: String): String =
+        File("src/main/kotlin/com/fitbaus/bikebridge/host/$name.kt").readText()
+
+    @Test
+    fun dashboardOwnsControlsButServiceOwnsRecording() {
+        val activity = source("NativeBridgeActivity")
+        val panel = source("NativeWorkoutPanel")
+        val service = source("NativeBridgeService")
+        val runtime = source("NativeWorkoutRuntime")
+        assertTrue(activity.contains("dashboardContent.setWorkoutContent(workoutPanel)"))
+        assertTrue(activity.contains("workoutPanel.bind(service?.workoutRuntime())"))
+        assertTrue(activity.contains("workoutPanel.onHostPause()"))
+        assertTrue(service.contains("workouts = NativeWorkoutRuntime(this, readHeartRate = { chestStrap?.reading() })"))
+        assertTrue(runtime.contains("ScheduledThreadPoolExecutor(1)"))
+        for (name in listOf("Start", "Pause", "Resume", "Finish", "Discard", "Retry save", "History")) {
+            assertTrue(panel.contains(name), name)
+        }
+        for (name in listOf(panel, runtime)) {
+            assertFalse(name.contains("setResistance("))
+            assertFalse(name.contains("NativeHttpServer("))
+        }
+    }
+
+    @Test
+    fun workoutSamplesAreSeparateAndMigrationIsAdditive() {
+        val store = source("NativeWorkoutDatabase")
+        assertTrue(store.contains("\"fitbaus-workouts.db\", null, 2"))
+        assertTrue(store.contains("oldVersion == 1 && newVersion == 2"))
+        assertTrue(store.contains("PRIMARY KEY(session_id, active_sec, metric)"))
+        assertTrue(store.contains("UNIQUE(session_id, metric, source_id)"))
+        assertTrue(store.contains("evidence.completed(next)"))
+        assertTrue(store.indexOf("evidence.committed(next)") > store.lastIndexOf("db.endTransaction()"))
+        assertTrue(store.contains("LIMIT 20 OFFSET ?"))
+        assertFalse(store.contains("DROP TABLE"))
+        assertFalse(store.contains("fitbaus-cycling-analytics.db"))
+    }
+}
