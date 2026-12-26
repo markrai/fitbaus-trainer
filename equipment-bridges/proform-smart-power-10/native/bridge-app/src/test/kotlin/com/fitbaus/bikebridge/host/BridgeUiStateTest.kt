@@ -281,6 +281,18 @@ class BridgeStoresTest {
     }
 
     @Test
+    fun brightnessLatestSelectionSurvivesStoreRecreationIncludingMinimumAndMaximum() {
+        val persisted = MemoryInt(65)
+        val store = BrightnessStore(persisted)
+        assertEquals(65, store.percent())
+        for (percent in listOf(30, 75, 0, 100, 42)) {
+            store.record(percent)
+            assertEquals(percent, BrightnessStore(persisted).percent())
+            assertEquals(percent, persisted.value)
+        }
+    }
+
+    @Test
     fun brightnessWindowMappingMatchesLegacy() {
         assertEquals(0.01f, BrightnessLimits.toWindowBrightness(0), 0.0001f)
         assertEquals(0.01f, BrightnessLimits.toWindowBrightness(1), 0.0001f)
