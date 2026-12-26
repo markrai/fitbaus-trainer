@@ -759,7 +759,8 @@ class NativeUsbSessionTest {
 
     @Test
     fun authPlusIdleLockoutWritesField95ThenAcceptsField2Write() {
-        val transport = ScriptedBikeTransport()
+        val transport = ScriptedBikeTransport(softwareVersion = 83, resistanceReply = byteArrayOf(0, 0),
+            qualificationStationary = true)
         transport.locked = true
         transport.identityMode = IdentityMode.Valid
         val session = sessionFor(transport, TestClock(), plan = ColdStartWritePlan.AuthPlusIdleLockout)
@@ -773,6 +774,52 @@ class NativeUsbSessionTest {
         assertEquals(1, idleModeLockoutWriteCount(transport))
         assertEquals(1, field2WriteCount(transport))
         assertFalse(statusLeaksIdentity(session.statusLine()))
+    }
+
+    @Test
+    fun lockoutQualificationRefusesWrongFirmwareMovingLoadedOrAlreadyLockedBike() {
+        val cases = listOf(
+            ScriptedBikeTransport(softwareVersion = 86, resistanceReply = byteArrayOf(0, 0), qualificationStationary = true),
+            ScriptedBikeTransport(softwareVersion = 83, resistanceReply = byteArrayOf(0, 0)),
+            ScriptedBikeTransport(softwareVersion = 83, qualificationStationary = true),
+            ScriptedBikeTransport(softwareVersion = 83, resistanceReply = byteArrayOf(0, 0),
+                qualificationStationary = true).apply { idleLockout = true },
+            ScriptedBikeTransport(softwareVersion = 83, resistanceReply = byteArrayOf(0, 0),
+                qualificationStationary = true).apply { workoutMode = 2 },
+        )
+        for (transport in cases) {
+            transport.identityMode = IdentityMode.Valid
+            val session = sessionFor(transport, TestClock(), plan = ColdStartWritePlan.AuthPlusIdleLockout)
+            try {
+                session.start()
+                waitUntil(session) { !session.usbWorkerAlive() }
+                assertEquals(0, idleModeLockoutWriteCount(transport))
+                assertEquals(0, field2WriteCount(transport))
+                assertFalse(session.snapshot().connected)
+            } finally {
+                session.stop()
+            }
+        }
+    }
+
+    @Test
+    fun lockoutQualificationAcknowledgementWithoutReadbackFailsClosed() {
+        val transport = ScriptedBikeTransport(softwareVersion = 83, resistanceReply = byteArrayOf(0, 0),
+            qualificationStationary = true).apply {
+            identityMode = IdentityMode.Valid
+            lockoutReadbackStuck = true
+        }
+        val session = sessionFor(transport, TestClock(), plan = ColdStartWritePlan.AuthPlusIdleLockout)
+        try {
+            session.start()
+            waitUntil(session) { !session.usbWorkerAlive() }
+            assertEquals(1, idleModeLockoutWriteCount(transport))
+            assertEquals(0, field2WriteCount(transport))
+            assertFalse(session.snapshot().connected)
+            assertTrue(session.statusLine().contains("lockout readback"))
+        } finally {
+            session.stop()
+        }
     }
 
     @Test
@@ -1710,7 +1757,11 @@ private class ScriptedBikeTransport(
     private val onExchange: () -> Unit = {},
     private val softwareVersion: Int = 86,
     private val resistanceReply: ByteArray = byteArrayOf(0x5F, 0x03),
+    private val qualificationStationary: Boolean = false,
 ) : ProbeTransport {
+    @Volatile var idleLockout = false
+    @Volatile var lockoutReadbackStuck = false
+    @Volatile var workoutMode = 1
     private val sentPackets = CopyOnWriteArrayList<ByteArray>()
     val sent: List<ByteArray> get() = sentPackets.toList()
 
@@ -1806,6 +1857,7 @@ private class ScriptedBikeTransport(
                 if (failResistanceWrite) {
                     return TransportResult.Failed(TransportFailureClass.IN_TIMEOUT_OR_FAILURE)
                 }
+                if (writeMaskBytes == 12 && !lockoutReadbackStuck) idleLockout = true
                 return TransportResult.Ok(
                     statusFrame(device, EquipmentCommand.READ_WRITE_DATA.id, EquipmentStatus.DONE.code!!),
                 )
@@ -1813,9 +1865,10 @@ private class ScriptedBikeTransport(
             val fields = readFieldIds(request)
             if (locked) return TransportResult.Ok(statusFrame(device, EquipmentCommand.READ_WRITE_DATA.id, EquipmentStatus.SECURITY_BLOCK.code!!))
             if (fields == listOf(42)) return TransportResult.Ok(rw(byteArrayOf(22)))
-            if (fields == listOf(12)) return TransportResult.Ok(rw(byteArrayOf(1)))
+            if (fields == listOf(12)) return TransportResult.Ok(rw(byteArrayOf(workoutMode.toByte())))
             if (fields == listOf(34) || fields == listOf(35)) return TransportResult.Ok(rw(byteArrayOf(30, 0)))
-            if (fields == listOf(95) || fields == listOf(108)) return TransportResult.Ok(rw(byteArrayOf(1)))
+            if (fields == listOf(95)) return TransportResult.Ok(rw(byteArrayOf(if (idleLockout) 1 else 0)))
+            if (fields == listOf(108)) return TransportResult.Ok(rw(byteArrayOf(1)))
             if (fields == listOf(96)) return TransportResult.Ok(statusFrame(device,
                 EquipmentCommand.READ_WRITE_DATA.id, EquipmentStatus.COMMAND_NOT_SUPPORTED.code!!))
             val isPoll = fields.contains(3) || fields.contains(5) || fields == listOf(2) || fields == listOf(18)
@@ -1827,7 +1880,8 @@ private class ScriptedBikeTransport(
             }
             if (fields.contains(3) && fields.contains(5)) {
                 return when (postUnlockTelemetry) {
-                    PostUnlockTelemetry.Valid -> TransportResult.Ok(rw(byteArrayOf(0x64, 0x00, 0x3C, 0x00)))
+                    PostUnlockTelemetry.Valid -> TransportResult.Ok(rw(if (qualificationStationary) byteArrayOf(0, 0, 0, 0)
+                        else byteArrayOf(0x64, 0x00, 0x3C, 0x00)))
                     PostUnlockTelemetry.WattsSentinel -> TransportResult.Ok(rw(byteArrayOf(0xFF.toByte(), 0xFF.toByte(), 0x3C, 0x00)))
                     PostUnlockTelemetry.RpmSentinel -> TransportResult.Ok(rw(byteArrayOf(0x64, 0x00, 0xFF.toByte(), 0xFF.toByte())))
                     PostUnlockTelemetry.Truncated -> TransportResult.Ok(rw(byteArrayOf(0x64, 0x00)))

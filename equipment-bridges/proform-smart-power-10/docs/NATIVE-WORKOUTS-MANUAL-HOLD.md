@@ -246,3 +246,7 @@ requests are sequential, not simultaneous. An unobserved mode transition
 between samples cannot be ruled out. Record idle/pause timeout values
 as reported, not assumed, and inspect state before/during/after the reset.
 Do not advance to state writes until M.1 evidence is reviewed.
+
+## NW.5C.0-M.2A
+
+See [M.2A controlled comparison](NATIVE-WORKOUTS-M2A.md). Production remains AuthOnly. This comparison is staging-only and does not change resistance hold, timeout settings or workout mode.
