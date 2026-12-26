@@ -32,12 +32,15 @@ tasks.withType<Test>().configureEach {
 }
 
 val catalogSource = rootProject.file("../../../data.json")
+val aerobicSource = rootProject.file("../native-workout-aerobic.json")
 val generatedCatalog = file("src/main/resources/fitbaus/workout/catalog-v1.tsv")
 tasks.named("processResources") {
     inputs.file(catalogSource)
+    inputs.file(aerobicSource)
     inputs.file(generatedCatalog)
     doFirst {
-        val normalized = catalogSource.readText(Charsets.UTF_8).replace("\r\n", "\n")
+        val normalized = catalogSource.readText(Charsets.UTF_8).replace("\r\n", "\n") + "\n" +
+            aerobicSource.readText(Charsets.UTF_8).replace("\r\n", "\n")
         val digest = MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         val header = generatedCatalog.useLines { lines -> lines.first().split('\t') }

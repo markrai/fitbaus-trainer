@@ -183,7 +183,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val name = if (live) session?.frozenPlan?.plan?.name ?: "Freestyle" else selected?.name ?: "Freestyle"
         setText(heading, if (live) "WORKOUTS · $name" else "WORKOUTS")
         setText(timer, if (live) duration(active) else name)
-        val projection = if (live && session != null) WorkoutPhaseProjection.project(session, active) else null
+        val projection = if (live) WorkoutPhaseProjection.project(session, active) else null
         val phaseState = projection?.current
         val cue = ready && sessionStatus == WorkoutStatus.RUNNING && projection != null &&
             runtime?.phaseCue()?.visibleFor(projection.key, now) == true
