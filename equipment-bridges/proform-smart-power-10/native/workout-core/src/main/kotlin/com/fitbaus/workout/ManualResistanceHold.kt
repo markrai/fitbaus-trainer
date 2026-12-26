@@ -3,7 +3,7 @@
 package com.fitbaus.workout
 
 public enum class ManualHoldStatus { OFF, WAITING, LEARNING, HOLDING, SUSPENDED }
-public enum class ManualHoldTrigger { LATCH, ZERO_RESTORE }
+public enum class ManualHoldTrigger { LATCH }
 
 public data class ManualHoldDecision(
     public val generation: Long,
@@ -28,16 +28,14 @@ public class ManualResistanceHold {
     private var status = ManualHoldStatus.OFF
     private var reason: String? = null
     private var target: Int? = null
-    private var baseline: Int? = null
     private var candidate: Int? = null
     private var candidateSince = 0L
     private var candidatePolls = 0
-    private var zeros = 0
-    private var corrections = 0
     private var lastPoll: Long? = null
     private var lastResistancePoll: Long? = null
     private var lastWrite: Long? = null
     private var awaitingSince: Long? = null
+    private var cadenceGapSince: Long? = null
     private var pending: ManualHoldDecision? = null
 
     @Synchronized
@@ -60,22 +58,24 @@ public class ManualResistanceHold {
         if (owner != null) reset(ManualHoldStatus.SUSPENDED, reason)
     }
 
+    private fun clearCandidate() {
+        candidate = null
+        candidateSince = 0
+        candidatePolls = 0
+    }
+
     private fun reset(next: ManualHoldStatus, why: String?) {
         generation += 1
         owner = null
         status = next
         reason = why
         target = null
-        baseline = null
-        candidate = null
-        candidateSince = 0
-        candidatePolls = 0
-        zeros = 0
-        corrections = 0
+        clearCandidate()
         lastPoll = null
         lastResistancePoll = null
         lastWrite = null
         awaitingSince = null
+        cadenceGapSince = null
         pending = null
     }
 
@@ -83,11 +83,11 @@ public class ManualResistanceHold {
     public fun authorized(decision: ManualHoldDecision): Boolean =
         owner == decision.sessionId && generation == decision.generation && pending == decision
 
-    private fun issue(id: String, level: Int, trigger: ManualHoldTrigger, now: Long): ManualHoldDecision {
-        val decision = ManualHoldDecision(generation, id, level, trigger)
+    private fun issue(id: String, level: Int, now: Long): ManualHoldDecision {
+        generation += 1
+        val decision = ManualHoldDecision(generation, id, level, ManualHoldTrigger.LATCH)
         pending = decision
         lastWrite = now
-        if (trigger == ManualHoldTrigger.ZERO_RESTORE) corrections += 1
         return decision
     }
 
@@ -100,10 +100,7 @@ public class ManualResistanceHold {
             return
         }
         target = decision.level
-        baseline = decision.level
-        candidate = null
-        candidatePolls = 0
-        zeros = 0
+        clearCandidate()
         awaitingSince = nowMs
         reason = null
         status = ManualHoldStatus.LEARNING
@@ -113,9 +110,27 @@ public class ManualResistanceHold {
     public fun observe(sessionId: String, ready: Boolean, rpm: Int?, resistancePolled: Boolean,
         observed: Int?, nowMs: Long): ManualHoldDecision? {
         if (owner == null) return null
-        if (owner != sessionId || nowMs < 0) {
-            suspend("Workout changed; re-arm manually")
+        if (owner != sessionId || nowMs < 0 || lastPoll?.let { nowMs < it } == true) {
+            suspend("Workout or clock changed; re-arm manually")
             return null
+        }
+        val gap = cadenceGapSince
+        if (gap != null) {
+            if (!ready || rpm == null || rpm !in 0..250 || nowMs - gap >= 1000L ||
+                lastPoll?.let { nowMs - it > 2500L } == true) {
+                suspend("Cadence did not recover within one second; re-arm manually")
+                return null
+            }
+            lastPoll = nowMs
+            if (rpm < 5 || !resistancePolled) return null
+            if (observed == null || observed !in 0..15) {
+                suspend("Resistance unavailable after cadence interruption")
+                return null
+            }
+            cadenceGapSince = null
+            lastResistancePoll = null
+            status = ManualHoldStatus.WAITING
+            reason = null
         }
         if (status == ManualHoldStatus.WAITING) {
             reason = when {
@@ -127,7 +142,6 @@ public class ManualResistanceHold {
                     return null
                 }
                 else -> {
-                    baseline = observed
                     lastPoll = nowMs
                     lastResistancePoll = nowMs
                     status = ManualHoldStatus.LEARNING
@@ -144,13 +158,25 @@ public class ManualResistanceHold {
         val interruption = when {
             !ready -> "Bike control or telemetry unavailable"
             rpm == null -> "Cadence unavailable"
-            rpm !in 5..250 -> "Bike reported cadence outside 5–250 RPM ($rpm)"
-            lastPoll?.let { nowMs < it || nowMs - it > 2500L } == true -> "Bike polling gap exceeded 2.5 seconds"
+            rpm !in 0..250 -> "Bike reported invalid cadence ($rpm)"
+            lastPoll?.let { nowMs - it > 2500L } == true -> "Bike polling gap exceeded 2.5 seconds"
             lastResistancePoll?.let { nowMs < it || nowMs - it > 2500L } == true -> "Resistance polling gap exceeded 2.5 seconds"
             else -> null
         }
         if (interruption != null) {
             suspend("$interruption; re-arm manually")
+            return null
+        }
+        if (requireNotNull(rpm) < 5) {
+            if (lastWrite != null || pending != null || target != null) {
+                suspend("Bike reported cadence outside 5–250 RPM ($rpm); re-arm manually")
+                return null
+            }
+            clearCandidate()
+            cadenceGapSince = nowMs
+            lastPoll = nowMs
+            status = ManualHoldStatus.WAITING
+            reason = "Cadence interrupted; waiting for fresh pedaling and resistance"
             return null
         }
         lastPoll = nowMs
@@ -163,53 +189,35 @@ public class ManualResistanceHold {
         }
         val awaiting = awaitingSince
         if (awaiting != null) {
+            if (nowMs - awaiting >= 3000L) {
+                suspend("Observed load did not confirm write within three seconds")
+                return null
+            }
             if (observed == target) {
                 awaitingSince = null
                 status = ManualHoldStatus.HOLDING
-                zeros = 0
                 return null
             }
-            if (nowMs - awaiting >= 3000L || observed != 0) {
-                suspend("Observed load did not confirm write")
-            }
-            return null
-        }
-        if (baseline == null) {
-            baseline = observed
+            if (observed != 0) suspend("Observed load did not confirm write")
             return null
         }
         if (observed == 0) {
-            baseline = 0
+            if (target != null || lastWrite != null) {
+                suspend("Resistance reset after latch; select and re-enable hold")
+                return null
+            }
             if (candidate != null) {
-                candidate = null
-                candidatePolls = 0
-                target = null
-                zeros = 0
-                status = ManualHoldStatus.LEARNING
+                clearCandidate()
                 reason = "Resistance returned to zero before latch; select a level again"
-                return null
             }
-            val retained = target ?: return null
-            zeros += 1
-            if (zeros < 2) return null
-            val last = lastWrite ?: return null
-            if (nowMs - last < 5000L) return null
-            if (corrections >= 3) {
-                suspend("Reset recovery limit reached")
-                return null
-            }
-            zeros = 0
-            return issue(sessionId, retained, ManualHoldTrigger.ZERO_RESTORE, nowMs)
-        }
-        zeros = 0
-        if (observed == target) {
-            candidate = null
-            candidatePolls = 0
-            baseline = observed
-            status = ManualHoldStatus.HOLDING
             return null
         }
-        if (candidate == null && observed == baseline) return null
+        if (observed == target) {
+            clearCandidate()
+            status = ManualHoldStatus.HOLDING
+            reason = null
+            return null
+        }
         if (candidate != observed) {
             target = null
             status = ManualHoldStatus.LEARNING
@@ -217,12 +225,11 @@ public class ManualResistanceHold {
             candidateSince = nowMs
             candidatePolls = 1
             reason = null
-            baseline = observed
             return null
         }
         candidatePolls += 1
-        if (candidatePolls < 2 || nowMs - candidateSince < 2000L ||
+        if (candidatePolls < 2 || nowMs - candidateSince < 500L ||
             lastWrite?.let { nowMs - it < 3000L } == true) return null
-        return issue(sessionId, observed, ManualHoldTrigger.LATCH, nowMs)
+        return issue(sessionId, observed, nowMs)
     }
 }

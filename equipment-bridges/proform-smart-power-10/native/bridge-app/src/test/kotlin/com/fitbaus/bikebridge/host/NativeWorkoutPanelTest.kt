@@ -69,6 +69,8 @@ class NativeWorkoutPanelTest {
         assertTrue(runtime.contains("manualHold.authorized(decision)"))
         assertTrue(service.contains("workouts?.externalResistanceRequested()"))
         assertTrue(usb.contains("pendingResistance.compareAndSet(null, local)"))
+        assertTrue(usb.contains("observed == hold.level"))
+        assertTrue(panel.contains("A reset to zero after a latch suspends hold"))
         assertTrue(usb.contains("pending.manualHold?.mayTransmit?.invoke()"))
         assertTrue(panel.contains("Enable resistance hold"))
         assertTrue(panel.contains("Release resistance hold"))

@@ -91,7 +91,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             } else {
                 val id = target.view().session?.id ?: return@setOnClickListener
                 AlertDialog.Builder(activity).setTitle("Hold rider-selected resistance?")
-                    .setMessage("While pedaling, hold may latch the current observed resistance or a new stable selection (levels 1–15). A reset to zero may restore the last retained level. Release hold before intentionally unloading to zero. You can enable before pedaling. After learning begins, stopping, interruption or leaving Dashboard releases hold. HR never controls resistance.")
+                    .setMessage("While pedaling, hold may latch the current observed resistance or a new stable selection (levels 1–15) by writing that same level once. A reset to zero after a latch suspends hold; it is not automatically restored. You can enable before pedaling. Stopping or interruption after a write, or leaving Dashboard, releases hold. HR never controls resistance.")
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton("Enable hold") { _, _ ->
                         if (runtime === target && hostResumed && isShown && !busy) {
@@ -284,7 +284,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             ManualHoldStatus.LEARNING -> holdView.target?.let { "Hold: verifying observed R$it" }
                 ?: holdView.candidate?.let { "Hold: learning R$it" } ?: holdView.reason
                 ?: "Hold: pedal and change resistance with bike keys"
-            ManualHoldStatus.HOLDING -> "Holding rider-selected R${holdView.target}"
+            ManualHoldStatus.HOLDING -> "Latched R${holdView.target} · confirmed by bike"
             ManualHoldStatus.SUSPENDED -> holdView.reason ?: "Hold suspended"
             else -> ""
         }

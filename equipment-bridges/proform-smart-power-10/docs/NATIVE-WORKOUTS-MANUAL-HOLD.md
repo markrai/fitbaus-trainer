@@ -1,5 +1,9 @@
 # NW.5C.0: Native manual resistance retention
 
+**Current policy: single-write latch qualification (NW.5C.0-L).**
+The original policy and earlier corrections are retained below as history.
+The last section supersedes their debounce and zero-recovery rules.
+
 The operator reports that hardware-key changes revert to zero after a few
 seconds, whereas application-originated writes persist. Level 1 feels like
 zero on this bike, but field-2 zero and one remain distinct. The reset's
@@ -137,3 +141,57 @@ substitute last-known RPM, infer active pedaling from watts alone, or
 automatically restore load after reported zero cadence. If the trace
 establishes short dropouts, evaluate a separate no-write suspension
 policy. The stopped-pedaling guard is unchanged.
+
+## NW.5C.0-L: Single-write latch qualification
+
+The operator reports that manually selected resistance resets after
+roughly 30 seconds, but resistance set by the Capacitor cardio controller
+persists. Review of the structured Trainer command path establishes that
+accepted targets are normally deduplicated; structured reconciliation
+also exists on recovery and recommendation changes. It does not prove
+an internal firmware watchdog or require continuous periodic writes.
+The hypothesis is that a single field-2 command for the existing
+rider-selected level makes that level persistent.
+
+After explicit arm, two distinct current nonzero field-2 observations
+spanning at least 500 ms (formerly two seconds) qualify a latch. No
+write unless the fresh observed level is exactly the requested level;
+the USB worker independently enforces that equality and 1–15 bounds.
+The minimum three-second spacing between different latch commands,
+one-in-flight transport, final authorization/decision age check, active
+cadence, storage/session checks, and confirmed readback remain.
+Successful Done alone does not establish physical persistence.
+Readback at or after the three-second deadline is not accepted.
+
+A short numeric low-cadence interruption before the first write only
+discards candidate evidence and waits, without write authority, for
+fresh positive cadence AND current resistance within one second. A
+new nonzero candidate must satisfy the entire new debounce; a zero
+reading never restores the old candidate. Missing/invalid telemetry,
+USB loss, stale gaps, timeout, release or any cadence interruption
+after a write disarms. This is a bounded pre-write waiting period,
+not automatic resumption of a previously latched load.
+
+For this qualification iteration the old automatic zero-restoration
+fallback is intentionally removed from the native path. If a confirmed
+level resets to zero, suspend and report the failure, never command
+the previous level. No periodic keepalive, no HR-driven command, no
+security or idle-lockout write. The existing phone/HTTP path and
+Capacitor implementation are unchanged. The earlier fallback remains
+in git history and may be reconsidered only after physical evidence.
+This deliberate scope makes a successful persistence result attributable
+to the initial latch, rather than a hidden restoration.
+
+Physical acceptance: with no concurrent phone client, enable hold
+during a running Freestyle or structured manual ride, pedal at a
+comfortable cadence, select R4 or R5, and confirm a single LATCH
+decision, accepted write, matching field-2 readback and sustained
+physical resistance for at least 60 seconds. Repeat after a new
+rider-selected level, including a decrease to 1 if comfortable.
+Inspect field 18 independently where fresh. Count field-2 writes and
+verify no repeat command for an unchanged level. If zero returns,
+capture the existing raw trace for five seconds after suspension;
+do not force recovery. A short pre-write cadence interruption is
+qualified only if new observations actually recover; no inferred RPM.
+Record FAIL or PARTIAL if the required physical evidence is missing.
+No physical qualification or firmware conclusion is implied by CI.
