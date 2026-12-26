@@ -14,10 +14,20 @@ class NativeWorkoutCatalogTest {
 
     @Test
     fun onlyExplicitBikeRoutinesAndBothVariants() {
-        assertEquals(listOf("Monday", "Thursday", "Friday:A", "Friday:B", "Sunday"), catalog.plans.map { it.id })
-        assertEquals(listOf(2220, 2100, 2520, 2340, 2160), catalog.plans.map { it.totalSec })
+        assertEquals(listOf("Monday", "Thursday", "Friday:A", "Friday:B", "Sunday", "Tuesday:bike-aerobic-base-v1", "Saturday:bike-aerobic-volume-v1"), catalog.plans.map { it.id })
+        assertEquals(listOf(2220, 2100, 2520, 2340, 2160, 4380, 6300), catalog.plans.map { it.totalSec })
         assertEquals(20 * 60, plan("Thursday").sustainSec)
         assertEquals(30 * 60, plan("Sunday").sustainSec)
+        val base = plan("Tuesday:bike-aerobic-base-v1")
+        val volume = plan("Saturday:bike-aerobic-volume-v1")
+        assertEquals("Aerobic Base", base.name)
+        assertEquals("Long Aerobic Volume", volume.name)
+        assertEquals(60 * 60, base.sustainSec)
+        assertEquals(90 * 60, volume.sustainSec)
+        for (p in listOf(base, volume)) {
+            assertEquals(NativeHeartRateTarget("115–130", 115, 130), p.phaseAt(p.warmSec * 1000L)?.phase?.heartRate)
+            assertEquals(114, p.phaseAt((p.warmSec + p.sustainSec) * 1000L)?.phase?.heartRate?.max)
+        }
     }
 
     @Test

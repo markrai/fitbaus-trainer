@@ -1,4 +1,4 @@
-FITBAUS_NATIVE_CATALOG	1	legacy-hr-target-resolver	1	7902354ba7a810257a93cdaff5b3950bcbf494d0b87707cb50fb4a02c2cceb13
+FITBAUS_NATIVE_CATALOG	1	legacy-hr-target-resolver	1	b584aebd84b1f993b0968ac9968756e061e8d7381c7936fd88ff75fbcdb01e3a
 W	Monday	Monday	-	VO2 Intervals (10×1)	vo2_primer	720	1200	300
 P	warmup	warmup	warmup_easy	-	-	-	-	130–140	130	140
 P	cycle:0:0	work	vo2_short	hard	1	720	780	≥160 (cap 170)	160	170
@@ -65,3 +65,11 @@ W	Sunday	Sunday	-	Recovery Session	recovery	180	1800	180
 P	warmup	warmup	warmup_easy	-	-	-	-	<110	0	109
 P	sustain	recovery	recovery	-	-	-	-	<115	0	114
 P	cooldown	cooldown	cooldown	-	-	-	-	<105	0	104
+W	Tuesday:bike-aerobic-base-v1	Tuesday	bike-aerobic-base-v1	Aerobic Base	aerobic_base	480	3600	300
+P	warmup	warmup	warmup_easy	-	-	-	-	110–120	110	120
+P	sustain	work	aerobic_base	-	-	-	-	115–130	115	130
+P	cooldown	cooldown	cooldown	-	-	-	-	<115	0	114
+W	Saturday:bike-aerobic-volume-v1	Saturday	bike-aerobic-volume-v1	Long Aerobic Volume	aerobic_volume	600	5400	300
+P	warmup	warmup	warmup_easy	-	-	-	-	110–120	110	120
+P	sustain	work	aerobic_base	-	-	-	-	115–130	115	130
+P	cooldown	cooldown	cooldown	-	-	-	-	<115	0	114

@@ -7,12 +7,43 @@ import { transformWorkoutData, getHrTargets } from "../dist/workoutData.js";
 import { resolveWorkoutPrescription } from "../dist/workoutPrescription.js";
 
 export const source = new URL("../data.json", import.meta.url);
+export const aerobicSource = new URL("../equipment-bridges/proform-smart-power-10/native-workout-aerobic.json", import.meta.url);
 export const destination = new URL("../equipment-bridges/proform-smart-power-10/native/workout-core/src/main/resources/fitbaus/workout/catalog-v1.tsv", import.meta.url);
 
-export function generateNativeCatalog(raw) {
+export function nativeCatalogDocument(raw, aerobicRaw) {
+  const document = parseWorkoutTemplateDocument(JSON.parse(raw));
+  const extension = JSON.parse(aerobicRaw);
+  if (extension.schemaVersion !== 1 || !Array.isArray(extension.routines) || extension.routines.length !== 2) {
+    throw new Error("Unsupported native aerobic projection");
+  }
+  const approved = new Map([
+    ["Tuesday", { id: "bike-aerobic-base-v1", intent: "aerobic_base", name: "Aerobic Base" }],
+    ["Saturday", { id: "bike-aerobic-volume-v1", intent: "aerobic_volume", name: "Long Aerobic Volume" }],
+  ]);
+  const seen = new Set();
+  const additions = extension.routines.map(entry => {
+    const expected = approved.get(entry.sourceDay);
+    const matching = document.weekly_plan.filter(day => day.day === entry.sourceDay);
+    const original = matching[0];
+    if (!expected || entry.id !== expected.id || entry.name !== expected.name ||
+        seen.has(entry.sourceDay) || matching.length !== 1 || original.variants ||
+        original.intent !== expected.intent || original.activities.length !== 1 ||
+        original.activities[0] !== "elliptical" || !original.warmup || !original.cooldown ||
+        !original.main_set?.duration_min || original.main_set.intervals ||
+        original.main_set.intensity_id !== "aerobic_base") {
+      throw new Error("Invalid native aerobic projection");
+    }
+    seen.add(entry.sourceDay);
+    return { day: entry.sourceDay, variants: [{ ...original, id: entry.id, type: entry.name, activities: ["bike"] }] };
+  });
+  return { weekly_plan: [...document.weekly_plan, ...additions] };
+}
+
+export function generateNativeCatalog(raw, aerobicRaw = readFileSync(aerobicSource, "utf8")) {
   const normalized = raw.replace(/\r\n/g, "\n");
-  const document = parseWorkoutTemplateDocument(JSON.parse(normalized));
-  const digest = createHash("sha256").update(normalized, "utf8").digest("hex");
+  const normalizedAerobic = aerobicRaw.replace(/\r\n/g, "\n");
+  const document = nativeCatalogDocument(normalized, normalizedAerobic);
+  const digest = createHash("sha256").update(normalized + "\n" + normalizedAerobic, "utf8").digest("hex");
   const rows = [["FITBAUS_NATIVE_CATALOG", 1, "legacy-hr-target-resolver", 1, digest]];
   const ids = new Set();
   for (const day of document.weekly_plan) {

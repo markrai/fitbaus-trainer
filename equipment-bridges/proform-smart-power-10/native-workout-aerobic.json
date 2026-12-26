@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "routines": [
+    {
+      "sourceDay": "Tuesday",
+      "id": "bike-aerobic-base-v1",
+      "name": "Aerobic Base"
+    },
+    {
+      "sourceDay": "Saturday",
+      "id": "bike-aerobic-volume-v1",
+      "name": "Long Aerobic Volume"
+    }
+  ]
+}

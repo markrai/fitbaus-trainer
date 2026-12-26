@@ -8,21 +8,22 @@ manual phase progression and recovery, and handle early cooldown. NW.4C
 addresses reviewed cycling-specific aerobic definitions and cues. No silent
 conversion of elliptical routines.
 
-Canonical source: root data.json. Build with npm run build, then generate
+Canonical sources: root data.json and the native-only native-workout-aerobic.json projection introduced in NW.4C.2. Build with npm run build, then generate
 with npm run generate:native-workout-catalog. The generator calls the actual
 Trainer template parser, transformWorkoutData and resolveWorkoutPrescription
 with explicit per-day/variant selection and fixed resolution instant. The
 checked-in generated TSV is not an independently editable workout definition.
-It records schema 1, legacy-hr-target-resolver version 1 and SHA-256 of the
-UTF-8 source with CRLF normalized to LF. The reference test requires exact
+It records schema 1, legacy-hr-target-resolver version 1 and SHA-256 of the two UTF-8 sources with CRLF normalized to LF and a single LF separator. The reference test requires exact
 regeneration, and the native Gradle processResources task rejects a stale
 source digest even in an offline native build. Source digest alone does not
 prove resolver parity: both CI jobs are required. The generated resource is
 bundled in workout-core; no Android JSON dependency or JS runtime needed.
 
-Five plans: Monday VO2 Intervals (37 min), Thursday Threshold (35 min),
+Original five plans: Monday VO2 Intervals (37 min), Thursday Threshold (35 min),
 Friday:A 4x4 (42 min), Friday:B 8x2 (39 min), Sunday Recovery (36 min).
 Both Friday variants retain distinct IDs and all existing interval phase IDs.
+NW.4C.2 adds Aerobic Base (73 min) and Long Aerobic Volume (105 min), with
+explicit native-only versioned IDs and no Trainer schedule changes.
 The original parent warmup target and timed subsection targets are retained.
 During a subsection the native phase lookup exposes its target/detail with
 the original overall warmup countdown. Boundaries are half-open; terminal

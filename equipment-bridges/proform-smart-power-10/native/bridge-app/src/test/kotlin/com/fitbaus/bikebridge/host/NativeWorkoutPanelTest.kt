@@ -32,6 +32,20 @@ class NativeWorkoutPanelTest {
     }
 
     @Test
+    fun phaseCuesAreServiceOwnedAndDashboardOnly() {
+        val runtime = source("NativeWorkoutRuntime")
+        val panel = source("NativeWorkoutPanel")
+        assertTrue(runtime.contains("WorkoutPhaseCueTracker()"))
+        assertTrue(runtime.contains("cueTracker.update"))
+        assertTrue(panel.contains("WorkoutPhaseProjection.project"))
+        assertTrue(panel.contains("phaseCue()?.visibleFor"))
+        assertTrue(panel.contains("Next:"))
+        assertTrue(panel.contains("progress.progress"))
+        assertFalse(runtime.contains("ToneGenerator"))
+        assertFalse(panel.contains("setResistance("))
+    }
+
+    @Test
     fun workoutSamplesAreSeparateAndMigrationIsAdditive() {
         val store = source("NativeWorkoutDatabase")
         assertTrue(store.contains("\"fitbaus-workouts.db\", null, 3"))
