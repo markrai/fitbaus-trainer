@@ -571,7 +571,7 @@ internal class NativeUsbSession(
             if (hold != null) {
                 val local = PendingResistanceWrite(hold.level, manualHold = hold)
                 val current = snapshot.get()
-                if (resistancePolled && observed != null && observed in 0..15 &&
+                if (resistancePolled && observed != null && observed in 1..15 && observed == hold.level &&
                     rpm != null && rpm in 5..250 && hold.level in 1..15 &&
                     maxLevel != null && hold.level <= maxLevel &&
                     current.connected && current.initialized && current.machine.canSetResistance &&

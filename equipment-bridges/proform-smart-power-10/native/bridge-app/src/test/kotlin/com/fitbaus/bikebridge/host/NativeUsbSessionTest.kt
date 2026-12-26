@@ -411,6 +411,74 @@ class NativeUsbSessionTest {
     }
 
     @Test
+    fun localHoldCannotWriteDifferentLevel() {
+        val transport = ScriptedBikeTransport()
+        val issued = AtomicInteger()
+        val done = CountDownLatch(1)
+        val accepted = AtomicReference<Boolean>()
+        val session = NativeUsbSession(
+            gateway = gatewayFor(transport),
+            requestPermission = { false },
+            sleeper = {},
+            minRequestSpacingMs = 0,
+            reconnectDelayMs = 0,
+            coldStartWritePlan = ColdStartWritePlan.WarmState,
+            workerOwnership = workerOwnership,
+            onManualHoldPoll = { rpm, resistance, polled ->
+                if (polled && resistance == 2 && rpm != null && issued.getAndIncrement() == 0) {
+                    ManualHoldWrite(3, "LATCH", { true }) {
+                        accepted.set(it)
+                        done.countDown()
+                    }
+                } else null
+            },
+        )
+        try {
+            session.start()
+            assertTrue(done.await(2, TimeUnit.SECONDS))
+            assertEquals(false, accepted.get())
+            assertEquals(0, field2WriteCount(transport))
+            assertEquals(null, session.snapshot().requestedResistance)
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun localHoldCannotRestoreFromObservedZero() {
+        val transport = ScriptedBikeTransport(resistanceReply = byteArrayOf(0, 0))
+        val issued = AtomicInteger()
+        val done = CountDownLatch(1)
+        val accepted = AtomicReference<Boolean>()
+        val session = NativeUsbSession(
+            gateway = gatewayFor(transport),
+            requestPermission = { false },
+            sleeper = {},
+            minRequestSpacingMs = 0,
+            reconnectDelayMs = 0,
+            coldStartWritePlan = ColdStartWritePlan.WarmState,
+            workerOwnership = workerOwnership,
+            onManualHoldPoll = { rpm, resistance, polled ->
+                if (polled && resistance == 0 && rpm != null && issued.getAndIncrement() == 0) {
+                    ManualHoldWrite(5, "LATCH", { true }) {
+                        accepted.set(it)
+                        done.countDown()
+                    }
+                } else null
+            },
+        )
+        try {
+            session.start()
+            assertTrue(done.await(2, TimeUnit.SECONDS))
+            assertEquals(false, accepted.get())
+            assertEquals(0, field2WriteCount(transport))
+            assertEquals(null, session.snapshot().requestedResistance)
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
     fun localHoldRechecksAuthorizationImmediatelyBeforeTransport() {
         val transport = ScriptedBikeTransport()
         val issued = AtomicInteger()
@@ -1592,6 +1660,7 @@ private class ScriptedBikeTransport(
     private val failAfterSuccessfulPolls: Int = Int.MAX_VALUE,
     private val onExchange: () -> Unit = {},
     private val softwareVersion: Int = 86,
+    private val resistanceReply: ByteArray = byteArrayOf(0x5F, 0x03),
 ) : ProbeTransport {
     private val sentPackets = CopyOnWriteArrayList<ByteArray>()
     val sent: List<ByteArray> get() = sentPackets.toList()
@@ -1711,7 +1780,7 @@ private class ScriptedBikeTransport(
                     PostUnlockTelemetry.Failed -> TransportResult.Failed(TransportFailureClass.IN_TIMEOUT_OR_FAILURE)
                 }
             }
-            if (fields == listOf(2)) return TransportResult.Ok(rw(byteArrayOf(0x5F, 0x03)))
+            if (fields == listOf(2)) return TransportResult.Ok(rw(resistanceReply))
             if (fields == listOf(18)) return TransportResult.Ok(rw(byteArrayOf(0x98.toByte(), 0x08)))
         }
         return TransportResult.Failed(TransportFailureClass.IN_TIMEOUT_OR_FAILURE)
