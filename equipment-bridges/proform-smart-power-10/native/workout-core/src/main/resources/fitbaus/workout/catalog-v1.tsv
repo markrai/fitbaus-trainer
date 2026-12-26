@@ -1,0 +1,67 @@
+FITBAUS_NATIVE_CATALOG	1	legacy-hr-target-resolver	1	7902354ba7a810257a93cdaff5b3950bcbf494d0b87707cb50fb4a02c2cceb13
+W	Monday	Monday	-	VO2 Intervals (10×1)	vo2_primer	720	1200	300
+P	warmup	warmup	warmup_easy	-	-	-	-	130–140	130	140
+P	cycle:0:0	work	vo2_short	hard	1	720	780	≥160 (cap 170)	160	170
+P	cycle:0:1	recovery	recovery	easy	1	780	840	120–135	120	135
+P	cycle:1:0	work	vo2_short	hard	2	840	900	≥160 (cap 170)	160	170
+P	cycle:1:1	recovery	recovery	easy	2	900	960	120–135	120	135
+P	cycle:2:0	work	vo2_short	hard	3	960	1020	≥160 (cap 170)	160	170
+P	cycle:2:1	recovery	recovery	easy	3	1020	1080	120–135	120	135
+P	cycle:3:0	work	vo2_short	hard	4	1080	1140	≥160 (cap 170)	160	170
+P	cycle:3:1	recovery	recovery	easy	4	1140	1200	120–135	120	135
+P	cycle:4:0	work	vo2_short	hard	5	1200	1260	≥160 (cap 170)	160	170
+P	cycle:4:1	recovery	recovery	easy	5	1260	1320	120–135	120	135
+P	cycle:5:0	work	vo2_short	hard	6	1320	1380	≥160 (cap 170)	160	170
+P	cycle:5:1	recovery	recovery	easy	6	1380	1440	120–135	120	135
+P	cycle:6:0	work	vo2_short	hard	7	1440	1500	≥160 (cap 170)	160	170
+P	cycle:6:1	recovery	recovery	easy	7	1500	1560	120–135	120	135
+P	cycle:7:0	work	vo2_short	hard	8	1560	1620	≥160 (cap 170)	160	170
+P	cycle:7:1	recovery	recovery	easy	8	1620	1680	120–135	120	135
+P	cycle:8:0	work	vo2_short	hard	9	1680	1740	≥160 (cap 170)	160	170
+P	cycle:8:1	recovery	recovery	easy	9	1740	1800	120–135	120	135
+P	cycle:9:0	work	vo2_short	hard	10	1800	1860	≥160 (cap 170)	160	170
+P	cycle:9:1	recovery	recovery	easy	10	1860	1920	120–135	120	135
+P	cooldown	cooldown	cooldown	-	-	-	-	<120	0	119
+W	Thursday	Thursday	-	Threshold	threshold	600	1200	300
+P	warmup	warmup	warmup_easy	-	-	-	-	135–145	135	145
+P	sustain	work	threshold	-	-	-	-	155–162	155	162
+P	cooldown	cooldown	cooldown	-	-	-	-	<120	0	119
+W	Friday:A	Friday	A	4×4 Intervals (Long)	vo2_priority	720	1500	300
+P	warmup	warmup	warmup_easy	-	-	-	-	105 → 150	100	110
+P	warmup	warmup	warmup_easy	Very Easy	-	0	180	105–120	105	120
+P	warmup	warmup	warmup_easy	Easy Steady	-	180	360	120–130	120	130
+P	warmup	warmup	aerobic_base	Moderate Build	-	360	540	130–140	130	140
+P	warmup	warmup	threshold	Controlled Pre-Load	-	540	720	140–150	140	150
+P	sequence:0	work	vo2_long	Interval 1	1	720	960	158–162	158	162
+P	sequence:1	recovery	recovery	Recovery 1	1	960	1140	120–135	120	135
+P	sequence:2	work	vo2_long	Interval 2	2	1140	1380	160–165	160	165
+P	sequence:3	recovery	recovery	Recovery 2	2	1380	1560	120–135	120	135
+P	sequence:4	work	vo2_long	Interval 3	3	1560	1800	165–170	165	170
+P	sequence:5	recovery	recovery	Recovery 3	3	1800	1980	120–135	120	135
+P	sequence:6	work	vo2_long	Interval 4	4	1980	2220	168–172	168	172
+P	cooldown	cooldown	cooldown	-	-	-	-	<115	0	114
+W	Friday:B	Friday	B	8×2 Intervals (Short)	vo2_primer	600	1440	300
+P	warmup	warmup	warmup_easy	-	-	-	-	110 → 145	105	115
+P	warmup	warmup	warmup_easy	Easy Build	-	0	300	110–130	110	130
+P	warmup	warmup	threshold	Moderate Pre-Load	-	300	600	130–145	130	145
+P	cycle:0:0	work	vo2_short	hard	1	600	720	160–170	160	170
+P	cycle:0:1	recovery	recovery	easy	1	720	780	120–135	120	135
+P	cycle:1:0	work	vo2_short	hard	2	780	900	160–170	160	170
+P	cycle:1:1	recovery	recovery	easy	2	900	960	120–135	120	135
+P	cycle:2:0	work	vo2_short	hard	3	960	1080	160–170	160	170
+P	cycle:2:1	recovery	recovery	easy	3	1080	1140	120–135	120	135
+P	cycle:3:0	work	vo2_short	hard	4	1140	1260	160–170	160	170
+P	cycle:3:1	recovery	recovery	easy	4	1260	1320	120–135	120	135
+P	cycle:4:0	work	vo2_short	hard	5	1320	1440	160–170	160	170
+P	cycle:4:1	recovery	recovery	easy	5	1440	1500	120–135	120	135
+P	cycle:5:0	work	vo2_short	hard	6	1500	1620	160–170	160	170
+P	cycle:5:1	recovery	recovery	easy	6	1620	1680	120–135	120	135
+P	cycle:6:0	work	vo2_short	hard	7	1680	1800	160–170	160	170
+P	cycle:6:1	recovery	recovery	easy	7	1800	1860	120–135	120	135
+P	cycle:7:0	work	vo2_short	hard	8	1860	1980	160–170	160	170
+P	cycle:7:1	recovery	recovery	easy	8	1980	2040	120–135	120	135
+P	cooldown	cooldown	cooldown	-	-	-	-	<115	0	114
+W	Sunday	Sunday	-	Recovery Session	recovery	180	1800	180
+P	warmup	warmup	warmup_easy	-	-	-	-	<110	0	109
+P	sustain	recovery	recovery	-	-	-	-	<115	0	114
+P	cooldown	cooldown	cooldown	-	-	-	-	<105	0	104
