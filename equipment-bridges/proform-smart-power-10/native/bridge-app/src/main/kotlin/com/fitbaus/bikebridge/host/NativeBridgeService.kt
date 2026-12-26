@@ -30,8 +30,8 @@ class NativeBridgeService : Service() {
     private var http: NativeHttpServer? = null
     private var usb: NativeUsbSession? = null
     private var coreRetention: ConsoleCoreRetentionWorker? = null
-    private var workouts: NativeWorkoutRuntime? = null
-    private var chestStrap: NativeChestStrap? = null
+    @Volatile private var workouts: NativeWorkoutRuntime? = null
+    @Volatile private var chestStrap: NativeChestStrap? = null
     private var receiverRegistered = false
     private val permissionLatch = AtomicReference<CountDownLatch?>(null)
     private val permissionGranted = AtomicBoolean(false)
@@ -79,6 +79,10 @@ class NativeBridgeService : Service() {
             onCyclingReading = { rpm, watts ->
                 if (rpm == null) analytics.breakContinuity()
                 else analytics.observe(rpm, watts, System.nanoTime() / 1_000_000L, System.currentTimeMillis())
+                if (rpm == null && watts == null) workouts?.clearBike()
+            },
+            onWorkoutReading = { rpm, watts, resistance, resistancePolled ->
+                workouts?.observeBike(rpm, watts, resistance, resistancePolled)
             },
         )
         usb = session
@@ -91,7 +95,7 @@ class NativeBridgeService : Service() {
         )
         startHttpAndUsb()
         coreRetention = ConsoleCoreRetentionWorker.start(this)
-        workouts = NativeWorkoutRuntime(this)
+        workouts = NativeWorkoutRuntime(this, readHeartRate = { chestStrap?.reading() })
         chestStrap = NativeChestStrap.create(this)
     }
 

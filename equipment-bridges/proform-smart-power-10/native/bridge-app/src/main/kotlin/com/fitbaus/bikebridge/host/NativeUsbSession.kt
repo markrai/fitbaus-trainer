@@ -99,6 +99,7 @@ internal class NativeUsbSession(
     private val resistanceTransmitWaitMs: Long = HostConstants.RESISTANCE_TRANSMIT_WAIT_MS,
     private val onCyclingReading: (Int?, Int?) -> Unit = { _, _ -> },
     private val workerOwnership: NativeUsbWorkerOwnership = NativeUsbWorkerOwnership.process,
+    private val onWorkoutReading: (Int?, Int?, Int?, Boolean) -> Unit = { _, _, _, _ -> },
 ) {
     private val running = AtomicBoolean(false)
     private val snapshot = AtomicReference(BridgeHttpJson.emptySnapshot(nowIso()))
@@ -546,6 +547,9 @@ internal class NativeUsbSession(
             val watts = (poll.readings[BikeField.WATTS] as? FieldValue.Number)?.value
                 ?.takeIf { it in 0L..65_535L }?.toInt()
             onCyclingReading(rpm, watts)
+            val resistancePolled = BikeField.RESISTANCE in fields
+            val observed = if (resistancePolled) snapshot.get().resistance.takeIf { it.current }?.value else null
+            onWorkoutReading(rpm, watts, observed, resistancePolled)
             cycle += 1
         }
         if (!running.get()) return SessionOutcome.Stopped

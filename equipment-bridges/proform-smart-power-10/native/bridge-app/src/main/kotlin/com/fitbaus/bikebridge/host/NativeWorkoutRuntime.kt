@@ -6,17 +6,34 @@ import android.content.Context
 import android.os.StatFs
 import android.os.SystemClock
 import android.util.Log
+import com.fitbaus.workout.NativeHeartRateObservation
 import com.fitbaus.workout.WorkoutClock
+import com.fitbaus.workout.WorkoutHistoryEntry
+import com.fitbaus.workout.WorkoutMetric
+import com.fitbaus.workout.WorkoutMetricReading
 import com.fitbaus.workout.WorkoutCoordinator
 import com.fitbaus.workout.WorkoutResult
 import com.fitbaus.workout.WorkoutStatus
 import com.fitbaus.workout.WorkoutView
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
-internal class NativeWorkoutRuntime(context: Context) : AutoCloseable {
+internal class NativeWorkoutRuntime(
+    context: Context,
+    private val readHeartRate: () -> NativeHeartRateObservation? = { null },
+) : AutoCloseable {
+    private val epoch = UUID.randomUUID().toString()
+    private val sequence = AtomicLong()
+    private data class BikeReadings(
+        val rpm: WorkoutMetricReading?,
+        val watts: WorkoutMetricReading?,
+        val resistance: WorkoutMetricReading?,
+    )
+    private val bike = AtomicReference(BikeReadings(null, null, null))
     private val database = NativeWorkoutDatabase(context)
     private val coordinator = WorkoutCoordinator(database,
         newId = { UUID.randomUUID().toString() },
@@ -26,6 +43,7 @@ internal class NativeWorkoutRuntime(context: Context) : AutoCloseable {
     @Volatile private var closed = false
     @Volatile private var latest = WorkoutView(null, false, false)
     private var checkpoint: ScheduledFuture<*>? = null
+    private var sampling: ScheduledFuture<*>? = null
 
     init {
         restore()
@@ -33,7 +51,38 @@ internal class NativeWorkoutRuntime(context: Context) : AutoCloseable {
 
     fun view(): WorkoutView = latest
 
-    fun restore(onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { this.restore() }
+    fun observeBike(rpm: Int?, watts: Int?, resistance: Int?, resistancePolled: Boolean) {
+        if (closed || latest.session?.status != WorkoutStatus.RUNNING || !latest.ready) return
+        val now = SystemClock.elapsedRealtime()
+        val id = "$epoch-${sequence.incrementAndGet()}"
+        val old = bike.get()
+        bike.set(BikeReadings(rpm?.let { WorkoutMetricReading(it, id, now) },
+            watts?.let { WorkoutMetricReading(it, id, now) },
+            if (resistancePolled) resistance?.let { WorkoutMetricReading(it, id, now) } else old.resistance))
+    }
+
+    fun clearBike() {
+        bike.set(BikeReadings(null, null, null))
+    }
+
+    fun history(offset: Int, onResult: (Result<List<WorkoutHistoryEntry>>) -> Unit) {
+        if (closed) {
+            onResult(Result.failure(IllegalStateException("Workout runtime closed")))
+            return
+        }
+        worker.execute {
+            val result = runCatching {
+                check(!closed)
+                database.history(offset)
+            }
+            try { onResult(result) } catch (_: Exception) { Log.w(TAG, "History callback failed") }
+        }
+    }
+
+    fun restore(onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) {
+        if (!view().ready) database.clearPending()
+        this.restore()
+    }
 
     fun start(onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { this.start() }
 
@@ -48,16 +97,36 @@ internal class NativeWorkoutRuntime(context: Context) : AutoCloseable {
     fun discard(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { this.discard(id) }
 
     private fun submit(onResult: (WorkoutResult) -> Unit = {}, action: WorkoutCoordinator.() -> WorkoutResult) {
-        if (closed) return
+        if (closed) {
+            onResult(WorkoutResult.STORAGE_FAILED)
+            return
+        }
         worker.execute {
-            if (closed) return@execute
+            if (closed) {
+                onResult(WorkoutResult.STORAGE_FAILED)
+                return@execute
+            }
+            collect()
             val result = coordinator.action()
             publish()
-            if (!closed) {
-                try { onResult(result) } catch (_: Exception) {
-                    Log.w(TAG, "Workout callback failed")
-                }
+            try { onResult(result) } catch (_: Exception) {
+                Log.w(TAG, "Workout callback failed")
             }
+        }
+    }
+
+    private fun collect() {
+        val view = coordinator.view()
+        val session = view.session ?: return
+        if (!view.ready || session.status != WorkoutStatus.RUNNING) return
+        val now = SystemClock.elapsedRealtime()
+        val observations = bike.get()
+        observations.rpm?.let { database.observe(session, WorkoutMetric.RPM, it, now) }
+        observations.watts?.let { database.observe(session, WorkoutMetric.WATTS, it, now) }
+        observations.resistance?.let { database.observe(session, WorkoutMetric.RESISTANCE, it, now) }
+        readHeartRate()?.let {
+            database.observe(session, WorkoutMetric.HR,
+                WorkoutMetricReading(it.bpm, it.sourceSampleId, it.receivedElapsedMs), now)
         }
     }
 
@@ -66,6 +135,14 @@ internal class NativeWorkoutRuntime(context: Context) : AutoCloseable {
         latest = coordinator.view()
         if (latest.storageError && !previous.storageError) Log.e(TAG, "Workout persistence unavailable; restore required")
         val session = latest.session
+        val recording = !closed && latest.ready && session?.status == WorkoutStatus.RUNNING
+        if (!recording) {
+            sampling?.cancel(false)
+            sampling = null
+            clearBike()
+        } else if (sampling == null) {
+            sampling = worker.scheduleWithFixedDelay({ if (!closed) collect() }, 0L, 500L, TimeUnit.MILLISECONDS)
+        }
         val needsCheckpoint = !closed && latest.ready && session != null &&
             session.status in setOf(WorkoutStatus.RUNNING, WorkoutStatus.PAUSED)
         if (!needsCheckpoint || previous.session?.id != session?.id) {
@@ -77,6 +154,7 @@ internal class NativeWorkoutRuntime(context: Context) : AutoCloseable {
             checkpoint = worker.schedule({
                 checkpoint = null
                 if (!closed) {
+                    collect()
                     coordinator.checkpoint(id)
                     publish()
                 }
@@ -88,11 +166,14 @@ internal class NativeWorkoutRuntime(context: Context) : AutoCloseable {
         if (closed) return
         closed = true
         worker.execute {
+            sampling?.cancel(false)
+            sampling = null
             checkpoint?.cancel(false)
             checkpoint = null
             val session = coordinator.view().session
             if (session != null && !coordinator.view().storageError &&
                 session.status in setOf(WorkoutStatus.RUNNING, WorkoutStatus.PAUSED)) {
+                collect()
                 coordinator.checkpoint(session.id)
             }
             database.close()
