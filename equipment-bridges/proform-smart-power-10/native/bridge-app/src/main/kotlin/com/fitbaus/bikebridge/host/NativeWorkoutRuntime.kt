@@ -7,6 +7,9 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.util.Log
 import com.fitbaus.workout.NativeHeartRateObservation
+import com.fitbaus.workout.NativeWorkoutCatalog
+import com.fitbaus.workout.NativeWorkoutPlan
+import com.fitbaus.workout.FrozenWorkoutPlan
 import com.fitbaus.workout.WorkoutClock
 import com.fitbaus.workout.WorkoutHistoryEntry
 import com.fitbaus.workout.WorkoutMetric
@@ -44,8 +47,15 @@ internal class NativeWorkoutRuntime(
     @Volatile private var latest = WorkoutView(null, false, false)
     private var checkpoint: ScheduledFuture<*>? = null
     private var sampling: ScheduledFuture<*>? = null
+    @Volatile private var catalog: NativeWorkoutCatalog? = null
 
     init {
+        worker.execute {
+            if (!closed) catalog = runCatching { NativeWorkoutCatalog.loadBundled() }.getOrElse {
+                Log.e(TAG, "Structured workout catalog unavailable", it)
+                null
+            }
+        }
         restore()
     }
 
@@ -84,7 +94,18 @@ internal class NativeWorkoutRuntime(
         this.restore()
     }
 
+    fun plans(): List<NativeWorkoutPlan> = catalog?.plans.orEmpty()
+
     fun start(onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { this.start() }
+
+    fun startStructured(id: String, onResult: (WorkoutResult) -> Unit) = submit(onResult) {
+        val plan: FrozenWorkoutPlan = catalog?.let { available ->
+            if (available.plans.none { it.id == id }) null else available.freeze(id)
+        } ?: return@submit WorkoutResult.REJECTED
+        this.start(plan)
+    }
+
+    fun earlyCooldown(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { this.earlyCooldown(id) }
 
     fun pause(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { this.pause(id) }
 
@@ -141,7 +162,16 @@ internal class NativeWorkoutRuntime(
             sampling = null
             clearBike()
         } else if (sampling == null) {
-            sampling = worker.scheduleWithFixedDelay({ if (!closed) collect() }, 0L, 500L, TimeUnit.MILLISECONDS)
+            sampling = worker.scheduleWithFixedDelay({
+                if (!closed) {
+                    collect()
+                    val current = coordinator.view().session
+                    if (current?.plannedEndMs != null && current.status == WorkoutStatus.RUNNING) {
+                        val result = coordinator.completeIfDue(current.id)
+                        if (result != WorkoutResult.NO_OP) publish()
+                    }
+                }
+            }, 0L, 500L, TimeUnit.MILLISECONDS)
         }
         val needsCheckpoint = !closed && latest.ready && session != null &&
             session.status in setOf(WorkoutStatus.RUNNING, WorkoutStatus.PAUSED)

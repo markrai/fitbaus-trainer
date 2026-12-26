@@ -128,6 +128,22 @@ public class NativeWorkoutCatalog private constructor(
 ) {
     public val plans: List<NativeWorkoutPlan> = java.util.Collections.unmodifiableList(plans.toList())
 
+    public fun freeze(id: String): FrozenWorkoutPlan {
+        val plan = plans.single { it.id == id }
+        val rows = mutableListOf<List<Any>>(
+            listOf("FITBAUS_NATIVE_CATALOG", SCHEMA_VERSION, RESOLVER_ID, RESOLVER_VERSION, sourceSha256),
+            listOf("W", plan.id, plan.day, plan.variant ?: "-", plan.name, plan.intent,
+                plan.warmSec, plan.sustainSec, plan.coolSec),
+        )
+        for (phase in plan.phases) {
+            rows.add(listOf("P", phase.phaseId, phase.kind.name.lowercase(java.util.Locale.ROOT),
+                phase.intensityId, phase.detailName ?: "-", phase.intervalIndex ?: "-",
+                phase.activeStartSec ?: "-", phase.activeEndSec ?: "-", phase.heartRate.display,
+                phase.heartRate.min, phase.heartRate.max))
+        }
+        return FrozenWorkoutPlan(rows.joinToString("\n", postfix = "\n") { it.joinToString("\t") })
+    }
+
     public companion object {
         public const val SCHEMA_VERSION: Int = 1
         public const val RESOLVER_ID: String = "legacy-hr-target-resolver"

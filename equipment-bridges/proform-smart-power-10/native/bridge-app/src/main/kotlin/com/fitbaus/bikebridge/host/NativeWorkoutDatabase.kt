@@ -8,6 +8,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.fitbaus.workout.FinishReason
+import com.fitbaus.workout.FrozenWorkoutPlan
 import com.fitbaus.workout.WorkoutEvidenceBuffer
 import com.fitbaus.workout.WorkoutHistoryEntry
 import com.fitbaus.workout.WorkoutMetric
@@ -20,7 +21,7 @@ import com.fitbaus.workout.WorkoutSummary
 import java.util.UUID
 
 internal class NativeWorkoutDatabase(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "fitbaus-workouts.db", null, 2), WorkoutRepository {
+    SQLiteOpenHelper(context.applicationContext, "fitbaus-workouts.db", null, 3), WorkoutRepository {
     private val evidence = WorkoutEvidenceBuffer()
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -39,6 +40,12 @@ internal class NativeWorkoutDatabase(context: Context) :
             "unknown_gap INTEGER NOT NULL, finish_reason TEXT NOT NULL)")
         db.execSQL("CREATE INDEX workout_summary_started ON workout_summary(athlete_id, started_ms)")
         createEvidence(db)
+        addStructuredColumns(db)
+    }
+
+    private fun addStructuredColumns(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE workout_session ADD COLUMN frozen_plan TEXT")
+        db.execSQL("ALTER TABLE workout_session ADD COLUMN early_cooldown_ms INTEGER")
     }
 
     private fun createEvidence(db: SQLiteDatabase) {
@@ -50,8 +57,9 @@ internal class NativeWorkoutDatabase(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion == 1 && newVersion == 2) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
-        createEvidence(db)
+        check(oldVersion in 1..2 && newVersion == 3) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
+        if (oldVersion == 1) createEvidence(db)
+        addStructuredColumns(db)
     }
 
     fun clearPending() = evidence.clear()
@@ -63,14 +71,19 @@ internal class NativeWorkoutDatabase(context: Context) :
     fun history(offset: Int): List<WorkoutHistoryEntry> {
         require(offset >= 0)
         val db = readableDatabase
-        val summaries = db.rawQuery("SELECT session_id, athlete_id, started_ms, ended_ms, active_ms, paused_ms, " +
-            "unknown_gap, finish_reason, schema_version FROM workout_summary ORDER BY started_ms DESC, session_id DESC LIMIT 20 OFFSET ?",
+        val summaries = db.rawQuery("SELECT s.session_id, s.athlete_id, s.started_ms, s.ended_ms, s.active_ms, s.paused_ms, " +
+            "s.unknown_gap, s.finish_reason, s.schema_version, w.frozen_plan, w.early_cooldown_ms FROM workout_summary s " +
+            "JOIN workout_session w ON w.id=s.session_id ORDER BY s.started_ms DESC, s.session_id DESC LIMIT 20 OFFSET ?",
             arrayOf(offset.toString())).use { c ->
             buildList {
                 while (c.moveToNext()) {
-                    check(c.getInt(8) == WorkoutSummary.SCHEMA_VERSION)
+                    val version = c.getInt(8)
+                    check(version == 1 || version == WorkoutSummary.SCHEMA_VERSION)
+                    val plan = if (c.isNull(9)) null else FrozenWorkoutPlan(c.getString(9))
+                    val early = if (c.isNull(10)) null else c.getLong(10)
+                    check(version != 1 || (plan == null && early == null))
                     add(WorkoutSummary(c.getString(0), c.getString(1), c.getLong(2), c.getLong(3), c.getLong(4),
-                        c.getLong(5), c.getInt(6) != 0, FinishReason.valueOf(c.getString(7))))
+                        c.getLong(5), c.getInt(6) != 0, FinishReason.valueOf(c.getString(7)), plan, early))
                 }
             }
         }
@@ -111,7 +124,7 @@ internal class NativeWorkoutDatabase(context: Context) :
 
     private fun readCurrent(db: SQLiteDatabase): WorkoutSession? =
         db.rawQuery("SELECT id, athlete_id, revision, status, started_ms, checkpoint_ms, active_ms, paused_ms, " +
-            "segment_ms, unknown_gap, ended_ms, finish_reason FROM workout_session WHERE slot=1", null).use {
+            "segment_ms, unknown_gap, ended_ms, finish_reason, frozen_plan, early_cooldown_ms FROM workout_session WHERE slot=1", null).use {
             if (!it.moveToFirst()) null else readSession(it)
         }
 
@@ -122,6 +135,8 @@ internal class NativeWorkoutDatabase(context: Context) :
         segmentElapsedMs = if (c.isNull(8)) null else c.getLong(8), unknownGap = c.getInt(9) != 0,
         endedWallMs = if (c.isNull(10)) null else c.getLong(10),
         finishReason = if (c.isNull(11)) null else FinishReason.valueOf(c.getString(11)),
+        frozenPlan = if (c.isNull(12)) null else FrozenWorkoutPlan(c.getString(12)),
+        earlyCooldownMs = if (c.isNull(13)) null else c.getLong(13),
     )
 
     override fun commit(expected: WorkoutSession?, next: WorkoutSession, summary: WorkoutSummary?) {
@@ -140,7 +155,9 @@ internal class NativeWorkoutDatabase(context: Context) :
                 db.insertOrThrow("workout_session", null, values(next))
             } else {
                 check(!expected.terminal && next.athleteId == expected.athleteId &&
-                    next.startedWallMs == expected.startedWallMs && next.revision == expected.revision + 1)
+                    next.startedWallMs == expected.startedWallMs && next.revision == expected.revision + 1 &&
+                    next.frozenPlan == expected.frozenPlan &&
+                    (expected.earlyCooldownMs == null || next.earlyCooldownMs == expected.earlyCooldownMs))
                 check(db.update("workout_session", values(next), "id=? AND slot=1 AND revision=?",
                     arrayOf(next.id, expected.revision.toString())) == 1)
             }
@@ -194,5 +211,7 @@ internal class NativeWorkoutDatabase(context: Context) :
         put("unknown_gap", if (session.unknownGap) 1 else 0)
         if (session.endedWallMs == null) putNull("ended_ms") else put("ended_ms", session.endedWallMs)
         if (session.finishReason == null) putNull("finish_reason") else put("finish_reason", session.finishReason?.name)
+        put("frozen_plan", session.frozenPlan?.payload)
+        if (session.earlyCooldownMs == null) putNull("early_cooldown_ms") else put("early_cooldown_ms", session.earlyCooldownMs)
     }
 }

@@ -15,6 +15,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.fitbaus.workout.WorkoutHistoryEntry
+import com.fitbaus.workout.FinishReason
+import com.fitbaus.workout.NativePhaseKind
 import com.fitbaus.workout.WorkoutMetric
 import com.fitbaus.workout.WorkoutResult
 import com.fitbaus.workout.WorkoutStatus
@@ -31,6 +33,11 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val secondary = Button(activity)
     private val discard = Button(activity)
     private val history = Button(activity)
+    private val choose = Button(activity)
+    private val cooldown = Button(activity)
+    private val phase = label("", 16f, Color.rgb(250, 204, 21))
+    private var selectedPlanId: String? = null
+    private var selectionDialog: AlertDialog? = null
     private var runtime: NativeWorkoutRuntime? = null
     private var busy = false
     private var request = 0L
@@ -49,13 +56,22 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         timer.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
         addView(timer)
         addView(status)
+        addView(phase)
         addView(message)
         val row = LinearLayout(activity)
         row.orientation = HORIZONTAL
-        for (button in listOf(primary, secondary, discard, history)) {
+        for (button in listOf(choose, primary, secondary, cooldown, discard, history)) {
             row.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         addView(row)
+        choose.text = "Choose workout"
+        choose.setOnClickListener { chooseWorkout() }
+        cooldown.text = "Cool down"
+        cooldown.setOnClickListener {
+            val target = runtime ?: return@setOnClickListener
+            val session = target.view().session ?: return@setOnClickListener
+            runAction(target) { target.earlyCooldown(session.id, it) }
+        }
         history.text = "History"
         history.setOnClickListener { showHistory(0) }
         primary.setOnClickListener {
@@ -65,7 +81,11 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             when {
                 !view.ready && view.storageError -> runAction(target) { target.restore(it) }
                 !view.ready -> Unit
-                session == null || session.terminal -> runAction(target) { target.start(it) }
+                session == null || session.terminal -> {
+                    val id = selectedPlanId
+                    if (id == null) runAction(target) { target.start(it) }
+                    else runAction(target) { target.startStructured(id, it) }
+                }
                 session.status == WorkoutStatus.RUNNING -> runAction(target) { target.pause(session.id, it) }
                 session.status == WorkoutStatus.PAUSED || session.status == WorkoutStatus.INTERRUPTED ->
                     runAction(target) { target.resume(session.id, it) }
@@ -101,6 +121,30 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         historyBusy = false
         historyDialog?.dismiss()
         historyDialog = null
+        selectionDialog?.dismiss()
+        selectionDialog = null
+    }
+
+    private fun chooseWorkout() {
+        val target = runtime ?: return
+        if (busy || selectionDialog != null || !target.view().ready || target.view().session?.terminal == false) return
+        val plans = target.plans()
+        val names = listOf("Freestyle · open-ended") + plans.map { it.name + " · " + it.totalSec / 60 + " min" }
+        val dialog = AlertDialog.Builder(activity).setTitle("Choose workout")
+            .setItems(names.toTypedArray()) { _, index ->
+                if (runtime === target && hostResumed && target.view().session?.terminal != false) {
+                    selectedPlanId = if (index == 0) null else plans[index - 1].id
+                    outcome = ""
+                    bind(target)
+                }
+            }.setNegativeButton(android.R.string.cancel, null).create()
+        selectionDialog = dialog
+        dialog.setOnDismissListener {
+            if (selectionDialog === dialog) selectionDialog = null
+            bind(runtime)
+        }
+        dialog.show()
+        bind(target)
     }
 
     fun bind(nextRuntime: NativeWorkoutRuntime?) {
@@ -111,6 +155,9 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             historyBusy = false
             historyDialog?.dismiss()
             historyDialog = null
+            selectionDialog?.dismiss()
+            selectionDialog = null
+            selectedPlanId = null
             busy = false
             outcome = ""
         }
@@ -119,12 +166,29 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val ready = view?.ready == true
         val live = session != null && !session.terminal
         val sessionStatus = session?.status
-        val active = if (session == null) 0L else {
-            val anchor = session.segmentElapsedMs
-            session.activeMs + if (ready && session.status == WorkoutStatus.RUNNING && anchor != null)
-                (SystemClock.elapsedRealtime() - anchor).coerceAtLeast(0L) else 0L
-        }
-        setText(timer, if (live) duration(active) else "Freestyle")
+        val active = if (ready) session?.activeAt(SystemClock.elapsedRealtime()) ?: 0L else session?.activeMs ?: 0L
+        val selected = runtime?.plans()?.firstOrNull { it.id == selectedPlanId }
+        if (selected == null) selectedPlanId = null
+        val name = if (live) session?.frozenPlan?.plan?.name ?: "Freestyle" else selected?.name ?: "Freestyle"
+        setText(heading, if (live) "WORKOUTS · $name" else "WORKOUTS")
+        setText(timer, if (live) duration(active) else name)
+        val phaseState = if (live) session?.phaseAt(active) else null
+        val phaseText = if (phaseState != null) {
+            val p = phaseState.phase
+            val phaseName = when (p.kind) {
+                NativePhaseKind.WARMUP -> "Warm-up"
+                NativePhaseKind.WORK -> "Work"
+                NativePhaseKind.RECOVERY -> "Recovery"
+                NativePhaseKind.COOLDOWN -> "Cool-down"
+            }
+            val detail = p.detailName?.let { " · $it" }.orEmpty()
+            val remaining = duration(((phaseState.remainingMs + 999L) / 1000L) * 1000L)
+            "$phaseName$detail  |  $remaining left  |  HR ${p.heartRate.display} BPM"
+        } else if (!live && selected != null) {
+            "${selected.totalSec / 60} min · fixed legacy HR targets · manual resistance"
+        } else if (!live && ready && runtime?.plans().isNullOrEmpty()) "Structured workouts unavailable" else ""
+        setText(phase, phaseText)
+        phase.visibility = if (phaseText.isEmpty()) View.GONE else View.VISIBLE
         setText(status, when {
             view == null -> "Workout service unavailable"
             view.storageError -> "Workout storage unavailable. Recover the last saved checkpoint."
@@ -149,6 +213,12 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val canFinish = ready && live && sessionStatus in setOf(WorkoutStatus.RUNNING, WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED)
         secondary.visibility = if (canFinish) View.VISIBLE else View.GONE
         secondary.isEnabled = !busy && canFinish
+        val canCool = ready && live && phaseState != null && phaseState.phase.kind != NativePhaseKind.COOLDOWN &&
+            (sessionStatus == WorkoutStatus.RUNNING || sessionStatus == WorkoutStatus.PAUSED)
+        cooldown.visibility = if (canCool) View.VISIBLE else View.GONE
+        cooldown.isEnabled = !busy && canCool
+        choose.visibility = if (live) View.GONE else View.VISIBLE
+        choose.isEnabled = ready && !busy && selectionDialog == null && runtime?.plans()?.isNotEmpty() == true
         setText(discard, "Discard")
         discard.visibility = if (ready && live) View.VISIBLE else View.GONE
         discard.isEnabled = !busy && ready && live
@@ -202,7 +272,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                 }
                 if (entries.isEmpty()) body.addView(label("No workouts on this page", 15f, Color.WHITE))
                 for (entry in entries) {
-                    val title = label("Freestyle  ·  " + DateFormat.getDateTimeInstance().format(Date(entry.summary.startedWallMs)), 15f, Color.WHITE)
+                    val title = label((entry.summary.frozenPlan?.plan?.name ?: "Freestyle") + "  ·  " +
+                        DateFormat.getDateTimeInstance().format(Date(entry.summary.startedWallMs)), 15f, Color.WHITE)
                     title.setTypeface(Typeface.DEFAULT_BOLD, Typeface.BOLD)
                     body.addView(title)
                     val detail = label(describe(entry), 14f, Color.LTGRAY)
@@ -229,6 +300,13 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private fun describe(entry: WorkoutHistoryEntry): String {
         val s = entry.summary
         val lines = mutableListOf("Active ${duration(s.activeMs)}  |  Paused ${duration(s.pausedMs)}")
+        if (s.frozenPlan != null) {
+            lines.add(when (s.finishReason) {
+                FinishReason.PLAN_COMPLETED -> "Planned workout completed"
+                FinishReason.EARLY_COOLDOWN_COMPLETED -> "Completed with early cooldown"
+                FinishReason.USER_FINISHED, FinishReason.INTERRUPTED_FINISHED -> "Finished early"
+            })
+        }
         if (s.unknownGap) lines.add("Interrupted: unobserved downtime excluded")
         for ((metric, name) in listOf(WorkoutMetric.HR to "HR (BPM)", WorkoutMetric.RPM to "Cadence (RPM)",
             WorkoutMetric.WATTS to "Power (W)", WorkoutMetric.RESISTANCE to "Observed resistance")) {

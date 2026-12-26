@@ -44,12 +44,12 @@ public class WorkoutCoordinator(
         }
     }
 
-    public fun start(): WorkoutResult {
+    public fun start(plan: FrozenWorkoutPlan? = null): WorkoutResult {
         if (!ready()) return WorkoutResult.STORAGE_FAILED
         if (session?.terminal == false) return WorkoutResult.REJECTED
         return guarded {
             if (!hasCapacity()) return@guarded WorkoutResult.REJECTED
-            persist(WorkoutTransitions.start(newId(), repository.athleteId(), clock()))
+            persist(WorkoutTransitions.start(newId(), repository.athleteId(), clock(), plan))
         }
     }
 
@@ -63,6 +63,25 @@ public class WorkoutCoordinator(
 
     public fun resume(id: String): WorkoutResult = change(id, setOf(WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED)) {
         WorkoutTransitions.resume(it, clock())
+    }
+
+    public fun completeIfDue(id: String): WorkoutResult = transitionIfPresent(id) {
+        WorkoutTransitions.completeIfDue(it, clock())
+    }
+
+    public fun earlyCooldown(id: String): WorkoutResult = transitionIfPresent(id) {
+        WorkoutTransitions.earlyCooldown(it, clock())
+    }
+
+    private fun transitionIfPresent(id: String, transition: (WorkoutSession) -> WorkoutSession?): WorkoutResult {
+        if (!ready()) return WorkoutResult.STORAGE_FAILED
+        val current = session ?: return WorkoutResult.REJECTED
+        if (current.id != id) return WorkoutResult.REJECTED
+        val result = guarded {
+            val next = transition(current) ?: return@guarded WorkoutResult.NO_OP
+            persist(next)
+        }
+        return finalizeIfNeeded(id, result)
     }
 
     public fun discard(id: String): WorkoutResult = change(id, setOf(WorkoutStatus.RUNNING, WorkoutStatus.PAUSED,
@@ -112,8 +131,11 @@ public class WorkoutCoordinator(
         if (!ready()) return WorkoutResult.STORAGE_FAILED
         val current = session ?: return WorkoutResult.REJECTED
         if (current.id != id || current.status !in allowed) return WorkoutResult.REJECTED
-        return guarded { persist(transition(current)) }
+        return finalizeIfNeeded(id, guarded { persist(transition(current)) })
     }
+
+    private fun finalizeIfNeeded(id: String, result: WorkoutResult): WorkoutResult =
+        if (result == WorkoutResult.APPLIED && session?.status == WorkoutStatus.FINALIZING) finalize(id) else result
 
     private fun persist(next: WorkoutSession, summary: WorkoutSummary? = null): WorkoutResult {
         repository.commit(session, next, summary)

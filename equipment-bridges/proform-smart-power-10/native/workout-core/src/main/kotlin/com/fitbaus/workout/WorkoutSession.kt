@@ -6,7 +6,7 @@ public enum class WorkoutStatus {
     RUNNING, PAUSED, INTERRUPTED, FINALIZING, SAVE_FAILED, COMPLETED, DISCARDED
 }
 
-public enum class FinishReason { USER_FINISHED, INTERRUPTED_FINISHED }
+public enum class FinishReason { USER_FINISHED, INTERRUPTED_FINISHED, PLAN_COMPLETED, EARLY_COOLDOWN_COMPLETED }
 
 public data class WorkoutClock(public val elapsedMs: Long, public val wallMs: Long) {
     init { require(elapsedMs >= 0 && wallMs > 0) }
@@ -25,6 +25,8 @@ public data class WorkoutSession(
     public val unknownGap: Boolean = false,
     public val endedWallMs: Long? = null,
     public val finishReason: FinishReason? = null,
+    public val frozenPlan: FrozenWorkoutPlan? = null,
+    public val earlyCooldownMs: Long? = null,
 ) {
     init {
         require(validId(id) && validId(athleteId))
@@ -36,7 +38,26 @@ public data class WorkoutSession(
         require(finishing == (finishReason != null))
         require((finishing || status == WorkoutStatus.DISCARDED) == (endedWallMs != null))
         require(endedWallMs == null || endedWallMs > 0)
+        require(frozenPlan != null || earlyCooldownMs == null)
+        val end = plannedEndMs
+        require(end == null || activeMs <= end)
+        if (finishReason == FinishReason.PLAN_COMPLETED || finishReason == FinishReason.EARLY_COOLDOWN_COMPLETED) {
+            require(end != null && activeMs == end)
+            require((finishReason == FinishReason.EARLY_COOLDOWN_COMPLETED) == (earlyCooldownMs != null))
+        }
+        require(earlyCooldownMs == null || earlyCooldownMs <= activeMs)
     }
+
+    public val plannedEndMs: Long? get() = frozenPlan?.endMs(earlyCooldownMs)
+
+    public fun activeAt(elapsedMs: Long): Long {
+        val anchor = segmentElapsedMs
+        if (status != WorkoutStatus.RUNNING || anchor == null || elapsedMs <= anchor) return activeMs
+        val delta = (elapsedMs - anchor).coerceAtMost(Long.MAX_VALUE - activeMs)
+        return (activeMs + delta).coerceAtMost(plannedEndMs ?: Long.MAX_VALUE)
+    }
+
+    public fun phaseAt(activeMs: Long): NativeWorkoutPhaseState? = frozenPlan?.phaseAt(activeMs, earlyCooldownMs)
 
     public val terminal: Boolean get() = status == WorkoutStatus.COMPLETED || status == WorkoutStatus.DISCARDED
 
@@ -54,29 +75,35 @@ public data class WorkoutSummary(
     public val pausedMs: Long,
     public val unknownGap: Boolean,
     public val finishReason: FinishReason,
+    public val frozenPlan: FrozenWorkoutPlan? = null,
+    public val earlyCooldownMs: Long? = null,
 ) {
     public companion object {
-        public const val SCHEMA_VERSION: Int = 1
+        public const val SCHEMA_VERSION: Int = 2
 
         public fun from(session: WorkoutSession): WorkoutSummary {
             require(session.status == WorkoutStatus.COMPLETED)
             return WorkoutSummary(session.id, session.athleteId, session.startedWallMs,
                 requireNotNull(session.endedWallMs), session.activeMs, session.pausedMs,
-                session.unknownGap, requireNotNull(session.finishReason))
+                session.unknownGap, requireNotNull(session.finishReason), session.frozenPlan, session.earlyCooldownMs)
         }
     }
 }
 
 public object WorkoutTransitions {
-    public fun start(id: String, athleteId: String, clock: WorkoutClock): WorkoutSession =
+    public fun start(id: String, athleteId: String, clock: WorkoutClock, plan: FrozenWorkoutPlan? = null): WorkoutSession =
         WorkoutSession(id, athleteId, 0, WorkoutStatus.RUNNING, clock.wallMs, clock.wallMs,
-            segmentElapsedMs = clock.elapsedMs)
+            segmentElapsedMs = clock.elapsedMs, frozenPlan = plan)
 
     private fun advance(session: WorkoutSession, clock: WorkoutClock): WorkoutSession {
         val anchor = requireNotNull(session.segmentElapsedMs)
         require(clock.elapsedMs >= anchor) { "Monotonic clock moved backwards" }
         val delta = clock.elapsedMs - anchor
-        val active = if (session.status == WorkoutStatus.RUNNING) addDuration(session.activeMs, delta) else session.activeMs
+        val active = if (session.status == WorkoutStatus.RUNNING) {
+            val end = session.plannedEndMs
+            if (end == null) addDuration(session.activeMs, delta)
+            else session.activeMs + delta.coerceAtMost(end - session.activeMs)
+        } else session.activeMs
         val paused = if (session.status == WorkoutStatus.PAUSED) addDuration(session.pausedMs, delta) else session.pausedMs
         return session.copy(activeMs = active, pausedMs = paused, checkpointWallMs = clock.wallMs,
             segmentElapsedMs = clock.elapsedMs)
@@ -94,19 +121,53 @@ public object WorkoutTransitions {
 
     public fun checkpoint(session: WorkoutSession, clock: WorkoutClock): WorkoutSession {
         require(session.status == WorkoutStatus.RUNNING || session.status == WorkoutStatus.PAUSED)
-        return advance(session, clock).copy(revision = nextRevision(session))
+        val settled = advance(session, clock)
+        return if (atPlanEnd(settled)) freezeEnd(settled, clock, planFinishReason(settled))
+            else settled.copy(revision = nextRevision(session))
+    }
+
+    private fun atPlanEnd(session: WorkoutSession): Boolean =
+        session.plannedEndMs?.let { session.activeMs >= it } == true
+
+    private fun planFinishReason(session: WorkoutSession): FinishReason =
+        if (session.earlyCooldownMs == null) FinishReason.PLAN_COMPLETED else FinishReason.EARLY_COOLDOWN_COMPLETED
+
+    private fun freezeEnd(session: WorkoutSession, clock: WorkoutClock, reason: FinishReason): WorkoutSession =
+        session.copy(status = WorkoutStatus.FINALIZING, revision = nextRevision(session), segmentElapsedMs = null,
+            endedWallMs = clock.wallMs, checkpointWallMs = clock.wallMs, finishReason = reason)
+
+    public fun completeIfDue(session: WorkoutSession, clock: WorkoutClock): WorkoutSession? {
+        if (session.status != WorkoutStatus.RUNNING || session.plannedEndMs == null) return null
+        require(clock.elapsedMs >= requireNotNull(session.segmentElapsedMs))
+        if (session.activeAt(clock.elapsedMs) < requireNotNull(session.plannedEndMs)) return null
+        return freezeEnd(advance(session, clock), clock, planFinishReason(session))
     }
 
     public fun pause(session: WorkoutSession, clock: WorkoutClock): WorkoutSession {
         require(session.status == WorkoutStatus.RUNNING)
-        return advance(session, clock).copy(status = WorkoutStatus.PAUSED, revision = nextRevision(session))
+        val settled = advance(session, clock)
+        return if (atPlanEnd(settled)) freezeEnd(settled, clock, planFinishReason(settled))
+            else settled.copy(status = WorkoutStatus.PAUSED, revision = nextRevision(session))
     }
 
     public fun resume(session: WorkoutSession, clock: WorkoutClock): WorkoutSession {
         require(session.status == WorkoutStatus.PAUSED || session.status == WorkoutStatus.INTERRUPTED)
         val settled = if (session.status == WorkoutStatus.PAUSED) advance(session, clock) else session
-        return settled.copy(status = WorkoutStatus.RUNNING, checkpointWallMs = clock.wallMs,
-            segmentElapsedMs = clock.elapsedMs, revision = nextRevision(session))
+        return if (atPlanEnd(settled)) freezeEnd(settled, clock, planFinishReason(settled))
+            else settled.copy(status = WorkoutStatus.RUNNING, checkpointWallMs = clock.wallMs,
+                segmentElapsedMs = clock.elapsedMs, revision = nextRevision(session))
+    }
+
+    public fun earlyCooldown(session: WorkoutSession, clock: WorkoutClock): WorkoutSession? {
+        val plan = session.frozenPlan ?: return null
+        if (session.status != WorkoutStatus.RUNNING && session.status != WorkoutStatus.PAUSED) return null
+        val settled = advance(session, clock)
+        if (atPlanEnd(settled)) return freezeEnd(settled, clock, planFinishReason(settled))
+        if (settled.earlyCooldownMs != null || settled.activeMs >= plan.scheduledCooldownMs) {
+            return if (session.status == WorkoutStatus.PAUSED) resume(session, clock) else null
+        }
+        return settled.copy(status = WorkoutStatus.RUNNING, revision = nextRevision(session),
+            segmentElapsedMs = clock.elapsedMs, earlyCooldownMs = settled.activeMs)
     }
 
     public fun recover(session: WorkoutSession): WorkoutSession {
@@ -119,9 +180,12 @@ public object WorkoutTransitions {
         require(session.status in setOf(WorkoutStatus.RUNNING, WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED))
         val interrupted = session.status == WorkoutStatus.INTERRUPTED
         val settled = if (interrupted) session else advance(session, clock)
-        return settled.copy(status = WorkoutStatus.FINALIZING, revision = nextRevision(session),
-            segmentElapsedMs = null, endedWallMs = clock.wallMs, checkpointWallMs = clock.wallMs,
-            finishReason = if (interrupted) FinishReason.INTERRUPTED_FINISHED else FinishReason.USER_FINISHED)
+        val reason = when {
+            atPlanEnd(settled) -> planFinishReason(settled)
+            interrupted -> FinishReason.INTERRUPTED_FINISHED
+            else -> FinishReason.USER_FINISHED
+        }
+        return freezeEnd(settled, clock, reason)
     }
 
     public fun completed(session: WorkoutSession): WorkoutSession {
