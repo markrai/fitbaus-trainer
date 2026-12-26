@@ -23,14 +23,13 @@ internal object UnlockQualification {
         qualification: String = BuildConfig.UNLOCK_QUALIFICATION,
         productionIdentity: Boolean = BuildConfig.PRODUCTION_IDENTITY,
     ): ColdStartWritePlan =
-        when (qualification.lowercase(Locale.US)) {
-            "auth" -> ColdStartWritePlan.AuthOnly
-            "lockout" -> ColdStartWritePlan.AuthPlusIdleLockout
-            else ->
-                if (productionIdentity) {
-                    ColdStartWritePlan.AuthOnly
-                } else {
-                    ColdStartWritePlan.WarmState
-                }
+        if (productionIdentity) {
+            ColdStartWritePlan.AuthOnly
+        } else {
+            when (qualification.lowercase(Locale.US)) {
+                "auth" -> ColdStartWritePlan.AuthOnly
+                "lockout" -> ColdStartWritePlan.AuthPlusIdleLockout
+                else -> ColdStartWritePlan.WarmState
+            }
         }
 }

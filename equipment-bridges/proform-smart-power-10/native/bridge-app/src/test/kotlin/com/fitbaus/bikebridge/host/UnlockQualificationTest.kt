@@ -44,6 +44,14 @@ class UnlockQualificationTest {
     }
 
     @Test
+    fun productionCannotSelectStagingLockoutEvenWithExplicitQualification() {
+        for (qualification in listOf("off", "auth", "lockout", "LOCKOUT", "unknown")) {
+            assertEquals(ColdStartWritePlan.AuthOnly,
+                UnlockQualification.plan(qualification = qualification, productionIdentity = true))
+        }
+    }
+
+    @Test
     fun gradleForbidsProductionUnlockQualificationFlags() {
         val gradle = File("build.gradle.kts").readText()
         assertTrue(gradle.contains("require(!isProduction || unlockQualification == \"off\")"), gradle)

@@ -34,6 +34,7 @@ import com.fitbaus.bikebridge.protocol.ReadWriteDataResult
 import com.fitbaus.bikebridge.protocol.ResistanceLimits
 import com.fitbaus.bikebridge.protocol.ResistanceWriteResult
 import com.fitbaus.bikebridge.protocol.VerifySecurityOutcome
+import com.fitbaus.bikebridge.protocol.WorkoutMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -113,6 +114,7 @@ internal class NativeUsbSession(
     private val lifecycle = AtomicReference(SessionLifecycle.Idle)
     private val terminalFailure = AtomicBoolean(false)
     private val verifySecurityAttempted = AtomicBoolean(false)
+    private val idleLockoutQualificationAttempted = AtomicBoolean(false)
     private val controllerUnlocked = AtomicBoolean(false)
     private val permissionPromptAllowed = AtomicBoolean(true)
     private val pendingResistance = AtomicReference<PendingResistanceWrite?>(null)
@@ -470,6 +472,12 @@ internal class NativeUsbSession(
         controllerUnlocked.set(false)
         verifySecurityAttempted.set(false)
         val unlockRequired = adopted.deviceInfo.requiresUnlock
+        if (coldStartWritePlan.writesIdleModeLockout &&
+            (primary.id != EquipmentDevice.FITNESS_BIKE.id || adopted.deviceInfo.softwareVersion != 83 ||
+                !unlockRequired || idleLockoutQualificationAttempted.get())) {
+            terminal("cold-start: lockout qualification requires confirmed bike firmware 83 and a fresh attempt")
+            return SessionOutcome.Stopped
+        }
         if (coldStartWritePlan.allowsVerifySecurity && unlockRequired) {
             when (runColdStartAuthorization(transport, allowlist, primary, adopted.deviceInfo)) {
                 N1Resume.Stop -> return SessionOutcome.Stopped
@@ -735,6 +743,22 @@ internal class NativeUsbSession(
             }
         }
         if (!coldStartWritePlan.writesIdleModeLockout) return N1Resume.Continue
+        if (!idleLockoutQualificationAttempted.compareAndSet(false, true)) {
+            terminal("cold-start: lockout qualification already attempted; cold reset and inspect")
+            return N1Resume.Stop
+        }
+        val mode = qualificationField(transport, primary, BikeField.WORKOUT_MODE) as? FieldValue.Mode
+        val before = qualificationField(transport, primary, BikeField.IDLE_MODE_LOCKOUT) as? FieldValue.Flag
+        val resistance = qualificationField(transport, primary, BikeField.RESISTANCE) as? FieldValue.Undecoded
+        val motion = readCycle(transport, primary, listOf(BikeField.WATTS, BikeField.RPM))
+        val rpm = (motion?.readings?.get(BikeField.RPM) as? FieldValue.Number)?.value
+        val watts = (motion?.readings?.get(BikeField.WATTS) as? FieldValue.Number)?.value
+        val unloaded = resistance?.bytes()?.contentEquals(byteArrayOf(0, 0)) == true
+        note("cold-start: lockout qualification baseline mode=$mode lockout=$before rpm=$rpm watts=$watts unloaded=$unloaded")
+        if (mode?.mode != WorkoutMode.IDLE || before?.value != false || rpm != 0L || watts != 0L || !unloaded) {
+            terminal("cold-start: lockout qualification requires idle, unloaded, stationary bike and lockout=false")
+            return N1Resume.Stop
+        }
         val lockout = EquipmentRequests.writeIdleModeLockout(primary)
         allowlist.permitIdleModeLockout()
         val raw = try {
@@ -747,14 +771,26 @@ internal class NativeUsbSession(
         }
         return when (val decoded = lockout.decode(raw)) {
             IdleModeLockoutWriteResult.Accepted -> {
-                note("cold-start: IdleModeLockout written")
-                N1Resume.Continue
+                val confirmed = qualificationField(transport, primary, BikeField.IDLE_MODE_LOCKOUT) as? FieldValue.Flag
+                val modeAfter = qualificationField(transport, primary, BikeField.WORKOUT_MODE) as? FieldValue.Mode
+                if (confirmed?.value == true && modeAfter?.mode == WorkoutMode.IDLE) {
+                    note("cold-start: IdleModeLockout written and confirmed true; mode=IDLE")
+                    N1Resume.Continue
+                } else {
+                    terminal("cold-start: lockout readback or idle mode unconfirmed; cold reset and inspect")
+                    N1Resume.Stop
+                }
             }
             else -> {
                 terminal("cold-start: IdleModeLockout rejected ($decoded)")
                 N1Resume.Stop
             }
         }
+    }
+
+    private fun qualificationField(transport: ProbeTransport, primary: EquipmentDevice, field: BikeField): FieldValue? {
+        val result = readFields(transport, primary, listOf(field), null)
+        return (result as? FieldRead.Values)?.readings?.get(field)
     }
 
     private fun handleSecurityBlock(
