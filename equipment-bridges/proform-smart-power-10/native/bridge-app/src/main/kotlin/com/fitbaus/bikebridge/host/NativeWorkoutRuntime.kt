@@ -142,7 +142,15 @@ internal class NativeWorkoutRuntime(
         }
         val before = manualHold.view()
         val decision = manualHold.observe(id, holdAllowed(id), rpm, resistancePolled, resistance, now)
-        if (before.armed) traceHold(before, "poll rpm=$rpm resistance=$resistance polled=$resistancePolled")
+        if (before.armed) {
+            traceHold(before, "poll rpm=$rpm resistance=$resistance polled=$resistancePolled")
+            if (resistancePolled) {
+                val after = manualHold.view()
+                Log.i(TAG, "Manual hold field2: elapsedMs=$now rpm=$rpm observed=$resistance " +
+                    "status=${after.status} target=${after.target} candidate=${after.candidate} " +
+                    "decision=${decision?.trigger ?: "-"}")
+            }
+        }
         if (decision == null) return null
         Log.i(TAG, "Manual hold decision: ${decision.trigger} level=${decision.level}")
         return ManualHoldWrite(decision.level, decision.trigger.name, {

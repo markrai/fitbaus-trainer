@@ -50,32 +50,84 @@ class ManualResistanceHoldTest {
     }
 
     @Test
-    fun waitingDoesNotAdoptPreexistingLoadOrSurviveExplicitInterruption() {
+    fun waitingLearnsOnlyFreshPedalingEvidenceAndDoesNotSurviveInterruption() {
         hold.arm("ride")
         assertNull(poll(0, 8, rpm = 0))
+        assertNull(hold.view().candidate)
+        assertNull(poll(500, 8, ready = false))
         assertNull(poll(1000, 8))
+        assertEquals(8, hold.view().candidate)
         assertNull(poll(2000, 8))
-        assertNull(poll(3000, 8))
         assertNull(hold.view().target)
         hold.suspend("Bike continuity lost")
         assertFalse(hold.view().armed)
-        assertNull(poll(4000, 8))
+        assertNull(poll(3000, 8))
         hold.arm("ride")
         assertNull(poll(5000, 0, id = "other"))
         assertEquals(ManualHoldStatus.SUSPENDED, hold.view().status)
     }
 
     @Test
-    fun noWritesUntilExplicitArmAndNewStableNonzeroEdge() {
-        assertNull(poll(0, 8))
+    fun firstFreshNonzeroLevelIsCandidateNotIgnoredBaseline() {
+        for (level in listOf(5, 4, 1)) {
+            hold.release()
+            assertNull(poll(0, level))
+            hold.arm("ride")
+            assertNull(poll(100, level))
+            assertEquals(level, hold.view().candidate)
+            assertNull(hold.view().target)
+            assertNull(poll(100, level))
+            assertNull(poll(1100, level))
+            assertNull(poll(2099, level))
+            val command = requireNotNull(poll(2100, level))
+            assertEquals(level, command.level)
+            assertEquals(ManualHoldTrigger.LATCH, command.trigger)
+            hold.complete(command, true, 2200)
+            assertEquals(ManualHoldStatus.LEARNING, hold.view().status)
+            assertNull(poll(2400, level))
+            assertEquals(ManualHoldStatus.HOLDING, hold.view().status)
+        }
+    }
+
+    @Test
+    fun initialCandidateResetDoesNotGuessOrRestoreUnconfirmedLoad() {
+        hold.arm("ride")
+        assertNull(poll(0, 5))
+        assertEquals(5, hold.view().candidate)
+        assertNull(poll(600, 5))
+        assertNull(poll(1100, 0))
+        assertNull(hold.view().candidate)
+        assertNull(hold.view().target)
+        assertTrue(hold.view().reason.orEmpty().contains("before latch"))
+        assertNull(poll(2100, 0))
+        assertNull(poll(3100, 0))
+        assertNull(poll(3200, 4))
+        assertNull(hold.view().reason)
+        assertNull(poll(4200, 4))
+        assertEquals(4, poll(5200, 4)?.level)
+    }
+
+    @Test
+    fun initialCandidateStopsBeforeLatchAndCannotRestoreOnRestart() {
+        hold.arm("ride")
+        assertNull(poll(0, 5))
+        assertNull(poll(1000, 5))
+        assertNull(poll(1500, 5, rpm = 0))
+        assertEquals(ManualHoldStatus.SUSPENDED, hold.view().status)
+        assertNull(poll(2100, 5))
+        assertNull(poll(3100, 0))
+    }
+
+    @Test
+    fun newSelectionReplacesInitialCandidateAndRestartsDebounce() {
         hold.arm("ride")
         assertNull(poll(100, 8))
         assertNull(poll(1100, 8))
-        assertNull(poll(2100, 8))
-        assertNull(poll(2200, 7))
-        assertNull(poll(2200, 7))
-        assertNull(poll(3200, 7))
-        assertEquals(7, poll(4200, 7)?.level)
+        assertNull(poll(1600, 7))
+        assertEquals(7, hold.view().candidate)
+        assertNull(poll(1600, 7))
+        assertNull(poll(2600, 7))
+        assertEquals(7, poll(3600, 7)?.level)
     }
 
     @Test

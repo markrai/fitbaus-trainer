@@ -105,6 +105,7 @@ public class ManualResistanceHold {
         candidatePolls = 0
         zeros = 0
         awaitingSince = nowMs
+        reason = null
         status = ManualHoldStatus.LEARNING
     }
 
@@ -130,6 +131,11 @@ public class ManualResistanceHold {
                     lastPoll = nowMs
                     lastResistancePoll = nowMs
                     status = ManualHoldStatus.LEARNING
+                    if (observed != 0) {
+                        candidate = observed
+                        candidateSince = nowMs
+                        candidatePolls = 1
+                    }
                     null
                 }
             }
@@ -180,6 +186,7 @@ public class ManualResistanceHold {
                 target = null
                 zeros = 0
                 status = ManualHoldStatus.LEARNING
+                reason = "Resistance returned to zero before latch; select a level again"
                 return null
             }
             val retained = target ?: return null
@@ -209,6 +216,7 @@ public class ManualResistanceHold {
             candidate = observed
             candidateSince = nowMs
             candidatePolls = 1
+            reason = null
             baseline = observed
             return null
         }

@@ -91,13 +91,13 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             } else {
                 val id = target.view().session?.id ?: return@setOnClickListener
                 AlertDialog.Builder(activity).setTitle("Hold rider-selected resistance?")
-                    .setMessage("While pedaling, stable changes from the bike keys can be retained (levels 1–15). A reset to zero may restore the last retained level. Release hold before intentionally unloading to zero. You can enable before pedaling. After learning begins, stopping, interruption or leaving Dashboard releases hold. HR never controls resistance.")
+                    .setMessage("While pedaling, hold may latch the current observed resistance or a new stable selection (levels 1–15). A reset to zero may restore the last retained level. Release hold before intentionally unloading to zero. You can enable before pedaling. After learning begins, stopping, interruption or leaving Dashboard releases hold. HR never controls resistance.")
                     .setNegativeButton(android.R.string.cancel, null)
                     .setPositiveButton("Enable hold") { _, _ ->
                         if (runtime === target && hostResumed && isShown && !busy) {
                             val armed = target.armManualHold(id)
                             outcome = if (armed) "" else "Hold unavailable: workout is not running"
-                            Toast.makeText(activity, if (armed) "Resistance hold enabled. Pedal, then change resistance."
+                            Toast.makeText(activity, if (armed) "Resistance hold enabled. Pedal at your selected level."
                                 else outcome, Toast.LENGTH_SHORT).show()
                             bind(target)
                         } else {
@@ -282,7 +282,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val holdText = when (holdView?.status) {
             ManualHoldStatus.WAITING -> holdView.reason ?: "Hold enabled: waiting for fresh readings"
             ManualHoldStatus.LEARNING -> holdView.target?.let { "Hold: verifying observed R$it" }
-                ?: holdView.candidate?.let { "Hold: learning R$it" } ?: "Hold: pedal and change resistance with bike keys"
+                ?: holdView.candidate?.let { "Hold: learning R$it" } ?: holdView.reason
+                ?: "Hold: pedal and change resistance with bike keys"
             ManualHoldStatus.HOLDING -> "Holding rider-selected R${holdView.target}"
             ManualHoldStatus.SUSPENDED -> holdView.reason ?: "Hold suspended"
             else -> ""

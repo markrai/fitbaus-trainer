@@ -11,10 +11,11 @@ This slice adds an explicit per-ride Dashboard Enable resistance hold
 action for Freestyle and structured manual sessions. It starts OFF.
 The rider may enable hold before pedaling. The WAITING state is visibly
 armed but cannot write. Once a fresh current bike resistance reading and
-active cadence are available, the initial observed level becomes only
-a baseline. The rider then changes resistance using the physical keys. A changed level 1–15 observed on distinct
-field-2 polls for at least two seconds may be latched by writing that
-same level through the existing field-2 path. A successful Done is not
+active cadence are available, the first observed nonzero level becomes
+a candidate, under the rider's explicit opt-in to hold the current or
+newly selected level. Zero is only a baseline. A level 1–15 observed on
+distinct field-2 polls for at least two seconds may be latched by writing
+that same level through the existing field-2 path. A successful Done is not
 observed confirmation; require a later field-2 poll matching the level.
 Only a confirmed target may be restored after two distinct zero polls.
 Zero is never a requested level. An intervening nonzero change clears
@@ -68,6 +69,8 @@ samples only once per eight cycles. Exact device-side cause is not yet
 confirmed. Enable now admits the running session, waits visibly for
 fresh bike/control evidence and pedaling, and only enters learning
 after a fresh field-2 baseline. While waiting, no write or target exists.
+The subsequent first-nonzero fix below also seeds a candidate from a
+nonzero first reading.
 Loss of continuity still invalidates the arm, and stopping after learning
 starts still suspends. No automatic re-arm. The button explicitly shows
 waiting/armed or suspended, the confirmation reports success/rejection,
@@ -83,3 +86,27 @@ prompt, and select a comfortable resistance. If it suspends or resets
 before latching, capture FitBausWorkouts and FITBAUS_NATIVE_BRIDGE logs;
 do not infer success from a write acknowledgement or shorten safety
 bounds without evidence.
+
+## NW.5C.0 initial selection correction
+
+Operator logs from the deployed activation correction show the first
+pedaling field-2 readings as R5 at 46 RPM and R4 at 37 RPM, with
+candidate=null and target=null in both attempts. The old initial
+baseline policy silently ignored those levels. Neither attempt logged a
+latch decision or local resistance write. Both later suspended on a
+reported zero cadence. The logs did not include every field-2 sample,
+so exact reset timing and whether cadence zero reflected a physical
+stop remain unverified.
+
+The first valid nonzero observation after explicit arm is now a candidate,
+not a target. Confirm the same value on distinct current field-2 polls
+for the original two-second debounce before writing exactly that value.
+If it returns to zero before the latch, clear the candidate and show why;
+do not restore a value that was never confirmed. All stop/release,
+continuity, authorization, one-in-flight, retry and restoration guards
+remain unchanged. The consent dialog explicitly describes current-level
+latching. Log each field-2 poll only while armed (timestamp, cadence,
+observed level, candidate, target, status, decision) so reset timing can
+be reconstructed even when controller state does not change. Logcat
+retention is finite; capture a short live test rather than relying on
+historical logs. No HR commands, polling-rate changes or debounce changes.
