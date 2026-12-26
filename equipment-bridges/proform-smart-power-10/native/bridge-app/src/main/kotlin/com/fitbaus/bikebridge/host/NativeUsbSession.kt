@@ -103,8 +103,10 @@ internal class NativeUsbSession(
     private val onWorkoutReading: (Int?, Int?, Int?, Boolean) -> Unit = { _, _, _, _ -> },
     private val onManualHoldPoll: (Int?, Int?, Boolean) -> ManualHoldWrite? = { _, _, _ -> null },
     private val manualHoldPolling: () -> Boolean = { false },
+    private val equipmentStateObservation: () -> Boolean = { false },
 ) {
     private val running = AtomicBoolean(false)
+    private var equipmentStateTraceDisabled = false
     private val snapshot = AtomicReference(BridgeHttpJson.emptySnapshot(nowIso()))
     private val diagnostic = AtomicReference("stopped")
     private val phase = AtomicReference(UsbPhase.Starting)
@@ -500,6 +502,7 @@ internal class NativeUsbSession(
         var cycle = 0
         var consecutiveFailures = 0
         var lastArmedTraceNanos: Long? = null
+        val equipmentStatePlan = EquipmentStateReadPlan()
         while (running.get() && transport.isAttached()) {
             drainResistanceWrite(transport, allowlist, primary, maxLevel) {
                 machine = it
@@ -510,6 +513,9 @@ internal class NativeUsbSession(
             val trace = armed || lastArmedTraceNanos?.let {
                 traceNow - it in 0L..5_000_000_000L
             } == true
+            val observingEquipmentState = !equipmentStateTraceDisabled &&
+                primary.id == EquipmentDevice.FITNESS_BIKE.id && adopted.deviceInfo.softwareVersion == 83 &&
+                (equipmentStateObservation() || trace)
             val fields = ContinuousReadPlan.fieldsForCycle(cycle, armed)
             val poll = readCycle(transport, primary, fields, if (trace) cycle else null) ?: run {
                 if (!running.get()) return SessionOutcome.Stopped
@@ -559,7 +565,7 @@ internal class NativeUsbSession(
             onCyclingReading(rpm, watts)
             val resistancePolled = BikeField.RESISTANCE in fields
             val observed = if (resistancePolled) snapshot.get().resistance.takeIf { it.current }?.value else null
-            if (trace) {
+            if (trace || observingEquipmentState) {
                 val current = snapshot.get()
                 Log.i(HostConstants.LOG_TAG, "manual hold telemetry cycle=$cycle armed=$armed rpm=$rpm watts=$watts " +
                     "field2=$observed field2Polled=$resistancePolled " +
@@ -585,6 +591,36 @@ internal class NativeUsbSession(
                     }
                 } else {
                     hold.complete(false)
+                }
+            }
+            if (observingEquipmentState && running.get() && pendingResistance.get() == null) {
+                val field = equipmentStatePlan.next(cycle)
+                if (field != null) {
+                    val request = EquipmentRequests.read(primary, listOf(field))
+                    val raw = exchange(transport, request)
+                    val decoded = raw?.let { request.decode(it) }
+                    Log.i(HostConstants.LOG_TAG, "equipment state cycle=$cycle field=${field.id} name=${field.name} " +
+                        "result=${decoded ?: "unavailable"} rx=${raw?.let { Hex.format(it) } ?: "-"}")
+                    when (decoded) {
+                        is ReadWriteDataResult.Values -> {
+                            val value = decoded.readings[field]
+                            if (value !is FieldValue.Number && value !is FieldValue.Mode && value !is FieldValue.Flag) {
+                                equipmentStatePlan.exclude(field)
+                            }
+                        }
+                        is ReadWriteDataResult.StatusRejected, ReadWriteDataResult.FieldDataMissing ->
+                            equipmentStatePlan.exclude(field)
+                        ReadWriteDataResult.SecurityBlocked -> {
+                            equipmentStateTraceDisabled = true
+                            Log.w(HostConstants.LOG_TAG, "equipment state observation disabled: security block")
+                        }
+                        else -> {
+                            equipmentStateTraceDisabled = true
+                            Log.w(HostConstants.LOG_TAG, "equipment state observation disabled: uncertain exchange; reopening USB")
+                            publishOffline()
+                            return if (running.get()) SessionOutcome.Reconnect else SessionOutcome.Stopped
+                        }
+                    }
                 }
             }
             cycle += 1

@@ -13,6 +13,10 @@ internal object ApprovedReadFields {
         BikeField.ACTUAL_RESISTANCE.id,
         BikeField.MAX_RESISTANCE_LEVEL.id,
         BikeField.IDLE_MODE_LOCKOUT.id,
+        BikeField.IDLE_TIMEOUT.id,
+        BikeField.PAUSE_TIMEOUT.id,
+        BikeField.START_REQUESTED.id,
+        BikeField.REQUIRE_START_REQUESTED.id,
     )
 
     val TELEMETRY_NON_SENSITIVE: Set<Int> = setOf(
@@ -23,5 +27,9 @@ internal object ApprovedReadFields {
         BikeField.WORKOUT_MODE.id,
         BikeField.MAX_RESISTANCE_LEVEL.id,
         BikeField.IDLE_MODE_LOCKOUT.id,
+        BikeField.IDLE_TIMEOUT.id,
+        BikeField.PAUSE_TIMEOUT.id,
+        BikeField.START_REQUESTED.id,
+        BikeField.REQUIRE_START_REQUESTED.id,
     )
 }

@@ -96,6 +96,8 @@ internal class NativeWorkoutRuntime(
 
     fun manualHoldPolling(): Boolean = !closed && manualHold.view().armed
 
+    fun equipmentStateObservationActive(): Boolean = latest.session?.id?.let { holdSessionAllowed(it) } == true
+
     private fun traceHold(before: ManualHoldView, event: String) {
         val after = manualHold.view()
         if (before != after) {

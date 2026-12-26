@@ -195,3 +195,54 @@ do not force recovery. A short pre-write cadence interruption is
 qualified only if new observations actually recover; no inferred RPM.
 Record FAIL or PARTIAL if the required physical evidence is missing.
 No physical qualification or firmware conclusion is implied by CI.
+
+## NW.5C.0-M.1: Observe the brainboard lifecycle (read only)
+
+The December 25 trace shows a confirmed field-2 R5, 64 RPM and 70 W,
+followed by a controller response reporting 0 RPM, 0 W and field-2 zero
+(cycle 1021 at 22:45:23). Within 108 ms the next decoded cadence was 17,
+then recovered gradually; field 2 remained zero. Fresh field 18 later
+fell from 8 to 7 to 4. The operator reports continuous pedaling. A single
+latch therefore did not establish persistence in this run; the original
+latch timestamp and complete command count are not in the supplied log.
+
+References (behavioral reference, not evidence for this specific board):
+- Hyperborea MIT, commit 8351333db64ea503f1121c7fc8ec55384a2cd891,
+  hardware/fitpro/src/main/java/com/nettarion/hyperborea/hardware/fitpro/v1/V1Session.kt
+  and V1Message.kt: bike initialization and confirmed mode transitions;
+  pause timeout 35, start requested 96, require start requested 108.
+- STRIDE Apache-2.0, protocol/FITPRO_PROTOCOL.md: field 34 idle timeout,
+  field 12 workout mode and field 95 idle lockout; isolated field reads.
+- Historical FitBaus F2.3 physical acceptance: IDLE and lockout=true
+  following the legacy bridge. Native production AuthOnly omits lockout
+  writes. These facts do not prove an idle watchdog or a required mode.
+
+On the confirmed FitnessBike primary with firmware 83, during a running
+local workout (including hold OFF), or the existing armed trace/tail,
+the same USB worker makes at most one extra isolated read every two
+normal cycles, alternating mode 12 with configuration fields 95, 34,
+35, 96 and 108. Normal cadence/resistance polling is not replaced.
+There are no new state writes, mode commands, security permissions or
+HTTP endpoints. Existing resistance and authentication authority remains
+unchanged. Field widths are references, not verified device capabilities.
+A refused, missing or invalid field is excluded for that USB session;
+a security response disables the diagnostic without requesting unlock.
+An ambiguous diagnostic exchange disables diagnostics for the session
+object and takes the existing USB reconnect path for transport hygiene.
+Normal initialization may authenticate on the new USB session. No
+retries of an uncertain diagnostic. Reads can add USB latency; actual
+cadence and capture quality require hardware qualification. No assumed
+values, no cached diagnostic state, and no changes to cadence safeguards.
+
+Capture a baseline test with hold OFF, continuously pedal at a comfortable
+load, change resistance with keys, and capture from workout start through
+the reset and at least five seconds afterward while still pedaling.
+Then repeat with hold ON as a separate comparison, not concurrently
+with a phone. Use the existing filtered logcat, retaining the entire
+capture rather than its last few lines. Equipment-state entries record
+cycle, field, decoded result and raw response; ordinary telemetry entries
+record the same cycle and separately sampled field 2/18. The isolated
+requests are sequential, not simultaneous. An unobserved mode transition
+between samples cannot be ruled out. Record idle/pause timeout values
+as reported, not assumed, and inspect state before/during/after the reset.
+Do not advance to state writes until M.1 evidence is reviewed.

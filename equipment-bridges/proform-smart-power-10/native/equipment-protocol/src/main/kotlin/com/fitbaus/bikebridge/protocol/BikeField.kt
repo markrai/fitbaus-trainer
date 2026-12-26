@@ -14,8 +14,12 @@ public enum class BikeField(
     RPM(5, "ShortConverter", FieldEncoding.UnsignedLittleEndian(2)),
     WORKOUT_MODE(12, "ModeConverter", FieldEncoding.WorkoutModeCode),
     ACTUAL_RESISTANCE(18, "ResistanceConverter", FieldEncoding.Unresolved),
+    IDLE_TIMEOUT(34, "ShortConverter", FieldEncoding.UnsignedLittleEndian(2)),
+    PAUSE_TIMEOUT(35, "ShortConverter", FieldEncoding.UnsignedLittleEndian(2)),
     MAX_RESISTANCE_LEVEL(42, "ByteConverter", FieldEncoding.UnsignedLittleEndian(1)),
-    IDLE_MODE_LOCKOUT(95, "BoolConverter", FieldEncoding.Flag);
+    IDLE_MODE_LOCKOUT(95, "BoolConverter", FieldEncoding.Flag),
+    START_REQUESTED(96, "BoolConverter", FieldEncoding.Flag),
+    REQUIRE_START_REQUESTED(108, "BoolConverter", FieldEncoding.Flag);
 
     public val width: Int? get() = encoding.width
 
