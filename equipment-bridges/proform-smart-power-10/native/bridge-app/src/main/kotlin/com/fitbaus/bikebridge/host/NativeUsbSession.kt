@@ -24,6 +24,7 @@ import com.fitbaus.bikebridge.protocol.EquipmentExchange
 import com.fitbaus.bikebridge.protocol.EquipmentRequest
 import com.fitbaus.bikebridge.protocol.EquipmentRequests
 import com.fitbaus.bikebridge.protocol.FieldValue
+import com.fitbaus.bikebridge.protocol.Hex
 import com.fitbaus.bikebridge.protocol.IdentityCollectionResult
 import com.fitbaus.bikebridge.protocol.IdleModeLockoutWriteResult
 import com.fitbaus.bikebridge.protocol.NativeTelemetrySnapshot
@@ -498,12 +499,19 @@ internal class NativeUsbSession(
         phase.set(UsbPhase.Initialized)
         var cycle = 0
         var consecutiveFailures = 0
+        var lastArmedTraceNanos: Long? = null
         while (running.get() && transport.isAttached()) {
             drainResistanceWrite(transport, allowlist, primary, maxLevel) {
                 machine = it
             }
-            val fields = ContinuousReadPlan.fieldsForCycle(cycle, manualHoldPolling())
-            val poll = readCycle(transport, primary, fields) ?: run {
+            val armed = manualHoldPolling()
+            val traceNow = System.nanoTime()
+            if (armed) lastArmedTraceNanos = traceNow
+            val trace = armed || lastArmedTraceNanos?.let {
+                traceNow - it in 0L..5_000_000_000L
+            } == true
+            val fields = ContinuousReadPlan.fieldsForCycle(cycle, armed)
+            val poll = readCycle(transport, primary, fields, if (trace) cycle else null) ?: run {
                 if (!running.get()) return SessionOutcome.Stopped
                 publishOffline()
                 if (!transport.isAttached()) {
@@ -551,6 +559,13 @@ internal class NativeUsbSession(
             onCyclingReading(rpm, watts)
             val resistancePolled = BikeField.RESISTANCE in fields
             val observed = if (resistancePolled) snapshot.get().resistance.takeIf { it.current }?.value else null
+            if (trace) {
+                val current = snapshot.get()
+                Log.i(HostConstants.LOG_TAG, "manual hold telemetry cycle=$cycle armed=$armed rpm=$rpm watts=$watts " +
+                    "field2=$observed field2Polled=$resistancePolled " +
+                    "field18=${current.actualResistance.value} field18Polled=${BikeField.ACTUAL_RESISTANCE in fields} " +
+                    "field18Current=${current.actualResistance.current}")
+            }
             onWorkoutReading(rpm, watts, observed, resistancePolled)
             val hold = onManualHoldPoll(rpm, observed, resistancePolled)
             if (hold != null) {
@@ -813,19 +828,20 @@ internal class NativeUsbSession(
         transport: ProbeTransport,
         primary: EquipmentDevice,
         fields: List<BikeField>,
+        traceCycle: Int? = null,
     ): CycleRead? {
         val resolved = fields.filter { it.isResolved }
         val unresolved = fields.filter { !it.isResolved }
         val merged = LinkedHashMap<BikeField, FieldValue>()
         if (resolved.isNotEmpty()) {
-            when (val part = readFields(transport, primary, resolved)) {
+            when (val part = readFields(transport, primary, resolved, traceCycle)) {
                 FieldRead.Failed -> return null
                 FieldRead.Security -> return CycleRead(emptyMap(), securityBlocked = true)
                 is FieldRead.Values -> merged.putAll(part.readings)
             }
         }
         for (field in unresolved) {
-            when (val part = readFields(transport, primary, listOf(field))) {
+            when (val part = readFields(transport, primary, listOf(field), traceCycle)) {
                 FieldRead.Failed ->
                     return if (merged.isEmpty()) null else CycleRead(merged, securityBlocked = false)
                 FieldRead.Security -> return CycleRead(emptyMap(), securityBlocked = true)
@@ -839,9 +855,15 @@ internal class NativeUsbSession(
         transport: ProbeTransport,
         primary: EquipmentDevice,
         fields: List<BikeField>,
+        traceCycle: Int?,
     ): FieldRead {
         val request = EquipmentRequests.read(primary, fields)
-        val raw = exchange(transport, request) ?: return FieldRead.Failed
+        val raw = exchange(transport, request)
+        if (traceCycle != null) {
+            Log.i(HostConstants.LOG_TAG, "manual hold read cycle=$traceCycle fields=${fields.map { it.id }} " +
+                "rx=${raw?.let { Hex.format(it) } ?: "unavailable"}")
+        }
+        if (raw == null) return FieldRead.Failed
         return when (val decoded = request.decode(raw)) {
             ReadWriteDataResult.SecurityBlocked -> FieldRead.Security
             is ReadWriteDataResult.Values -> FieldRead.Values(decoded.readings)

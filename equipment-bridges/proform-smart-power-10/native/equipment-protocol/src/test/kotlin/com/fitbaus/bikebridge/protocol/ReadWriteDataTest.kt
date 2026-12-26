@@ -127,6 +127,20 @@ class ReadWriteDataTest {
     }
 
     @Test
+    fun numericZeroCadenceIsDistinctFromSentinelAndZeroWatts() {
+        val request = read(BikeField.WATTS, BikeField.RPM)
+        val zeroRpm = values(request.decode(IdentityFixtures.frame(0x02, 0x02, 0x02, 0x96, 0x00, 0x00, 0x00)))
+        assertEquals(FieldValue.Number(150), zeroRpm[BikeField.WATTS])
+        assertEquals(FieldValue.Number(0), zeroRpm[BikeField.RPM])
+        val missingRpm = values(request.decode(IdentityFixtures.frame(0x02, 0x02, 0x02, 0x96, 0x00, 0xFF, 0xFF)))
+        assertEquals(FieldValue.Number(150), missingRpm[BikeField.WATTS])
+        assertSame(FieldValue.Sentinel, missingRpm[BikeField.RPM])
+        val zeroWatts = values(request.decode(IdentityFixtures.frame(0x02, 0x02, 0x02, 0x00, 0x00, 0x2E, 0x00)))
+        assertEquals(FieldValue.Number(0), zeroWatts[BikeField.WATTS])
+        assertEquals(FieldValue.Number(46), zeroWatts[BikeField.RPM])
+    }
+
+    @Test
     fun decodesMixedWidthFields() {
         val request = read(
             BikeField.WATTS,

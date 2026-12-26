@@ -105,6 +105,7 @@ public class ManualResistanceHold {
         candidatePolls = 0
         zeros = 0
         awaitingSince = nowMs
+        reason = null
         status = ManualHoldStatus.LEARNING
     }
 
@@ -130,6 +131,11 @@ public class ManualResistanceHold {
                     lastPoll = nowMs
                     lastResistancePoll = nowMs
                     status = ManualHoldStatus.LEARNING
+                    if (observed != 0) {
+                        candidate = observed
+                        candidateSince = nowMs
+                        candidatePolls = 1
+                    }
                     null
                 }
             }
@@ -138,7 +144,7 @@ public class ManualResistanceHold {
         val interruption = when {
             !ready -> "Bike control or telemetry unavailable"
             rpm == null -> "Cadence unavailable"
-            rpm !in 5..250 -> "Pedaling stopped or outside hold range"
+            rpm !in 5..250 -> "Bike reported cadence outside 5–250 RPM ($rpm)"
             lastPoll?.let { nowMs < it || nowMs - it > 2500L } == true -> "Bike polling gap exceeded 2.5 seconds"
             lastResistancePoll?.let { nowMs < it || nowMs - it > 2500L } == true -> "Resistance polling gap exceeded 2.5 seconds"
             else -> null
@@ -180,6 +186,7 @@ public class ManualResistanceHold {
                 target = null
                 zeros = 0
                 status = ManualHoldStatus.LEARNING
+                reason = "Resistance returned to zero before latch; select a level again"
                 return null
             }
             val retained = target ?: return null
@@ -209,6 +216,7 @@ public class ManualResistanceHold {
             candidate = observed
             candidateSince = nowMs
             candidatePolls = 1
+            reason = null
             baseline = observed
             return null
         }
