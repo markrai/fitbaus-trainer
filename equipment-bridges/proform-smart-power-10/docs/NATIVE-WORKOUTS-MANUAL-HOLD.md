@@ -110,3 +110,30 @@ observed level, candidate, target, status, decision) so reset timing can
 be reconstructed even when controller state does not change. Logcat
 retention is finite; capture a short live test rather than relying on
 historical logs. No HR commands, polling-rate changes or debounce changes.
+
+## Cadence clarification and read-only trace
+
+The operator subsequently confirmed that they were still pedaling when
+resistance returned to zero. Both supplied logs show a numeric RPM=0
+observation on a cycle that did not poll field 2. RPM and watts are
+decoded from fields 3 and 5, with explicit sentinel handling, and
+resistance field 2 is read separately. The zero is not a substitution
+for missing RPM or zero resistance. The device-side reason remains unknown.
+
+While hold is armed and for five seconds following its last armed cycle,
+log existing telemetry read response bytes with requested field IDs and
+cycle number, plus decoded cadence, watts and resistance observations.
+This adds no USB requests, does not modify polling cadence or write
+authorization, and does not log authentication frames. The suspension
+reason reports the observed cadence instead of asserting a physical stop.
+A protocol test distinguishes numeric zero cadence, sentinel cadence and
+zero watts.
+
+Retest at comfortable continuous cadence using the same filtered logcat.
+Capture from before enabling to at least five seconds after any reset or
+suspension. Check raw field 5 for zero and recovery, field 2 and field 18
+timing, and watts. Field 18 is fresh only when polled and current. Do not
+substitute last-known RPM, infer active pedaling from watts alone, or
+automatically restore load after reported zero cadence. If the trace
+establishes short dropouts, evaluate a separate no-write suspension
+policy. The stopped-pedaling guard is unchanged.
