@@ -20,6 +20,9 @@ import com.fitbaus.workout.WorkoutStatus
 import com.fitbaus.workout.WorkoutView
 import com.fitbaus.workout.WorkoutPhaseCue
 import com.fitbaus.workout.WorkoutPhaseCueTracker
+import com.fitbaus.workout.NativeWorkoutAdvisory
+import com.fitbaus.workout.AdvisoryBikeEvidence
+import com.fitbaus.workout.WorkoutAdvisory
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
@@ -30,6 +33,7 @@ import java.util.concurrent.TimeUnit
 internal class NativeWorkoutRuntime(
     context: Context,
     private val readHeartRate: () -> NativeHeartRateObservation? = { null },
+    private val bikeReady: () -> Boolean = { false },
 ) : AutoCloseable {
     private val epoch = UUID.randomUUID().toString()
     private val sequence = AtomicLong()
@@ -37,6 +41,7 @@ internal class NativeWorkoutRuntime(
         val rpm: WorkoutMetricReading?,
         val watts: WorkoutMetricReading?,
         val resistance: WorkoutMetricReading?,
+        val continuity: Long = 0L,
     )
     private val bike = AtomicReference(BikeReadings(null, null, null))
     private val database = NativeWorkoutDatabase(context)
@@ -51,6 +56,14 @@ internal class NativeWorkoutRuntime(
     private var sampling: ScheduledFuture<*>? = null
     private val cueTracker = WorkoutPhaseCueTracker()
     @Volatile private var latestCue: WorkoutPhaseCue? = null
+    private val advisoryEngine = NativeWorkoutAdvisory()
+    private data class AdvisoryPublication(
+        val value: WorkoutAdvisory,
+        val continuity: Long,
+        val strapGeneration: String?,
+    )
+    @Volatile private var latestAdvisory: AdvisoryPublication? = null
+    private var lastAdvisoryTrace: String? = null
     @Volatile private var catalog: NativeWorkoutCatalog? = null
 
     init {
@@ -67,18 +80,62 @@ internal class NativeWorkoutRuntime(
 
     fun phaseCue(): WorkoutPhaseCue? = if (closed) null else latestCue
 
+    fun advisory(): WorkoutAdvisory? {
+        if (closed || !bikeReady()) return null
+        val published = latestAdvisory ?: return null
+        val observations = bike.get()
+        val hr = readHeartRate() ?: return null
+        val now = SystemClock.elapsedRealtime()
+        val resistance = observations.resistance ?: return null
+        val cadence = observations.rpm ?: return null
+        if (published.continuity != observations.continuity ||
+            published.strapGeneration != hr.sourceSampleId.substringBeforeLast('-') ||
+            now - hr.receivedElapsedMs !in 0L..2500L ||
+            now - resistance.receivedElapsedMs !in 0L..2500L ||
+            now - cadence.receivedElapsedMs !in 0L..2500L ||
+            resistance.value != published.value.observedResistance || cadence.value !in 5..250) return null
+        return published.value
+    }
+
+    private fun updateAdvisory() {
+        val observations = bike.get()
+        val hr = readHeartRate()
+        val value = advisoryEngine.update(coordinator.view(),
+            AdvisoryBikeEvidence(bikeReady(), observations.continuity, observations.resistance, observations.rpm),
+            hr, SystemClock.elapsedRealtime())
+        latestAdvisory = AdvisoryPublication(value, observations.continuity, hr?.sourceSampleId?.substringBeforeLast('-'))
+        val key = value.key
+        if (key == null) {
+            lastAdvisoryTrace = null
+            return
+        }
+        val trace = "phase=${key.phaseId} status=${value.status} observedR=${value.observedResistance} " +
+            "referenceR=${value.referenceResistance} rpm=${value.observedCadence} referenceRpm=${value.referenceCadence}"
+        val signature = "${key.sessionId}:${key.startMs}:${value.status}:${value.observedResistance}:${value.referenceResistance}"
+        val evaluation = value.evaluation?.takeUnless { it.deferred }
+        if (signature != lastAdvisoryTrace || evaluation != null) {
+            lastAdvisoryTrace = signature
+            Log.i(TAG, "Advisory only: $trace evaluation=${evaluation?.classification?.reason ?: "-"}")
+        }
+    }
+
     fun observeBike(rpm: Int?, watts: Int?, resistance: Int?, resistancePolled: Boolean) {
         if (closed || latest.session?.status != WorkoutStatus.RUNNING || !latest.ready) return
         val now = SystemClock.elapsedRealtime()
         val id = "$epoch-${sequence.incrementAndGet()}"
         val old = bike.get()
-        bike.set(BikeReadings(rpm?.let { WorkoutMetricReading(it, id, now) },
+        bike.compareAndSet(old, BikeReadings(rpm?.let { WorkoutMetricReading(it, id, now) },
             watts?.let { WorkoutMetricReading(it, id, now) },
-            if (resistancePolled) resistance?.let { WorkoutMetricReading(it, id, now) } else old.resistance))
+            if (resistancePolled) resistance?.let { WorkoutMetricReading(it, id, now) } else old.resistance,
+            old.continuity))
     }
 
     fun clearBike() {
-        bike.set(BikeReadings(null, null, null))
+        while (true) {
+            val old = bike.get()
+            if (bike.compareAndSet(old, BikeReadings(null, null, null, old.continuity + 1))) break
+        }
+        latestAdvisory = null
     }
 
     fun history(offset: Int, onResult: (Result<List<WorkoutHistoryEntry>>) -> Unit) {
@@ -161,6 +218,7 @@ internal class NativeWorkoutRuntime(
         val previous = latest
         latest = coordinator.view()
         latestCue = cueTracker.update(latest, SystemClock.elapsedRealtime())
+        updateAdvisory()
         if (latest.storageError && !previous.storageError) Log.e(TAG, "Workout persistence unavailable; restore required")
         val session = latest.session
         val recording = !closed && latest.ready && session?.status == WorkoutStatus.RUNNING
@@ -176,7 +234,10 @@ internal class NativeWorkoutRuntime(
                     if (current?.plannedEndMs != null && current.status == WorkoutStatus.RUNNING) {
                         val result = coordinator.completeIfDue(current.id)
                         if (result != WorkoutResult.NO_OP) publish()
-                        else latestCue = cueTracker.update(coordinator.view(), SystemClock.elapsedRealtime())
+                        else {
+                            latestCue = cueTracker.update(coordinator.view(), SystemClock.elapsedRealtime())
+                            updateAdvisory()
+                        }
                     }
                 }
             }, 0L, 500L, TimeUnit.MILLISECONDS)

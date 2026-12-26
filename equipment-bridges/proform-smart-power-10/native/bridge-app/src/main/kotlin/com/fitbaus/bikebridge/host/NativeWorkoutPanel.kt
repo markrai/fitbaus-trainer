@@ -20,6 +20,7 @@ import com.fitbaus.workout.FinishReason
 import com.fitbaus.workout.NativePhaseKind
 import com.fitbaus.workout.NativePrescriptionPhase
 import com.fitbaus.workout.WorkoutPhaseProjection
+import com.fitbaus.workout.AdvisoryStatus
 import com.fitbaus.workout.WorkoutMetric
 import com.fitbaus.workout.WorkoutResult
 import com.fitbaus.workout.WorkoutStatus
@@ -40,6 +41,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val cooldown = Button(activity)
     private val phase = label("", 16f, Color.rgb(250, 204, 21))
     private val nextPhase = label("", 13f, Color.LTGRAY)
+    private val advisoryLine = label("", 13f, Color.rgb(180, 210, 255))
     private val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
         max = 1000
         visibility = View.GONE
@@ -67,6 +69,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         addView(phase)
         addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)))
         addView(nextPhase)
+        addView(advisoryLine)
         addView(message)
         val row = LinearLayout(activity)
         row.orientation = HORIZONTAL
@@ -210,6 +213,24 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         progress.visibility = if (projection == null) View.GONE else View.VISIBLE
         val amount = projection?.progressPermille ?: 0
         if (progress.progress != amount) progress.progress = amount
+        val advisory = runtime?.advisory()
+        val advisoryText = if (!ready || sessionStatus != WorkoutStatus.RUNNING || projection == null) "" else {
+            if (advisory == null || !advisory.visibleFor(projection.key, now) ||
+                advisory.status == AdvisoryStatus.WAITING_FOR_EVIDENCE || advisory.status == AdvisoryStatus.UNAVAILABLE) {
+                "Advisory only · waiting for fresh bike and strap evidence"
+            } else {
+                val detail = when (advisory.status) {
+                    AdvisoryStatus.LOAD_DIFFERS -> "load differs; HR adaptation withheld"
+                    AdvisoryStatus.OBSERVING_RESPONSE -> "observing response"
+                    AdvisoryStatus.SHADOW_READY -> "reference evaluation enabled"
+                    else -> "waiting for evidence"
+                }
+                "Advisory only · reference R${advisory.referenceResistance} / observed R${advisory.observedResistance}" +
+                    " · reference ${advisory.referenceCadence} RPM · $detail"
+            }
+        }
+        setText(advisoryLine, advisoryText)
+        advisoryLine.visibility = if (advisoryText.isEmpty()) View.GONE else View.VISIBLE
         setText(status, when {
             view == null -> "Workout service unavailable"
             view.storageError -> "Workout storage unavailable. Recover the last saved checkpoint."

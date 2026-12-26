@@ -20,7 +20,7 @@ class NativeWorkoutPanelTest {
         assertTrue(activity.contains("dashboardContent.setWorkoutContent(workoutPanel)"))
         assertTrue(activity.contains("workoutPanel.bind(service?.workoutRuntime())"))
         assertTrue(activity.contains("workoutPanel.onHostPause()"))
-        assertTrue(service.contains("workouts = NativeWorkoutRuntime(this, readHeartRate = { chestStrap?.reading() })"))
+        assertTrue(service.contains("workouts = NativeWorkoutRuntime(this, readHeartRate = { chestStrap?.reading() }, bikeReady = {"))
         assertTrue(runtime.contains("ScheduledThreadPoolExecutor(1)"))
         for (name in listOf("Start", "Pause", "Resume", "Finish", "Discard", "Retry save", "History")) {
             assertTrue(panel.contains(name), name)
@@ -42,6 +42,20 @@ class NativeWorkoutPanelTest {
         assertTrue(panel.contains("Next:"))
         assertTrue(panel.contains("progress.progress"))
         assertFalse(runtime.contains("ToneGenerator"))
+        assertFalse(panel.contains("setResistance("))
+    }
+
+    @Test
+    fun advisoryUsesServiceOwnedReadOnlyEvidence() {
+        val runtime = source("NativeWorkoutRuntime")
+        val service = source("NativeBridgeService")
+        val panel = source("NativeWorkoutPanel")
+        assertTrue(runtime.contains("NativeWorkoutAdvisory()"))
+        assertTrue(runtime.contains("AdvisoryBikeEvidence(bikeReady(), observations.continuity"))
+        assertTrue(service.contains("current.machine.canSetResistance"))
+        assertTrue(panel.contains("Advisory only"))
+        assertTrue(panel.contains("load differs; HR adaptation withheld"))
+        assertFalse(runtime.contains("setResistance("))
         assertFalse(panel.contains("setResistance("))
     }
 
