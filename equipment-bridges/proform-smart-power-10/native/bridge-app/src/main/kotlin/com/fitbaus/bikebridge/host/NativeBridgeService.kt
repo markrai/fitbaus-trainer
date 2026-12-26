@@ -95,7 +95,12 @@ class NativeBridgeService : Service() {
         )
         startHttpAndUsb()
         coreRetention = ConsoleCoreRetentionWorker.start(this)
-        workouts = NativeWorkoutRuntime(this, readHeartRate = { chestStrap?.reading() })
+        workouts = NativeWorkoutRuntime(this, readHeartRate = { chestStrap?.reading() }, bikeReady = {
+            val current = session.snapshot()
+            session.phase() == UsbPhase.Streaming && current.connected && current.initialized &&
+                current.machine.canSetResistance && current.machine.maxResistanceLevel >= 15.0 &&
+                current.rpm.current && current.resistance.current
+        })
         chestStrap = NativeChestStrap.create(this)
     }
 
