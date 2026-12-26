@@ -308,7 +308,8 @@ without using it.
 | NW.4C.2 | Publish Aerobic Base and Long Aerobic Volume in the bike-only catalog | original 73/105 minute totals, historical HR targets, versioned IDs, preserve Trainer schedule |
 | NW.5A | Pure ProForm baseline guidance and reference decision replay | shared TS/Kotlin replay; no live commands or UI recommendations |
 | NW.5B | Service-owned shadow/advisory integration with fresh phase-scoped evidence and observed-load provenance | reference and observed load shown separately; trace comparison and on-console advisory qualification, no automatic commands |
-| NW.5C | Guarded native execution and explicit activation | operator approval after physical advisory qualification; bounded one-in-flight commands and local failure tests |
+| NW.5C.0 | Opt-in rider-selected manual resistance retention; zero-reset recovery | field-2 observations, bounded correction budget, existing serialized USB path, release control, no HR commands; physical qualification required |
+| NW.5C | Guarded native HR-responsive execution and explicit activation | operator approval after physical advisory and manual-retention qualification; bounded one-in-flight commands and local failure tests |
 | NW.6 | Persistent workout HUD across Books/YouTube/compatible games | one session/clock, no lost history, media and game lifecycle regressions, resource limits on API 22 |
 | NW.7 | Profile, workout response, selected passive fitness and machine-model learning | each algorithm separately qualified; durable derived evidence; no new live scientific authority |
 | NW.8 | Formal VO2 protocol and estimator/calibration | protocol pair/version parity, safety and evidence admission/promotion separately physically qualified; no fabricated calibration |

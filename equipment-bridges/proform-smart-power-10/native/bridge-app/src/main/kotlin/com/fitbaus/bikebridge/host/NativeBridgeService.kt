@@ -84,13 +84,17 @@ class NativeBridgeService : Service() {
             onWorkoutReading = { rpm, watts, resistance, resistancePolled ->
                 workouts?.observeBike(rpm, watts, resistance, resistancePolled)
             },
+            onManualHoldPoll = { rpm, resistance, polled -> workouts?.manualHoldPoll(rpm, resistance, polled) },
         )
         usb = session
         http = NativeHttpServer(
             snapshot = { session.snapshot() },
             onHeartRate = { bpm -> heartRate.record(bpm) },
             onBrightness = { percent -> brightness.record(percent) },
-            onResistance = { level -> session.setResistance(level) },
+            onResistance = { level ->
+                workouts?.externalResistanceRequested()
+                session.setResistance(level)
+            },
             pairingToken = { pairing.token() },
         )
         startHttpAndUsb()

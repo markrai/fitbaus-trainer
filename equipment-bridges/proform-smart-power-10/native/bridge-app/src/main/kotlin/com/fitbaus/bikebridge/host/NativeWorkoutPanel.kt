@@ -21,6 +21,7 @@ import com.fitbaus.workout.NativePhaseKind
 import com.fitbaus.workout.NativePrescriptionPhase
 import com.fitbaus.workout.WorkoutPhaseProjection
 import com.fitbaus.workout.AdvisoryStatus
+import com.fitbaus.workout.ManualHoldStatus
 import com.fitbaus.workout.WorkoutMetric
 import com.fitbaus.workout.WorkoutResult
 import com.fitbaus.workout.WorkoutStatus
@@ -39,6 +40,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val history = Button(activity)
     private val choose = Button(activity)
     private val cooldown = Button(activity)
+    private val hold = Button(activity)
+    private val holdLine = label("", 13f, Color.LTGRAY)
     private val phase = label("", 16f, Color.rgb(250, 204, 21))
     private val nextPhase = label("", 13f, Color.LTGRAY)
     private val advisoryLine = label("", 13f, Color.rgb(180, 210, 255))
@@ -70,6 +73,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)))
         addView(nextPhase)
         addView(advisoryLine)
+        addView(holdLine)
         addView(message)
         val row = LinearLayout(activity)
         row.orientation = HORIZONTAL
@@ -77,6 +81,25 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             row.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         addView(row)
+        addView(hold, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        hold.setOnClickListener {
+            val target = runtime ?: return@setOnClickListener
+            if (target.manualHoldView().armed) {
+                target.releaseManualHold()
+                bind(target)
+            } else {
+                val id = target.view().session?.id ?: return@setOnClickListener
+                AlertDialog.Builder(activity).setTitle("Hold rider-selected resistance?")
+                    .setMessage("While pedaling, stable changes from the bike keys can be retained (levels 1–15). A reset to zero may restore the last retained level. Release hold before intentionally unloading to zero. Stopping, interruption or leaving Dashboard releases hold. HR never controls resistance.")
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton("Enable hold") { _, _ ->
+                        if (runtime === target && hostResumed && isShown && !busy) {
+                            if (!target.armManualHold(id)) outcome = "Hold unavailable; check bike connection"
+                            bind(target)
+                        }
+                    }.show()
+            }
+        }
         choose.text = "Choose workout"
         choose.setOnClickListener { chooseWorkout() }
         cooldown.text = "Cool down"
@@ -129,6 +152,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     }
 
     fun onHostPause() {
+        runtime?.releaseManualHold()
         hostResumed = false
         historyRequest += 1
         historyBusy = false
@@ -247,6 +271,20 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             session.status == WorkoutStatus.INTERRUPTED -> "Interrupted · saved time only"
             else -> "Workout ended · save pending"
         })
+        val holdView = runtime?.manualHoldView()
+        val showHold = ready && sessionStatus == WorkoutStatus.RUNNING
+        val holdText = when (holdView?.status) {
+            ManualHoldStatus.LEARNING -> holdView.target?.let { "Hold: verifying observed R$it" }
+                ?: holdView.candidate?.let { "Hold: learning R$it" } ?: "Hold: pedal and change resistance with bike keys"
+            ManualHoldStatus.HOLDING -> "Holding rider-selected R${holdView.target}"
+            ManualHoldStatus.SUSPENDED -> holdView.reason ?: "Hold suspended"
+            else -> ""
+        }
+        setText(holdLine, holdText)
+        holdLine.visibility = if (showHold && holdText.isNotEmpty()) View.VISIBLE else View.GONE
+        setText(hold, if (holdView?.armed == true) "Release resistance hold" else "Enable resistance hold")
+        hold.visibility = if (showHold) View.VISIBLE else View.GONE
+        hold.isEnabled = showHold && !busy
         setText(message, outcome)
         message.visibility = if (outcome.isEmpty()) View.GONE else View.VISIBLE
         setText(primary, when {

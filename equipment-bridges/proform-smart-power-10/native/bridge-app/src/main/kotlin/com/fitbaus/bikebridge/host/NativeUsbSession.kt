@@ -100,6 +100,7 @@ internal class NativeUsbSession(
     private val onCyclingReading: (Int?, Int?) -> Unit = { _, _ -> },
     private val workerOwnership: NativeUsbWorkerOwnership = NativeUsbWorkerOwnership.process,
     private val onWorkoutReading: (Int?, Int?, Int?, Boolean) -> Unit = { _, _, _, _ -> },
+    private val onManualHoldPoll: (Int?, Int?, Boolean) -> ManualHoldWrite? = { _, _, _ -> null },
 ) {
     private val running = AtomicBoolean(false)
     private val snapshot = AtomicReference(BridgeHttpJson.emptySnapshot(nowIso()))
@@ -550,6 +551,26 @@ internal class NativeUsbSession(
             val resistancePolled = BikeField.RESISTANCE in fields
             val observed = if (resistancePolled) snapshot.get().resistance.takeIf { it.current }?.value else null
             onWorkoutReading(rpm, watts, observed, resistancePolled)
+            val hold = onManualHoldPoll(rpm, observed, resistancePolled)
+            if (hold != null) {
+                val local = PendingResistanceWrite(hold.level, manualHold = hold)
+                val current = snapshot.get()
+                if (resistancePolled && observed != null && observed in 0..15 &&
+                    rpm != null && rpm in 5..250 && hold.level in 1..15 &&
+                    maxLevel != null && hold.level <= maxLevel &&
+                    current.connected && current.initialized && current.machine.canSetResistance &&
+                    hold.mayTransmit() && pendingResistance.compareAndSet(null, local)) {
+                    try {
+                        drainResistanceWrite(transport, allowlist, primary, maxLevel) { machine = it }
+                    } finally {
+                        val accepted = local.result.get()?.statusCode == 200
+                        Log.i(HostConstants.LOG_TAG, "manual hold origin=${hold.origin} level=${hold.level} accepted=$accepted")
+                        hold.complete(accepted)
+                    }
+                } else {
+                    hold.complete(false)
+                }
+            }
             cycle += 1
         }
         if (!running.get()) return SessionOutcome.Stopped
@@ -875,7 +896,9 @@ internal class NativeUsbSession(
         }
         allowlist.permitResistanceWrite()
         val outcome = try {
-            exchangeOutcome(transport, request)
+            exchangeOutcome(transport, request, mayTransmit = {
+                pending.manualHold?.mayTransmit?.invoke() ?: true
+            })
         } finally {
             allowlist.revokeResistanceWrite()
         }
@@ -1019,6 +1042,7 @@ internal class NativeUsbSession(
         val result: AtomicReference<BridgeHttpResult?> = AtomicReference(),
         val done: CountDownLatch = CountDownLatch(1),
         val abandoned: AtomicBoolean = AtomicBoolean(false),
+        val manualHold: ManualHoldWrite? = null,
     )
 
     private sealed class ExchangeOutcome {
@@ -1033,13 +1057,14 @@ internal class NativeUsbSession(
             else -> null
         }
 
-    private fun exchangeOutcome(transport: ProbeTransport, request: EquipmentRequest): ExchangeOutcome {
+    private fun exchangeOutcome(transport: ProbeTransport, request: EquipmentRequest,
+        mayTransmit: () -> Boolean = { true }): ExchangeOutcome {
         val spacing = minRequestSpacingMs
         if (spacing > 0L && lastExchangeAtMs != 0L) {
             val wait = spacing - (System.currentTimeMillis() - lastExchangeAtMs)
             if (wait > 0L) sleeper(wait)
         }
-        if (!running.get()) return ExchangeOutcome.NotSent
+        if (!running.get() || !mayTransmit()) return ExchangeOutcome.NotSent
         val result = transport.exchange(request.encode())
         lastExchangeAtMs = System.currentTimeMillis()
         return when (result) {

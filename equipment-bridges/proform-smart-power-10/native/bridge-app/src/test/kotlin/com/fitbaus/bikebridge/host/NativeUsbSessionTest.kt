@@ -375,6 +375,78 @@ class NativeUsbSessionTest {
     }
 
     @Test
+    fun localHoldUsesExistingField2WriteAndReportsActualOutcome() {
+        val transport = ScriptedBikeTransport()
+        val issued = AtomicInteger()
+        val done = CountDownLatch(1)
+        val accepted = AtomicReference<Boolean>()
+        val session = NativeUsbSession(
+            gateway = gatewayFor(transport),
+            requestPermission = { false },
+            sleeper = {},
+            minRequestSpacingMs = 0,
+            reconnectDelayMs = 0,
+            coldStartWritePlan = ColdStartWritePlan.WarmState,
+            workerOwnership = workerOwnership,
+            onManualHoldPoll = { rpm, resistance, polled ->
+                if (polled && resistance != null && rpm != null && issued.getAndIncrement() == 0) {
+                    ManualHoldWrite(2, "LATCH", { true }) {
+                        accepted.set(it)
+                        done.countDown()
+                    }
+                } else null
+            },
+        )
+        try {
+            session.start()
+            assertTrue(done.await(2, TimeUnit.SECONDS))
+            assertEquals(true, accepted.get())
+            assertEquals(2, session.snapshot().requestedResistance)
+            assertEquals(1, field2WriteCount(transport))
+            assertEquals(0, commandCount(transport, EquipmentCommand.VERIFY_SECURITY))
+            assertEquals(0, idleModeLockoutWriteCount(transport))
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun localHoldRechecksAuthorizationImmediatelyBeforeTransport() {
+        val transport = ScriptedBikeTransport()
+        val issued = AtomicInteger()
+        val checks = AtomicInteger()
+        val done = CountDownLatch(1)
+        val accepted = AtomicReference<Boolean>()
+        val session = NativeUsbSession(
+            gateway = gatewayFor(transport),
+            requestPermission = { false },
+            sleeper = {},
+            minRequestSpacingMs = 0,
+            reconnectDelayMs = 0,
+            coldStartWritePlan = ColdStartWritePlan.WarmState,
+            workerOwnership = workerOwnership,
+            onManualHoldPoll = { rpm, resistance, polled ->
+                if (polled && resistance != null && rpm != null && issued.getAndIncrement() == 0) {
+                    ManualHoldWrite(2, "LATCH", { checks.getAndIncrement() == 0 }) {
+                        accepted.set(it)
+                        done.countDown()
+                    }
+                } else null
+            },
+        )
+        try {
+            session.start()
+            assertTrue(done.await(2, TimeUnit.SECONDS))
+            assertEquals(false, accepted.get())
+            assertEquals(2, checks.get())
+            assertEquals(0, field2WriteCount(transport))
+            assertEquals(null, session.snapshot().requestedResistance)
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
     fun resistanceWriteSecurityBlockDoesNotSendVerifySecurity() {
         val transport = ScriptedBikeTransport()
         transport.securityBlockResistanceWrite = true
