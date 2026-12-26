@@ -306,7 +306,9 @@ without using it.
 | NW.4B | Frozen versioned plans, structured manual-resistance session lifecycle, HR target display, completion and early cooldown | durable plan recovery, phase/UI parity and physical checks; no automatic actuation |
 | NW.4C.1 | Dashboard visual phase cues, next phase and progress; aerobic candidates for review | no media/audio or actuation changes; no activity coercion |
 | NW.4C.2 | Publish Aerobic Base and Long Aerobic Volume in the bike-only catalog | original 73/105 minute totals, historical HR targets, versioned IDs, preserve Trainer schedule |
-| NW.5 | ProForm baseline guidance + guarded local execution, command provenance | exact decision replay in TS/Kotlin, local failure tests, advisory-only physical qualification first, then explicit activation gate |
+| NW.5A | Pure ProForm baseline guidance and reference decision replay | shared TS/Kotlin replay; no live commands or UI recommendations |
+| NW.5B | Service-owned shadow/advisory integration with fresh phase-scoped evidence and observed-load provenance | trace comparison and on-console advisory qualification, no automatic commands |
+| NW.5C | Guarded native execution and explicit activation | operator approval after physical advisory qualification; bounded one-in-flight commands and local failure tests |
 | NW.6 | Persistent workout HUD across Books/YouTube/compatible games | one session/clock, no lost history, media and game lifecycle regressions, resource limits on API 22 |
 | NW.7 | Profile, workout response, selected passive fitness and machine-model learning | each algorithm separately qualified; durable derived evidence; no new live scientific authority |
 | NW.8 | Formal VO2 protocol and estimator/calibration | protocol pair/version parity, safety and evidence admission/promotion separately physically qualified; no fabricated calibration |
