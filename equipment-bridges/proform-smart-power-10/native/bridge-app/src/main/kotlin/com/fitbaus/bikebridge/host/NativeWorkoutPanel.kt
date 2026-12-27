@@ -12,7 +12,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import com.fitbaus.workout.WorkoutHistoryEntry
@@ -44,10 +43,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val nextPhase = label("", 13f, Color.LTGRAY)
     private val advisoryLine = label("", 13f, Color.rgb(180, 210, 255))
     private val resistanceMode = Button(activity).apply { visibility = View.GONE }
-    private val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-        max = 1000
-        visibility = View.GONE
-    }
+    private val progress = WorkoutProgressView(activity)
     private var selectedPlanId: String? = null
     private var selectionDialog: AlertDialog? = null
     private var runtime: NativeWorkoutRuntime? = null
@@ -70,7 +66,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         addView(status)
         addView(controllerStatus)
         addView(phase)
-        addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)))
+        addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(nextPhase)
         addView(advisoryLine)
         addView(resistanceMode)
@@ -246,9 +242,10 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         }
         setText(nextPhase, nextText)
         nextPhase.visibility = if (nextText.isEmpty()) View.GONE else View.VISIBLE
-        progress.visibility = if (projection == null) View.GONE else View.VISIBLE
-        val amount = projection?.progressPermille ?: 0
-        if (progress.progress != amount) progress.progress = amount
+        val timeline = if (live) session?.frozenPlan?.plan?.let {
+            WorkoutTimeline.project(it, active, session.earlyCooldownMs)
+        } else selected?.let { WorkoutTimeline.project(it, 0L) }
+        progress.bind(timeline)
         val guidance = runtime?.advisory()?.takeIf { projection != null && it.visibleFor(projection.key, now) }
         val automatic = runtime?.automaticResistanceEnabled() == true
         val targetText = if (projection == null || !ready || sessionStatus != WorkoutStatus.RUNNING) "" else {

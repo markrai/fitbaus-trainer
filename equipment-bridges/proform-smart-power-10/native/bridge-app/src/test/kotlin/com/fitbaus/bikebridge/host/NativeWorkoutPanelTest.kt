@@ -43,7 +43,9 @@ class NativeWorkoutPanelTest {
         assertTrue(panel.contains("WorkoutPhaseProjection.project"))
         assertTrue(panel.contains("phaseCue()?.visibleFor"))
         assertTrue(panel.contains("Next:"))
-        assertTrue(panel.contains("progress.progress"))
+        assertTrue(panel.contains("private val progress = WorkoutProgressView(activity)"))
+        assertTrue(panel.contains("progress.bind(timeline)"))
+        assertFalse(panel.contains("ProgressBar(activity"))
         assertFalse(runtime.contains("ToneGenerator"))
         assertFalse(panel.contains("setResistance("))
     }
