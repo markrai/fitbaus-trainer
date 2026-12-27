@@ -4,6 +4,10 @@ package com.fitbaus.bikebridge.host
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.os.SystemClock
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
@@ -14,10 +18,12 @@ import android.widget.TextView
 import com.fitbaus.bikebridge.protocol.NativeTelemetrySnapshot
 
 internal class BridgeDashboardView(context: Context) : LinearLayout(context) {
-    private lateinit var rpmValue: TextView
-    private lateinit var wattsValue: TextView
-    private lateinit var resistanceValue: TextView
-    private lateinit var hrValue: TextView
+    private data class StatTile(val value: TextView, val up: TargetTriangle, val down: TargetTriangle)
+
+    private lateinit var rpmValue: StatTile
+    private lateinit var wattsValue: StatTile
+    private lateinit var resistanceValue: StatTile
+    private lateinit var hrValue: StatTile
     private val warning: TextView = label("", 13f, WARNING_COLOR)
     private val workoutHost = LinearLayout(context).apply {
         orientation = VERTICAL
@@ -55,21 +61,39 @@ internal class BridgeDashboardView(context: Context) : LinearLayout(context) {
         workoutHost.visibility = if (content == null) View.GONE else View.VISIBLE
     }
 
-    fun bind(state: BridgeUiState, telemetry: NativeTelemetrySnapshot?, heartRate: HeartRateView?, httpError: String?) {
-        bindGridValue(rpmValue, BridgeUiStateMapper.currentValue(telemetry?.rpm), RPM_COLOR)
+    fun bind(state: BridgeUiState, telemetry: NativeTelemetrySnapshot?, heartRate: HeartRateView?,
+        httpError: String?, targets: DashboardWorkoutTargets? = null) {
+        val activeTargets = targets?.takeIf {
+            state.phase == UsbPhase.Streaming && telemetry?.connected == true && telemetry.initialized
+        }
+        val rpm = BridgeUiStateMapper.currentValue(telemetry?.rpm)
+        val hr = heartRate?.bpm?.takeIf { heartRate.fresh }
+        bindGridValue(rpmValue, rpm, RPM_COLOR, activeTargets?.rpmDirection(rpm) ?: MetricDirection.None)
         bindGridValue(wattsValue, BridgeUiStateMapper.currentValue(telemetry?.watts), WATTS_COLOR)
         bindGridValue(resistanceValue, BridgeUiStateMapper.currentValue(telemetry?.resistance), RESISTANCE_COLOR)
-        bindGridValue(hrValue, heartRate?.bpm, if (heartRate?.fresh == true) HR_COLOR else MUTE)
+        bindGridValue(hrValue, heartRate?.bpm, if (heartRate?.fresh == true) HR_COLOR else MUTE,
+            activeTargets?.hrDirection(hr) ?: MetricDirection.None)
         val notice = BridgeUiStateMapper.dashboardNotice(state, telemetry, httpError)
         setIfChanged(warning, notice.orEmpty())
         val visibility = if (notice == null) View.GONE else View.VISIBLE
         if (warning.visibility != visibility) warning.visibility = visibility
     }
 
-    private fun bindGridValue(view: TextView, value: Int?, live: Int) {
-        setIfChanged(view, BridgeUiStateMapper.formatGrid(value))
-        val color = if (value != null) live else MUTE
-        if (view.currentTextColor != color) view.setTextColor(color)
+    private fun bindGridValue(tile: StatTile, value: Int?, live: Int,
+        direction: MetricDirection = MetricDirection.None) {
+        setIfChanged(tile.value, BridgeUiStateMapper.formatGrid(value))
+        val color = when {
+            value == null -> MUTE
+            direction != MetricDirection.None -> Color.rgb(
+                (Color.red(live) * 0.55f).toInt(),
+                (Color.green(live) * 0.55f).toInt(),
+                (Color.blue(live) * 0.55f).toInt(),
+            )
+            else -> live
+        }
+        if (tile.value.currentTextColor != color) tile.value.setTextColor(color)
+        tile.up.bind(direction == MetricDirection.Up, live)
+        tile.down.bind(direction == MetricDirection.Down, live)
     }
 
     private fun setIfChanged(view: TextView, text: String) {
@@ -104,11 +128,17 @@ internal class BridgeDashboardView(context: Context) : LinearLayout(context) {
         valueSp: Float,
         labelSp: Float,
         showDivider: Boolean,
-    ): TextView {
+    ): StatTile {
         val tile = LinearLayout(context)
         tile.orientation = LinearLayout.VERTICAL
         tile.gravity = Gravity.CENTER
         tile.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+
+        val up = TargetTriangle(context, true).apply { contentDescription = "Increase $caption" }
+        val down = TargetTriangle(context, false).apply { contentDescription = "Reduce $caption" }
+        tile.addView(up, LinearLayout.LayoutParams(dp(22), dp(14)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        })
 
         val value = label(BridgeUiStateMapper.GRID_UNKNOWN, valueSp, MUTE)
         value.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
@@ -128,6 +158,9 @@ internal class BridgeDashboardView(context: Context) : LinearLayout(context) {
         labelLp.topMargin = dp(6)
         labelLp.gravity = Gravity.CENTER_HORIZONTAL
         tile.addView(label, labelLp)
+        tile.addView(down, LinearLayout.LayoutParams(dp(22), dp(14)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        })
 
         grid.addView(tile)
 
@@ -137,7 +170,44 @@ internal class BridgeDashboardView(context: Context) : LinearLayout(context) {
             grid.addView(divider, LinearLayout.LayoutParams(dp(1), ViewGroup.LayoutParams.MATCH_PARENT))
         }
 
-        return value
+        return StatTile(value, up, down)
+    }
+
+    private class TargetTriangle(context: Context, private val pointsUp: Boolean) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val path = Path()
+        private var cueColor = Color.WHITE
+
+        init {
+            visibility = INVISIBLE
+        }
+
+        fun bind(active: Boolean, color: Int) {
+            val nextVisibility = if (active) VISIBLE else INVISIBLE
+            if (cueColor == color && visibility == nextVisibility) return
+            cueColor = color
+            visibility = nextVisibility
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (!isShown || windowVisibility != VISIBLE) return
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val tip = if (pointsUp) h * 0.15f else h * 0.85f
+            val base = if (pointsUp) h * 0.85f else h * 0.15f
+            path.reset()
+            path.moveTo(w / 2f, tip)
+            path.lineTo(w * 0.12f, base)
+            path.lineTo(w * 0.88f, base)
+            path.close()
+            val phase = (SystemClock.uptimeMillis() % 1600L) / 1600.0
+            paint.color = cueColor
+            paint.alpha = (166.0 + 89.0 * kotlin.math.cos(2.0 * Math.PI * phase)).toInt()
+            canvas.drawPath(path, paint)
+            postInvalidateDelayed(50L)
+        }
     }
 
     private fun label(text: String, sizeSp: Float, color: Int): TextView {
