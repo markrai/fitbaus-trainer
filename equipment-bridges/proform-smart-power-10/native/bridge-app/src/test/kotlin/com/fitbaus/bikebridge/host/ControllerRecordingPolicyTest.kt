@@ -4,6 +4,12 @@ package com.fitbaus.bikebridge.host
 
 import com.fitbaus.bikebridge.protocol.WorkoutMode
 import com.fitbaus.workout.WorkoutStatus
+import com.fitbaus.workout.WorkoutClock
+import com.fitbaus.workout.WorkoutCoordinator
+import com.fitbaus.workout.WorkoutRepository
+import com.fitbaus.workout.WorkoutResult
+import com.fitbaus.workout.WorkoutSession
+import com.fitbaus.workout.WorkoutSummary
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -66,4 +72,51 @@ class ControllerRecordingPolicyTest {
         assertEquals(RecordingAdjustment.None, policy.reconcile("new", WorkoutStatus.INTERRUPTED, running))
         assertFalse(policy.isAutomaticPause("new"))
     }
+
+    @Test
+    fun controllerPauseTimeIsExcludedFromPersistedWorkoutDuration() {
+        var now = 0L
+        var saved: WorkoutSession? = null
+        var summary: WorkoutSummary? = null
+        val repository = object : WorkoutRepository {
+            override fun athleteId(): String = "athlete"
+            override fun current(): WorkoutSession? = saved
+            override fun commit(expected: WorkoutSession?, next: WorkoutSession, summary: WorkoutSummary?) {
+                assertEquals(saved, expected)
+                saved = next
+                if (summary != null) recordSummary(summary)
+            }
+
+            private fun recordSummary(value: WorkoutSummary) {
+                summary = value
+            }
+        }
+        val coordinator = WorkoutCoordinator(repository, { "ride" },
+            { WorkoutClock(now, 1_000_000L + now) }, { true })
+        fun observe(controller: ControllerWorkoutView) {
+            val session = requireNotNull(coordinator.view().session)
+            val result = when (policy.reconcile(session.id, session.status, controller)) {
+                RecordingAdjustment.None -> return
+                RecordingAdjustment.Pause -> coordinator.pause(session.id)
+                RecordingAdjustment.Resume -> coordinator.resume(session.id)
+            }
+            assertEquals(WorkoutResult.APPLIED, result)
+        }
+        assertEquals(WorkoutResult.APPLIED, coordinator.restore())
+        assertEquals(WorkoutResult.APPLIED, coordinator.start())
+        now = 58_000L
+        observe(paused)
+        now = 178_000L
+        assertEquals(58_000L, requireNotNull(coordinator.view().session).activeAt(now))
+        observe(running)
+        now = 188_000L
+        observe(paused)
+        now = 308_000L
+        observe(ControllerWorkoutView(WorkoutMode.IDLE, false, false, ""))
+        assertFalse(policy.isAutomaticPause("ride"))
+        assertEquals(WorkoutResult.APPLIED, coordinator.finish("ride"))
+        assertEquals(68_000L, requireNotNull(summary).activeMs)
+        assertEquals(240_000L, requireNotNull(summary).pausedMs)
+    }
+
 }
