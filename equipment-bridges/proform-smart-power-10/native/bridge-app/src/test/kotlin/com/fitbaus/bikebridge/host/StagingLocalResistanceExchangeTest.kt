@@ -152,6 +152,18 @@ class StagingLocalResistanceExchangeTest {
     }
 
     @Test
+    fun revocationClearsOnlyItsOwnPermitAfterStateCopy() {
+        val allowlist = confirmed()
+        val old = allowlist.permitLocalResistanceWrite(3) { true }
+        allowlist.revokeWorkoutModeWrite()
+        assertFalse(allowlist.consumeLocalResistanceWrite(old, frame()))
+        allowlist.revokeLocalResistanceWrite(old)
+        val next = allowlist.permitLocalResistanceWrite(4) { true }
+        allowlist.revokeLocalResistanceWrite(old)
+        assertTrue(allowlist.consumeLocalResistanceWrite(next, frame(4)))
+    }
+
+    @Test
     fun wrapperAndFinalBoundaryBothValidate() {
         val raw = FakeBoundary()
         val transport = ValidatedProbeTransport(raw)
