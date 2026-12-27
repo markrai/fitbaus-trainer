@@ -24,6 +24,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: bash ci.sh trainer --github
+      - name: Verify offline history bundle contract
+        run: python3 -m unittest discover -s tests -p test_history_bundle.py
 
   bike-bridge:
     name: Native Bike Bridge
