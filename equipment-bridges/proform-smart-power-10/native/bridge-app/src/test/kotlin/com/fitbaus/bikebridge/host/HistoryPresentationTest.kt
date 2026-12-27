@@ -79,6 +79,9 @@ class HistoryPresentationTest {
         assertTrue(activity.contains("generation == token"))
         val registration = manifest.substringAfter("android:name=\".WorkoutHistoryActivity\"").substringBefore("/>")
         assertTrue(registration.contains("android:exported=\"false\""))
-        assertFalse(activity.contains("importHistory("))
+        assertTrue(activity.contains("runtime()?.importHistory(source, linkConfirmed)"))
+        assertFalse(activity.contains("database.importHistory("))
+        assertTrue(activity.contains("importProgress"))
+        assertTrue(panel.contains("!busy && !importing"))
     }
 }
