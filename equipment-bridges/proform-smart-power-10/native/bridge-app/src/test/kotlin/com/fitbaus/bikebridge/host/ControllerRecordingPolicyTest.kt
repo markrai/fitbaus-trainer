@@ -4,6 +4,8 @@ package com.fitbaus.bikebridge.host
 
 import com.fitbaus.bikebridge.protocol.WorkoutMode
 import com.fitbaus.workout.WorkoutStatus
+import com.fitbaus.workout.NativeWorkoutCatalog
+import com.fitbaus.workout.WorkoutPhaseProjection
 import com.fitbaus.workout.WorkoutClock
 import com.fitbaus.workout.WorkoutCoordinator
 import com.fitbaus.workout.WorkoutRepository
@@ -71,6 +73,78 @@ class ControllerRecordingPolicyTest {
         policy.arm("new")
         assertEquals(RecordingAdjustment.None, policy.reconcile("new", WorkoutStatus.INTERRUPTED, running))
         assertFalse(policy.isAutomaticPause("new"))
+    }
+
+    @Test
+    fun expiredControllerAllowsExplicitResumeOfTheSameWorkout() {
+        val idle = ControllerWorkoutView(WorkoutMode.IDLE, false, false, "")
+        for (plan in listOf(null, NativeWorkoutCatalog.loadBundled().freeze("Thursday"))) {
+            var now = 0L
+            var saved: WorkoutSession? = null
+            var summaries = 0
+            var starts = 0
+            val repository = object : WorkoutRepository {
+                override fun athleteId(): String = "athlete"
+                override fun current(): WorkoutSession? = saved
+                override fun commit(expected: WorkoutSession?, next: WorkoutSession, summary: WorkoutSummary?) {
+                    assertEquals(saved, expected)
+                    saved = next
+                    if (summary != null) summaries++
+                }
+            }
+            val coordinator = WorkoutCoordinator(repository, { "original-ride" },
+                { WorkoutClock(now, 1_000_000L + now) }, { true })
+            val recording = ControllerRecordingPolicy()
+            assertEquals(WorkoutResult.APPLIED, coordinator.restore())
+            assertEquals(WorkoutResult.APPLIED, coordinator.start(plan))
+            now = 240_000L
+            assertEquals(RecordingAdjustment.Pause, recording.reconcile("original-ride", WorkoutStatus.RUNNING, paused))
+            assertEquals(WorkoutResult.APPLIED, coordinator.pause("original-ride"))
+            val before = requireNotNull(coordinator.view().session)
+            val phaseBefore = WorkoutPhaseProjection.project(before, before.activeAt(now))?.key
+            now += 3_600_000L
+            assertEquals(RecordingAdjustment.None,
+                recording.reconcile("original-ride", WorkoutStatus.PAUSED, idle))
+            assertFalse(recording.isAutomaticPause("original-ride"))
+            assertFalse(idle.canResumeRecording)
+            assertTrue(idle.canResumeWorkout)
+            assertEquals(0, starts)
+            assertEquals(WorkoutResult.REJECTED, recording.resume(coordinator, "wrong-id", idle,
+                { starts++; true }, { error("Unexpected cleanup") }, { false }))
+            assertEquals(0, starts)
+            assertEquals(WorkoutResult.REJECTED, recording.resume(coordinator, "original-ride", idle,
+                { starts++; false }, { error("Unexpected cleanup") }, { false }))
+            assertEquals(before, coordinator.view().session)
+            assertEquals(WorkoutResult.APPLIED, recording.resume(coordinator, "original-ride", idle,
+                { starts++; true }, { error("Unexpected cleanup") }, { false }))
+            val resumed = requireNotNull(coordinator.view().session)
+            assertEquals(2, starts)
+            assertEquals(before.id, resumed.id)
+            assertEquals(before.frozenPlan, resumed.frozenPlan)
+            assertEquals(WorkoutStatus.RUNNING, resumed.status)
+            assertEquals(240_000L, resumed.activeAt(now))
+            assertEquals(phaseBefore, WorkoutPhaseProjection.project(resumed, resumed.activeAt(now))?.key)
+            assertEquals(0, summaries)
+            now += 10_000L
+            assertEquals(250_000L, requireNotNull(coordinator.view().session).activeAt(now))
+            assertEquals(WorkoutResult.APPLIED, coordinator.finish("original-ride"))
+            assertEquals(1, summaries)
+        }
+    }
+
+    @Test
+    fun resumeAvailabilityDoesNotGrantUnownedOrBusyControllerAuthority() {
+        for (blocked in listOf(
+            ControllerWorkoutView(null, false, false, ""),
+            ControllerWorkoutView(WorkoutMode.IDLE, false, true, ""),
+            ControllerWorkoutView(WorkoutMode.RUNNING, false, false, ""),
+            ControllerWorkoutView(WorkoutMode.PAUSE, false, false, ""),
+            ControllerWorkoutView(WorkoutMode.RESULTS, true, true, ""),
+        )) {
+            assertFalse(blocked.canResumeWorkout)
+        }
+        assertTrue(running.canResumeWorkout)
+        assertTrue(paused.canResumeWorkout)
     }
 
     @Test
