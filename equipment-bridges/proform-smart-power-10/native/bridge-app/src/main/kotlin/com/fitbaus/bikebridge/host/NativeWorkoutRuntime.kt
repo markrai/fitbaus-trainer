@@ -19,6 +19,7 @@ import com.fitbaus.workout.WorkoutResult
 import com.fitbaus.workout.WorkoutStatus
 import com.fitbaus.workout.WorkoutView
 import com.fitbaus.workout.WorkoutPhaseCue
+import com.fitbaus.workout.WorkoutPhaseProjection
 import com.fitbaus.workout.WorkoutPhaseCueTracker
 import com.fitbaus.workout.NativeWorkoutAdvisory
 import com.fitbaus.workout.AdvisoryBikeEvidence
@@ -27,6 +28,7 @@ import com.fitbaus.bikebridge.protocol.WorkoutMode
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -36,9 +38,11 @@ internal class NativeWorkoutRuntime(
     private val readHeartRate: () -> NativeHeartRateObservation? = { null },
     private val bikeReady: () -> Boolean = { false },
     private val controllerWorkout: ControllerWorkoutLifecycle? = null,
+    private val stagingControl: StagingWorkoutControl? = null,
 ) : AutoCloseable {
     private val epoch = UUID.randomUUID().toString()
     private val sequence = AtomicLong()
+    private val stagingMutations = AtomicInteger()
     private data class BikeReadings(
         val rpm: WorkoutMetricReading?,
         val watts: WorkoutMetricReading?,
@@ -83,6 +87,36 @@ internal class NativeWorkoutRuntime(
     fun view(): WorkoutView = latest
 
     fun controllerWorkoutView(): ControllerWorkoutView? = controllerWorkout?.view()
+
+    fun stagingView(): LocalActuationView? = stagingControl?.view()
+
+    fun stagingOffer(): StagingResistanceOffer? = stagingControl?.offer()
+
+    fun queueStagingTest(offer: StagingResistanceOffer): Boolean =
+        stagingControl?.queue(offer) == true
+
+    fun cancelStagingTest() {
+        stagingControl?.cancel()
+    }
+
+    fun stagingContext(): StagingWorkoutContext? {
+        if (stagingControl == null || closed || stagingMutations.get() != 0) return null
+        val current = latest
+        val session = current.session ?: return null
+        if (!current.ready || current.storageError || session.status != WorkoutStatus.RUNNING ||
+            session.frozenPlan == null || !bikeReady()) return null
+        val now = SystemClock.elapsedRealtime()
+        val active = session.activeAt(now)
+        val end = session.plannedEndMs ?: return null
+        if (active >= end) return null
+        val phase = WorkoutPhaseProjection.project(session, active)?.key ?: return null
+        val controller = controllerWorkout?.view() ?: return null
+        val hr = readHeartRate() ?: return null
+        val generation = hr.sourceSampleId.substringBeforeLast('-', "")
+        if (generation.isBlank() || latest !== current || stagingMutations.get() != 0 || closed) return null
+        return StagingWorkoutContext(session.id, phase.phaseId, phase.startMs, controller, generation,
+            LocalActuationReading(hr.bpm, hr.sourceSampleId, hr.receivedElapsedMs))
+    }
 
     fun isControllerPaused(id: String?): Boolean = recordingPolicy.isAutomaticPause(id)
 
@@ -146,6 +180,7 @@ internal class NativeWorkoutRuntime(
     }
 
     fun clearBike() {
+        cancelStagingTest()
         while (true) {
             val old = bike.get()
             if (bike.compareAndSet(old, BikeReadings(null, null, null, old.continuity + 1))) break
@@ -259,18 +294,26 @@ internal class NativeWorkoutRuntime(
             onResult(WorkoutResult.STORAGE_FAILED)
             return
         }
+        if (stagingControl != null) {
+            stagingMutations.incrementAndGet()
+            cancelStagingTest()
+        }
         worker.execute {
-            if (closed) {
-                onResult(WorkoutResult.STORAGE_FAILED)
-                return@execute
-            }
-            reconcileControllerRecording()
-            collect()
-            val result = coordinator.action()
-            reconcileControllerRecording()
-            publish()
-            try { onResult(result) } catch (_: Exception) {
-                Log.w(TAG, "Workout callback failed")
+            try {
+                if (closed) {
+                    onResult(WorkoutResult.STORAGE_FAILED)
+                    return@execute
+                }
+                reconcileControllerRecording()
+                collect()
+                val result = coordinator.action()
+                reconcileControllerRecording()
+                publish()
+                try { onResult(result) } catch (_: Exception) {
+                    Log.w(TAG, "Workout callback failed")
+                }
+            } finally {
+                if (stagingControl != null) stagingMutations.decrementAndGet()
             }
         }
     }
@@ -284,6 +327,7 @@ internal class NativeWorkoutRuntime(
             return false
         }
         val adjustment = recordingPolicy.reconcile(session.id, session.status, controller)
+        if (adjustment != RecordingAdjustment.None) cancelStagingTest()
         val result = when (adjustment) {
             RecordingAdjustment.None -> return false
             RecordingAdjustment.Pause -> coordinator.pause(session.id)
@@ -366,8 +410,13 @@ internal class NativeWorkoutRuntime(
                 if (!closed) {
                     reconcileControllerRecording()
                     collect()
-                    coordinator.checkpoint(id)
-                    publish()
+                    if (stagingControl != null) stagingMutations.incrementAndGet()
+                    try {
+                        coordinator.checkpoint(id)
+                        publish()
+                    } finally {
+                        if (stagingControl != null) stagingMutations.decrementAndGet()
+                    }
                 }
             }, CHECKPOINT_MS, TimeUnit.MILLISECONDS)
         }
@@ -376,6 +425,7 @@ internal class NativeWorkoutRuntime(
     override fun close() {
         if (closed) return
         closed = true
+        cancelStagingTest()
         worker.execute {
             sampling?.cancel(false)
             sampling = null
