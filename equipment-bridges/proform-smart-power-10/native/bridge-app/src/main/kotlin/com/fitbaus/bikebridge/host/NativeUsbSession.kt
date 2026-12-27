@@ -3,6 +3,7 @@
 package com.fitbaus.bikebridge.host
 
 import android.util.Log
+import android.os.SystemClock
 import com.fitbaus.bikebridge.host.usb.OpenResult
 import com.fitbaus.bikebridge.host.usb.ProbeTransport
 import com.fitbaus.bikebridge.host.usb.TransportFailureClass
@@ -108,6 +109,7 @@ internal class NativeUsbSession(
     private val equipmentStateObservation: () -> Boolean = { false },
     private val controllerWorkout: ControllerWorkoutLifecycle? = null,
     private val externalResistanceEnabled: Boolean = true,
+    private val stagingControl: StagingWorkoutControl? = null,
 ) {
     private val running = AtomicBoolean(false)
     private var equipmentStateTraceDisabled = false
@@ -262,6 +264,7 @@ internal class NativeUsbSession(
     fun stop(): SessionStopResult {
         val thread = synchronized(workerLock) {
             running.set(false)
+            stagingControl?.disconnect()
             controllerWorkout?.disconnect()
             val current = worker
             if (current == null || !current.isAlive) {
@@ -342,6 +345,7 @@ internal class NativeUsbSession(
         maxReconnectAttempts >= 0 && attempts > maxReconnectAttempts
 
     private fun publishOffline() {
+        stagingControl?.disconnect()
         controllerWorkout?.disconnect()
         onCyclingReading(null, null)
         snapshot.set(ContinuousReadPlan.afterUnsuccessfulRead(snapshot.get(), connected = false))
@@ -431,6 +435,7 @@ internal class NativeUsbSession(
     }
 
     private fun session(transport: ProbeTransport): SessionOutcome {
+        stagingControl?.disconnect()
         controllerWorkout?.disconnect()
         workoutExchangeUncertain = false
         note("bootstrap ${coldStartWritePlan.bootstrapLabel}")
@@ -527,6 +532,11 @@ internal class NativeUsbSession(
         if (controllerWorkout != null && qualifiedWorkout == null) {
             Log.w(HostConstants.LOG_TAG, "Workout lifecycle qualification unavailable for this controller")
         }
+        val localControl = stagingControl?.takeIf {
+            qualifiedWorkout != null && !externalResistanceEnabled && StagingLocalResistancePolicy.enabled()
+        }
+        val localGeneration = localControl?.beginUsb(allowlist, adopted.deviceInfo.softwareVersion, maxLevel ?: 0)
+        val sessionThread = Thread.currentThread()
         var cycle = 0
         var consecutiveFailures = 0
         var lastArmedTraceNanos: Long? = null
@@ -613,6 +623,12 @@ internal class NativeUsbSession(
                 Log.i(HostConstants.LOG_TAG, "Workout lifecycle telemetry cycle=$cycle rpm=$rpm watts=$watts " +
                     "field2=$observed field2Polled=$resistancePolled field18=$actual field18Polled=$actualPolled")
             }
+            if (localControl != null && localGeneration != null) {
+                val actualPolled = BikeField.ACTUAL_RESISTANCE in fields
+                val actual = if (actualPolled) snapshot.get().actualResistance.takeIf { it.current }?.value else null
+                localControl.sample(localGeneration, SystemClock.elapsedRealtime(), rpm.takeIf { watts != null },
+                    resistancePolled, observed, actualPolled, actual)
+            }
             onWorkoutReading(rpm, watts, observed, resistancePolled)
             val hold = if (externalResistanceEnabled && controllerWorkout == null) onManualHoldPoll(rpm, observed, resistancePolled) else null
             if (hold != null) {
@@ -649,13 +665,33 @@ internal class NativeUsbSession(
                         settle = { sleeper(200L) },
                     )
                 }
+                if (localControl != null && localGeneration != null && !writeSecurityBlocked.get() &&
+                    !workoutExchangeUncertain && running.get()) {
+                    val outcome = localControl.advance(
+                        localGeneration, resistancePolled && observed != null, transport,
+                        onUsbWorker = { Thread.currentThread() === sessionThread },
+                        valid = { running.get() && transport.isAttached() && controllerUnlocked.get() &&
+                            !writeSecurityBlocked.get() && !workoutSecurityLatched.get() && !workoutExchangeUncertain &&
+                            qualifiedWorkout.view().let { it.owned && !it.busy && it.mode == WorkoutMode.RUNNING } },
+                        beforeExchange = { waitForRequestSpacing() },
+                        afterExchange = { lastExchangeAtMs = System.currentTimeMillis() },
+                    )
+                    if (outcome != null) Log.i(HostConstants.LOG_TAG, "Staging local resistance outcome=$outcome")
+                    if (outcome == LocalExchangeResult.SECURITY_BLOCKED) {
+                        workoutSecurityLatched.set(true)
+                        writeSecurityBlocked.set(true)
+                    }
+                    if (outcome == LocalExchangeResult.UNCERTAIN) workoutExchangeUncertain = true
+                }
                 if (writeSecurityBlocked.get()) {
+                    stagingControl?.disconnect()
                     workoutSecurityLatched.set(true)
                     qualifiedWorkout.disconnect()
                     terminal("Workout lifecycle qualification: security block; no further writes")
                     return SessionOutcome.Stopped
                 }
                 if (workoutExchangeUncertain) {
+                    stagingControl?.disconnect()
                     qualifiedWorkout.disconnect()
                     note("usb workout lifecycle exchange uncertain; reopening without replay")
                     publishOffline()
@@ -1309,13 +1345,17 @@ internal class NativeUsbSession(
             else -> null
         }
 
-    private fun exchangeOutcome(transport: ProbeTransport, request: EquipmentRequest,
-        mayTransmit: () -> Boolean = { true }): ExchangeOutcome {
+    private fun waitForRequestSpacing() {
         val spacing = minRequestSpacingMs
         if (spacing > 0L && lastExchangeAtMs != 0L) {
             val wait = spacing - (System.currentTimeMillis() - lastExchangeAtMs)
             if (wait > 0L) sleeper(wait)
         }
+    }
+
+    private fun exchangeOutcome(transport: ProbeTransport, request: EquipmentRequest,
+        mayTransmit: () -> Boolean = { true }): ExchangeOutcome {
+        waitForRequestSpacing()
         if (!running.get() || !mayTransmit()) return ExchangeOutcome.NotSent
         val result = transport.exchange(request.encode())
         lastExchangeAtMs = System.currentTimeMillis()
