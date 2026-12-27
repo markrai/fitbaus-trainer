@@ -3,7 +3,6 @@
 package com.fitbaus.bikebridge.host
 
 import android.util.Log
-import android.os.SystemClock
 import com.fitbaus.bikebridge.host.usb.OpenResult
 import com.fitbaus.bikebridge.host.usb.ProbeTransport
 import com.fitbaus.bikebridge.host.usb.TransportFailureClass
@@ -533,7 +532,7 @@ internal class NativeUsbSession(
             Log.w(HostConstants.LOG_TAG, "Workout lifecycle qualification unavailable for this controller")
         }
         val localControl = stagingControl?.takeIf {
-            qualifiedWorkout != null && !externalResistanceEnabled && StagingLocalResistancePolicy.enabled()
+            qualifiedWorkout != null && !externalResistanceEnabled && it.enabled()
         }
         val localGeneration = localControl?.beginUsb(allowlist, adopted.deviceInfo.softwareVersion, maxLevel ?: 0)
         val sessionThread = Thread.currentThread()
@@ -571,6 +570,7 @@ internal class NativeUsbSession(
                 cycle += 1
                 continue
             }
+            val localReceivedMs = localControl?.now()
             consecutiveFailures = 0
             if (poll.securityBlocked) {
                 if (controllerWorkout != null) {
@@ -623,10 +623,10 @@ internal class NativeUsbSession(
                 Log.i(HostConstants.LOG_TAG, "Workout lifecycle telemetry cycle=$cycle rpm=$rpm watts=$watts " +
                     "field2=$observed field2Polled=$resistancePolled field18=$actual field18Polled=$actualPolled")
             }
-            if (localControl != null && localGeneration != null) {
+            if (localControl != null && localGeneration != null && localReceivedMs != null) {
                 val actualPolled = BikeField.ACTUAL_RESISTANCE in fields
                 val actual = if (actualPolled) snapshot.get().actualResistance.takeIf { it.current }?.value else null
-                localControl.sample(localGeneration, SystemClock.elapsedRealtime(), rpm.takeIf { watts != null },
+                localControl.sample(localGeneration, localReceivedMs, rpm.takeIf { watts != null },
                     resistancePolled, observed, actualPolled, actual)
             }
             onWorkoutReading(rpm, watts, observed, resistancePolled)
