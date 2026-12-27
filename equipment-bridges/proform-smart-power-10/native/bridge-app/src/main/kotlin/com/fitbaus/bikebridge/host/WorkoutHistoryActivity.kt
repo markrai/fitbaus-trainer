@@ -3,6 +3,7 @@
 package com.fitbaus.bikebridge.host
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -20,6 +21,7 @@ import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import com.fitbaus.workout.WorkoutMetric
@@ -31,6 +33,19 @@ class WorkoutHistoryActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var header: TextView
     private lateinit var body: LinearLayout
+    private lateinit var importButton: Button
+    private lateinit var importProgress: ProgressBar
+    private lateinit var importMessage: TextView
+    private var lastImportStatus: HistoryImportStatus? = null
+    private var preparingImport = false
+    private var resumed = false
+    private val importPoll = object : Runnable {
+        override fun run() {
+            if (!resumed) return
+            refreshImport()
+            main.postDelayed(this, 400L)
+        }
+    }
     private var generation = 0L
     private var offset = 0
     private var rows = emptyList<HistoryListRow>()
@@ -56,12 +71,35 @@ class WorkoutHistoryActivity : Activity() {
         toolbar.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
             leftMargin = dp(12)
         })
+        importButton = button("Import History") { prepareImport() }
+        toolbar.addView(importButton)
         root.addView(toolbar)
+        importMessage = label("", 15f, Color.LTGRAY)
+        root.addView(importMessage)
+        importProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            visibility = View.GONE
+        }
+        root.addView(importProgress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(16)))
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
         offset = savedInstanceState?.getInt("offset")?.coerceAtLeast(0) ?: 0
-        loadPage(offset)
+        refreshImport()
+        if (lastImportStatus?.running != true) loadPage(offset)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        main.removeCallbacks(importPoll)
+        importPoll.run()
+    }
+
+    override fun onPause() {
+        resumed = false
+        main.removeCallbacks(importPoll)
+        super.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -78,6 +116,81 @@ class WorkoutHistoryActivity : Activity() {
 
     @Deprecated("Legacy back navigation for API 22 compatibility")
     override fun onBackPressed() = goBack()
+
+    private fun runtime(): NativeWorkoutRuntime? = NativeBridgeService.instance?.workoutRuntime()
+
+    private fun refreshImport() {
+        val runtime = runtime()
+        val status = runtime?.historyImportStatus() ?: HistoryImportStatus()
+        val previous = lastImportStatus
+        lastImportStatus = status
+        importButton.isEnabled = runtime?.view()?.ready == true && !status.running &&
+            !preparingImport && !showingDetail && !showingJson
+        importMessage.visibility = if (status.message.isEmpty()) View.GONE else View.VISIBLE
+        importMessage.text = status.message + if (status.running && status.total > 0)
+            "  ·  ${status.processed} / ${status.total} records" else ""
+        importProgress.visibility = if (status.running) View.VISIBLE else View.GONE
+        if (status.running) {
+            importProgress.isIndeterminate = status.total <= 0
+            if (status.total > 0) importProgress.progress =
+                ((status.processed * 1000 / status.total).coerceIn(0, 999)).toInt()
+            if (previous?.running != true) {
+                generation++
+                showingDetail = false
+                showingJson = false
+                detail = null
+                header.text = "Workout History"
+                body.removeAllViews()
+                body.addView(label("New workouts are disabled until the import finishes.", 16f, Color.LTGRAY))
+            }
+        } else if (previous?.running == true) {
+            loadPage(0)
+        }
+    }
+
+    private fun prepareImport() {
+        val target = runtime() ?: return
+        if (preparingImport || target.historyImportStatus().running || showingDetail) return
+        if (target.view().session?.terminal == false) {
+            AlertDialog.Builder(this).setMessage("Finish or discard the current workout before importing.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        preparingImport = true
+        refreshImport()
+        worker.execute {
+            val result = runCatching { HistoryImportSource.locate(applicationContext) }
+            main.post {
+                preparingImport = false
+                if (!resumed || isFinishing || isDestroyed) return@post
+                refreshImport()
+                result.onSuccess { source ->
+                    AlertDialog.Builder(this)
+                        .setTitle("Import workout history")
+                        .setMessage("Verify this SHA-256 against your trusted backup:\n\n" + source.expectedSha +
+                            "\n\nChoose Import & link only if the phone and bike profiles belong to the same person." +
+                            "\nExisting workouts will be retained.")
+                        .setNegativeButton("Cancel", null)
+                        .setNeutralButton("Import only") { _, _ -> startImport(source, false) }
+                        .setPositiveButton("Import & link") { _, _ -> startImport(source, true) }
+                        .show()
+                }.onFailure {
+                    AlertDialog.Builder(this).setMessage(
+                        if (it is HistoryFormatException) it.message ?: "Invalid history archive"
+                        else "Unable to read staged history files")
+                        .setPositiveButton("OK", null).show()
+                }
+            }
+        }
+    }
+
+    private fun startImport(source: HistoryImportSource, linkConfirmed: Boolean) {
+        if (runtime()?.importHistory(source, linkConfirmed) != true) {
+            AlertDialog.Builder(this).setMessage("Import unavailable. Finish any current workout and try again.")
+                .setPositiveButton("OK", null).show()
+        }
+        refreshImport()
+    }
 
     private fun goBack() {
         generation++
@@ -109,6 +222,10 @@ class WorkoutHistoryActivity : Activity() {
     }
 
     private fun loadPage(pageOffset: Int) {
+        if (runtime()?.historyImportStatus()?.running == true) {
+            refreshImport()
+            return
+        }
         showingDetail = false
         showingJson = false
         header.text = "Workout History"
@@ -189,6 +306,10 @@ class WorkoutHistoryActivity : Activity() {
     }
 
     private fun loadDetail(entry: UnifiedHistoryListing) {
+        if (runtime()?.historyImportStatus()?.running == true) {
+            refreshImport()
+            return
+        }
         showingDetail = true
         detail = null
         header.text = entry.title ?: "Workout"

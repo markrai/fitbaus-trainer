@@ -51,6 +51,8 @@ internal class NativeWorkoutRuntime(
     )
     private val bike = AtomicReference(BikeReadings(null, null, null))
     private val database = NativeWorkoutDatabase(context)
+    private val importDirectory = context.applicationContext.cacheDir
+    private val importState = AtomicReference(HistoryImportStatus())
     private val capacityAvailable = { StatFs(context.filesDir.absolutePath).availableBytes >= ConsoleStorageMonitor.LOW_BYTES }
     private val coordinator = WorkoutCoordinator(database,
         newId = { UUID.randomUUID().toString() },
@@ -85,6 +87,41 @@ internal class NativeWorkoutRuntime(
     }
 
     fun view(): WorkoutView = latest
+
+    fun historyImportStatus(): HistoryImportStatus = importState.get()
+
+    fun importHistory(source: HistoryImportSource, linkConfirmed: Boolean): Boolean {
+        val current = view()
+        if (closed || !current.ready || current.storageError || current.session?.terminal == false) return false
+        val previous = importState.get()
+        if (previous.running || !importState.compareAndSet(previous,
+                HistoryImportStatus(running = true, message = "Verifying archive…"))) return false
+        worker.execute {
+            var copy: java.io.File? = null
+            try {
+                val durable = coordinator.view()
+                historyRequire(!closed && durable.ready && !durable.storageError && durable.session?.terminal != false,
+                    "Finish or discard the current workout before importing")
+                copy = source.privateCopy(importDirectory)
+                val result = database.importHistory(copy, source.expectedSha, linkConfirmed) { processed, total ->
+                    importState.set(HistoryImportStatus(true, processed, total,
+                        if (processed == total) "Verifying and committing history…" else "Importing history…"))
+                }
+                val count = result.receipt.counts.getValue(HistoryStore.WORKOUTS)
+                val total = result.receipt.counts.values.sum()
+                importState.set(HistoryImportStatus(false, total, total,
+                    if (result.outcome == HistoryImportOutcome.ALREADY_IMPORTED) "$count workouts already imported"
+                    else "$count workouts imported", succeeded = true))
+            } catch (error: Exception) {
+                val reason = if (error is HistoryFormatException) error.message else null
+                importState.set(HistoryImportStatus(message = reason ?: "History import failed. Check storage and archive."))
+                Log.w(TAG, "History import failed: " + error.javaClass.simpleName)
+            } finally {
+                copy?.delete()
+            }
+        }
+        return true
+    }
 
     fun controllerWorkoutView(): ControllerWorkoutView? = controllerWorkout?.view()
 
@@ -278,6 +315,7 @@ internal class NativeWorkoutRuntime(
     }
 
     private fun WorkoutCoordinator.startControllerWorkout(plan: FrozenWorkoutPlan?): WorkoutResult {
+        if (importState.get().running) return WorkoutResult.REJECTED
         val controller = controllerWorkout ?: return start(plan)
         val current = view()
         if (!current.ready) return WorkoutResult.STORAGE_FAILED
@@ -301,6 +339,10 @@ internal class NativeWorkoutRuntime(
             onResult(WorkoutResult.STORAGE_FAILED)
             return
         }
+        if (importState.get().running) {
+            onResult(WorkoutResult.REJECTED)
+            return
+        }
         if (stagingControl != null) {
             stagingMutations.incrementAndGet()
             if (preserveAutomatic) stagingControl.phaseChange()
@@ -310,6 +352,10 @@ internal class NativeWorkoutRuntime(
             try {
                 if (closed) {
                     onResult(WorkoutResult.STORAGE_FAILED)
+                    return@execute
+                }
+                if (importState.get().running) {
+                    onResult(WorkoutResult.REJECTED)
                     return@execute
                 }
                 reconcileControllerRecording()

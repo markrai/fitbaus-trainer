@@ -263,3 +263,36 @@ no live workout or control authority is acquired. No personal data is
 included in the APK. Import activation, confirmed identity association,
 JSON file export, deletion and additional history interactions remain
 separate from this read-only history UI. No automatic import is enabled.
+
+## NW.9.4 production import
+
+From TITAN, stage the independently verified archive as fitbaus-history.zip
+and its lowercase SHA-256 (one line, no filename) as fitbaus-history.sha256
+in the production app's external files directory. On the console this is
+normally /sdcard/Android/data/com.fitbaus.bikebridge/files/. No network
+endpoint or new storage permission is required. The staging directory is
+not a privacy boundary on Android 5.1; remove both staged files promptly
+after verification and keep the original archive private on TITAN.
+
+Open Dashboard > History > Import History. Compare the displayed digest
+against the independently recorded SHA-256, then choose Import & link if
+both profiles belong to the same person, or Import only otherwise. A
+confirmed link requires exactly one identified source athlete and matching
+bike sample ownership; ambiguous identities reject linking. Legacy unknown
+athlete identities remain unknown. The link is recorded in the same SQLite
+transaction as the import, including on a verified identical reimport.
+
+The service worker copies the staged archive into private cache, checks its
+digest, runs the qualified importer and publishes row-count progress. New
+workout mutations are rejected while the operation runs. An unfinished
+workout blocks admission. The History activity refreshes after completion;
+leaving that activity does not cancel the service-owned operation. The
+private temporary copy is removed on ordinary success/failure. Import
+failure rolls back the transaction; process death during import leaves no
+partially committed history. An identical archive can safely be retried.
+
+The operator should retain a pre-import backup, verify that the source has
+not changed, confirm the expected counts and athlete association after
+import, check existing native workouts remain intact, and remove the
+external staging files. This does not activate historical physiology for
+live control or change the recorded source metadata.

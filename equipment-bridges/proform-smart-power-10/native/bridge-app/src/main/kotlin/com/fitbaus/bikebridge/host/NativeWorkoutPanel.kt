@@ -138,7 +138,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
 
     private fun chooseWorkout() {
         val target = runtime ?: return
-        if (busy || selectionDialog != null || !target.view().ready || target.view().session?.terminal == false) return
+        if (busy || target.historyImportStatus().running || selectionDialog != null || !target.view().ready || target.view().session?.terminal == false) return
         val plans = target.plans()
         val names = listOf("Freestyle · open-ended") + plans.map { it.name + " · " + it.totalSec / 60 + " min" }
         val dialog = AlertDialog.Builder(activity).setTitle("Choose workout")
@@ -171,6 +171,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val view = runtime?.view()
         val session = view?.session
         val ready = view?.ready == true
+        val importing = runtime?.historyImportStatus()?.running == true
         val live = session != null && !session.terminal
         val sessionStatus = session?.status
         val controller = runtime?.controllerWorkoutView()
@@ -235,6 +236,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         setText(advisoryLine, targetText)
         advisoryLine.visibility = if (targetText.isEmpty()) View.GONE else View.VISIBLE
         setText(status, when {
+            importing -> "Importing workout history…"
             view == null -> "Workout service unavailable"
             view.storageError -> "Workout storage unavailable. Recover the last saved checkpoint."
             !ready -> "Opening workout storage"
@@ -258,10 +260,11 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         controllerStatus.visibility = if (controllerText.isEmpty()) View.GONE else View.VISIBLE
         val canEndBike = controller?.canEnd == true && (!live || !controller.owned)
         endBikeSession.visibility = if (canEndBike) View.VISIBLE else View.GONE
-        endBikeSession.isEnabled = !busy && canEndBike
+        endBikeSession.isEnabled = !busy && !importing && canEndBike
         setText(message, outcome)
         message.visibility = if (outcome.isEmpty()) View.GONE else View.VISIBLE
         setText(primary, when {
+            importing -> "Importing…"
             view?.storageError == true -> "Recover"
             !live -> if (busy) "Starting…" else "Start"
             sessionStatus == WorkoutStatus.RUNNING -> "Pause"
@@ -269,7 +272,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             sessionStatus == WorkoutStatus.PAUSED || sessionStatus == WorkoutStatus.INTERRUPTED -> if (busy) "Resuming…" else "Resume"
             else -> "Retry save"
         })
-        primary.isEnabled = !busy && (ready || view?.storageError == true) && when {
+        primary.isEnabled = !busy && !importing && (ready || view?.storageError == true) && when {
             controller == null || view?.storageError == true -> true
             !live -> controller.canStart
             sessionStatus in setOf(WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED) -> controller.canResumeWorkout
@@ -284,7 +287,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         cooldown.visibility = if (canCool) View.VISIBLE else View.GONE
         cooldown.isEnabled = !busy && canCool
         choose.visibility = if (live) View.GONE else View.VISIBLE
-        choose.isEnabled = ready && !busy && selectionDialog == null && runtime?.plans()?.isNotEmpty() == true
+        choose.isEnabled = ready && !busy && !importing && selectionDialog == null && runtime?.plans()?.isNotEmpty() == true
         setText(discard, "Discard")
         discard.visibility = if (ready && live) View.VISIBLE else View.GONE
         discard.isEnabled = !busy && ready && live
