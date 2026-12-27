@@ -114,6 +114,25 @@ class NativeWorkoutPanelTest {
     }
 
     @Test
+    fun finishAndDiscardDoNotDependOnControllerReadinessOrStationaryPedals() {
+        val panel = source("NativeWorkoutPanel")
+        val runtime = source("NativeWorkoutRuntime")
+        val finish = runtime.substringAfter("fun finish(id:").substringBefore("fun retrySave")
+        val discard = runtime.substringAfter("fun discard(id:").substringBefore("fun endBikeSession")
+        assertTrue(finish.contains("this.finish(id)"))
+        assertTrue(discard.contains("this.discard(id)"))
+        assertFalse(finish.contains("controllerWorkout"))
+        assertFalse(discard.contains("controllerWorkout"))
+        assertTrue(panel.lineSequence().any { it.trim() == "secondary.isEnabled = !busy && canFinish" })
+        assertTrue(panel.lineSequence().any { it.trim() == "discard.isEnabled = !busy && ready && live" })
+        val publish = runtime.substringAfter("private fun publish()")
+        assertTrue(publish.contains("controllerWorkout.endWhenStationary()"))
+        assertTrue(publish.contains("session == null || session.terminal"))
+        assertTrue(publish.contains("WorkoutStatus.FINALIZING, WorkoutStatus.SAVE_FAILED"))
+        assertTrue(runtime.substringAfter("fun endBikeSession(").substringBefore("private fun WorkoutCoordinator").contains("controllerWorkout?.end()"))
+    }
+
+    @Test
     fun workoutSamplesAreSeparateAndMigrationIsAdditive() {
         val store = source("NativeWorkoutDatabase")
         assertTrue(store.contains("\"fitbaus-workouts.db\", null, 3"))
