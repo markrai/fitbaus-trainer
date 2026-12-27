@@ -24,6 +24,9 @@ internal data class StagingWorkoutContext(
     val controller: ControllerWorkoutView,
     val strapGeneration: String,
     val heartRate: LocalActuationReading,
+    val referenceResistance: Int? = null,
+    val referenceObserved: Int? = null,
+    val referenceIssuedMs: Long? = null,
 )
 
 internal data class StagingResistanceOffer(
@@ -36,6 +39,7 @@ internal class StagingWorkoutControl(
     private val context: () -> StagingWorkoutContext?,
     private val clock: () -> Long,
     private val authority: LocalWorkoutActuation = LocalWorkoutActuation(LocalActuationEnvironment.STAGING_QUALIFICATION),
+    private val suspended: () -> Boolean = { false },
 ) {
     private data class UsbEvidence(
         val generation: Long,
@@ -52,12 +56,23 @@ internal class StagingWorkoutControl(
     private val usb = AtomicReference<UsbEvidence?>(null)
     private val queued = AtomicReference<LocalActuationTicket?>(null)
     @Volatile private var attemptedSession: String? = null
+    private data class AutomaticRide(val scope: LocalActuationScope, val expected: Int)
+    @Volatile private var automatic: AutomaticRide? = null
+    @Volatile private var automaticStopReason: String? = null
 
     fun view(): LocalActuationView = authority.view()
 
     fun enabled(): Boolean = view().status != LocalActuationStatus.DISABLED
 
     fun now(): Long = clock()
+
+    fun automaticEnabled(): Boolean = automatic != null
+
+    fun automaticReason(): String? = automaticStopReason
+
+    fun canEnableAutomatic(): Boolean = !suspended() && !automaticEnabled() && queued.get() == null &&
+        view().status in setOf(LocalActuationStatus.MANUAL, LocalActuationStatus.CONFIRMED, LocalActuationStatus.UNAVAILABLE) &&
+        evidence()?.ready(clock()) == true
 
     @Synchronized
     fun beginUsb(allowlist: TransmitAllowlist, firmware: Int, maxResistance: Int): Long {
@@ -97,6 +112,7 @@ internal class StagingWorkoutControl(
     }
 
     private fun evidence(): LocalActuationEvidence? {
+        if (suspended()) return null
         val bike = usb.get() ?: return null
         val workout = try { context() } catch (_: Exception) { null } ?: return null
         val controller = workout.controller
@@ -117,11 +133,15 @@ internal class StagingWorkoutControl(
             cadence = bike.cadence,
             heartRate = workout.heartRate,
             actualResistance = bike.actual,
+            prescribedTarget = workout.referenceResistance?.takeIf { it in 1..15 &&
+                workout.referenceObserved == bike.requested?.value &&
+                workout.referenceIssuedMs?.let { issued -> clock() - issued in 0L..1500L } == true
+            }?.let { if (bike.requested?.value == 0) it.coerceAtMost(3) else it },
         )
     }
 
     private fun offerFor(evidence: LocalActuationEvidence, now: Long): StagingResistanceOffer? {
-        if (!evidence.ready(now) || attemptedSession == evidence.scope.sessionId ||
+        if (automaticEnabled() || !evidence.ready(now) || attemptedSession == evidence.scope.sessionId ||
             view().status !in setOf(LocalActuationStatus.MANUAL, LocalActuationStatus.CONFIRMED,
                 LocalActuationStatus.UNAVAILABLE)) return null
         val observed = evidence.requestedLevel?.value ?: return null
@@ -156,12 +176,67 @@ internal class StagingWorkoutControl(
     }
 
     @Synchronized
-    fun cancel() {
+    fun enableAutomatic(): Boolean {
+        if (!canEnableAutomatic()) return false
+        val current = evidence() ?: return false
+        if (!current.ready(clock())) return false
+        authority.release()
+        automatic = AutomaticRide(current.scope, requireNotNull(current.requestedLevel).value)
+        automaticStopReason = null
+        return true
+    }
+
+    @Synchronized
+    fun cancel(reason: String = "Automatic resistance off; manual control") {
+        if (automatic != null) automaticStopReason = reason
+        automatic = null
         queued.set(null)
         if (view().status in setOf(LocalActuationStatus.ARMED, LocalActuationStatus.QUEUED,
                 LocalActuationStatus.TRANSMITTING, LocalActuationStatus.AWAITING_READBACK)) {
             authority.release()
         }
+    }
+
+    @Synchronized
+    fun phaseChange() {
+        if (automatic == null || queued.get() != null ||
+            view().status !in setOf(LocalActuationStatus.MANUAL, LocalActuationStatus.CONFIRMED)) cancel()
+    }
+
+    private fun sameRide(a: LocalActuationScope, b: LocalActuationScope): Boolean =
+        a.sessionId == b.sessionId && a.usbGeneration == b.usbGeneration &&
+            a.ownershipGeneration == b.ownershipGeneration && a.strapGeneration == b.strapGeneration
+
+    @Synchronized
+    private fun prepareAutomatic(current: LocalActuationEvidence, freshFieldTwo: Boolean) {
+        val ride = automatic ?: return
+        val now = clock()
+        val status = view().status
+        if (!sameRide(ride.scope, current.scope) || !current.ready(now) || status == LocalActuationStatus.UNAVAILABLE) {
+            cancel("Automatic resistance stopped; check bike and strap evidence")
+            return
+        }
+        if (status in setOf(LocalActuationStatus.ARMED, LocalActuationStatus.QUEUED,
+                LocalActuationStatus.TRANSMITTING, LocalActuationStatus.AWAITING_READBACK)) return
+        if (!freshFieldTwo) return
+        val observed = requireNotNull(current.requestedLevel).value
+        if (observed != ride.expected) {
+            cancel("Resistance changed outside automatic control")
+            return
+        }
+        val target = current.prescribedTarget ?: return
+        if (target == observed) return
+        if (!authority.arm(current, now)) {
+            cancel("Automatic resistance could not arm")
+            return
+        }
+        val ticket = authority.request(target, LocalTargetKind.PRESCRIPTION, current, now)
+        if (ticket == null) {
+            cancel("Automatic resistance request rejected")
+            return
+        }
+        automatic = ride.copy(expected = target)
+        queued.set(ticket)
     }
 
     fun advance(
@@ -173,16 +248,18 @@ internal class StagingWorkoutControl(
         beforeExchange: () -> Unit,
         afterExchange: () -> Unit,
     ): LocalExchangeResult? {
-        if (!onUsbWorker()) return null
+        if (!onUsbWorker() || suspended()) return null
         fun current(): LocalActuationEvidence? =
-            if (valid()) evidence()?.takeIf { it.scope.usbGeneration == generation } else null
+            if (valid() && !suspended()) evidence()?.takeIf { it.scope.usbGeneration == generation } else null
         val observation = current()
         if (observation == null) {
-            cancel()
+            if (suspended()) return null
+            cancel("Automatic resistance stopped; workout or bike not ready")
             return null
         }
         val queuedBeforeObservation = queued.get()
         authority.observe(observation, clock())
+        prepareAutomatic(observation, freshFieldTwo)
         val state = view().status
         if (state != LocalActuationStatus.QUEUED) {
             if (state != LocalActuationStatus.ARMED) queued.compareAndSet(queuedBeforeObservation, null)
@@ -203,6 +280,9 @@ internal class StagingWorkoutControl(
                     afterExchange()
                 }
             })
+        if (final.status == LocalActuationStatus.UNAVAILABLE) {
+            cancel("Automatic resistance stopped; ${final.reason}")
+        }
         return if (outcome != null && outcome != LocalExchangeResult.SECURITY_BLOCKED &&
             final.exchange == LocalExchangeResult.UNCERTAIN) LocalExchangeResult.UNCERTAIN else outcome
     }

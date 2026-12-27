@@ -76,7 +76,8 @@ class NativeBridgeService : Service() {
         val workoutPolicy = NativeWorkoutPolicy.resolve()
         val controllerWorkout = if (workoutPolicy.lifecycleEnabled) ControllerWorkoutLifecycle() else null
         val stagingControl = if (StagingLocalResistancePolicy.enabled()) {
-            StagingWorkoutControl({ workouts?.stagingContext() }, { SystemClock.elapsedRealtime() })
+            StagingWorkoutControl({ workouts?.stagingContext() }, { SystemClock.elapsedRealtime() },
+                suspended = { workouts?.stagingMutationInProgress() == true })
         } else null
         val session = NativeUsbSession(
             gateway = gateway,
