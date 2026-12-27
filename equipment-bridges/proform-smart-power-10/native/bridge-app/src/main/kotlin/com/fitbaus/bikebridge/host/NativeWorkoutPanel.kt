@@ -137,7 +137,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                     if (id == null) runAction(target) { target.start(it) }
                     else runAction(target) { target.startStructured(id, it) }
                 }
-                session.status == WorkoutStatus.RUNNING -> runAction(target) { target.pause(session.id, it) }
+                session.status == WorkoutStatus.RUNNING || target.isControllerPaused(session.id) ->
+                    runAction(target) { target.pause(session.id, it) }
                 session.status == WorkoutStatus.PAUSED || session.status == WorkoutStatus.INTERRUPTED ->
                     runAction(target) { target.resume(session.id, it) }
                 session.status == WorkoutStatus.FINALIZING || session.status == WorkoutStatus.SAVE_FAILED ->
@@ -282,8 +283,11 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                 null -> "Ride at your own pace"
             }
             session.status == WorkoutStatus.RUNNING -> "Recording · manual resistance"
-            session.status == WorkoutStatus.PAUSED -> if (runtime?.controllerWorkoutView() != null)
-                "Recording paused · bike session may remain active" else "Paused"
+            session.status == WorkoutStatus.PAUSED -> when {
+                runtime?.isControllerPaused(session.id) == true -> "Bike paused · pedal to resume recording"
+                runtime?.controllerWorkoutView() != null -> "Recording paused · bike session may remain active"
+                else -> "Paused"
+            }
             session.status == WorkoutStatus.INTERRUPTED -> "Interrupted · saved time only"
             else -> "Workout ended · save pending"
         })
@@ -323,6 +327,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             view?.storageError == true -> "Recover"
             !live -> "Start"
             sessionStatus == WorkoutStatus.RUNNING -> "Pause"
+            runtime?.isControllerPaused(session?.id) == true -> "Keep paused"
             sessionStatus == WorkoutStatus.PAUSED || sessionStatus == WorkoutStatus.INTERRUPTED -> "Resume"
             else -> "Retry save"
         })
@@ -338,7 +343,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         secondary.isEnabled = !busy && canFinish &&
             (controller == null || controller.canEnd || controller.canStart)
         val canCool = ready && live && phaseState != null && phaseState.phase.kind != NativePhaseKind.COOLDOWN &&
-            (sessionStatus == WorkoutStatus.RUNNING || sessionStatus == WorkoutStatus.PAUSED)
+            (sessionStatus == WorkoutStatus.RUNNING || (controller == null && sessionStatus == WorkoutStatus.PAUSED))
         cooldown.visibility = if (canCool) View.VISIBLE else View.GONE
         cooldown.isEnabled = !busy && canCool
         choose.visibility = if (live) View.GONE else View.VISIBLE

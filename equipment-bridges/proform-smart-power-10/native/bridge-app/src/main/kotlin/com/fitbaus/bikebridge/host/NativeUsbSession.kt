@@ -605,6 +605,13 @@ internal class NativeUsbSession(
                     "field18=${current.actualResistance.value} field18Polled=${BikeField.ACTUAL_RESISTANCE in fields} " +
                     "field18Current=${current.actualResistance.current}")
             }
+            if (qualifiedWorkout != null && (resistancePolled || BikeField.ACTUAL_RESISTANCE in fields)) {
+                val current = snapshot.get()
+                val actualPolled = BikeField.ACTUAL_RESISTANCE in fields
+                val actual = if (actualPolled) current.actualResistance.takeIf { it.current }?.value else null
+                Log.i(HostConstants.LOG_TAG, "Workout lifecycle telemetry cycle=$cycle rpm=$rpm watts=$watts " +
+                    "field2=$observed field2Polled=$resistancePolled field18=$actual field18Polled=$actualPolled")
+            }
             onWorkoutReading(rpm, watts, observed, resistancePolled)
             val hold = if (controllerWorkout == null) onManualHoldPoll(rpm, observed, resistancePolled) else null
             if (hold != null) {
