@@ -23,10 +23,11 @@ internal data class StagingWorkoutContext(
     val phaseStartMs: Long,
     val controller: ControllerWorkoutView,
     val strapGeneration: String,
-    val heartRate: LocalActuationReading,
+    val heartRate: LocalActuationReading?,
     val referenceResistance: Int? = null,
     val referenceObserved: Int? = null,
     val referenceIssuedMs: Long? = null,
+    val referenceRequiresHr: Boolean = true,
 )
 
 internal data class StagingResistanceOffer(
@@ -58,6 +59,7 @@ internal class StagingWorkoutControl(
     @Volatile private var attemptedSession: String? = null
     private data class AutomaticRide(val scope: LocalActuationScope, val expected: Int)
     @Volatile private var automatic: AutomaticRide? = null
+    @Volatile private var pendingAutomaticSession: String? = null
     @Volatile private var automaticStopReason: String? = null
 
     fun view(): LocalActuationView = authority.view()
@@ -66,7 +68,7 @@ internal class StagingWorkoutControl(
 
     fun now(): Long = clock()
 
-    fun automaticEnabled(): Boolean = automatic != null
+    fun automaticEnabled(): Boolean = automatic != null || pendingAutomaticSession != null
 
     fun automaticReason(): String? = automaticStopReason
 
@@ -133,6 +135,7 @@ internal class StagingWorkoutControl(
             cadence = bike.cadence,
             heartRate = workout.heartRate,
             actualResistance = bike.actual,
+            requiresFreshHeartRate = workout.referenceRequiresHr,
             prescribedTarget = workout.referenceResistance?.takeIf { it in 1..15 &&
                 workout.referenceObserved == bike.requested?.value &&
                 workout.referenceIssuedMs?.let { issued -> clock() - issued in 0L..1500L } == true
@@ -176,6 +179,15 @@ internal class StagingWorkoutControl(
     }
 
     @Synchronized
+    fun startAutomatic(sessionId: String) {
+        if (!enabled()) return
+        cancel()
+        authority.release()
+        pendingAutomaticSession = sessionId
+        automaticStopReason = null
+    }
+
+    @Synchronized
     fun enableAutomatic(): Boolean {
         if (!canEnableAutomatic()) return false
         val current = evidence() ?: return false
@@ -188,7 +200,8 @@ internal class StagingWorkoutControl(
 
     @Synchronized
     fun cancel(reason: String = "Automatic resistance off; manual control") {
-        if (automatic != null) automaticStopReason = reason
+        if (automaticEnabled()) automaticStopReason = reason
+        pendingAutomaticSession = null
         automatic = null
         queued.set(null)
         if (view().status in setOf(LocalActuationStatus.ARMED, LocalActuationStatus.QUEUED,
@@ -205,12 +218,27 @@ internal class StagingWorkoutControl(
 
     private fun sameRide(a: LocalActuationScope, b: LocalActuationScope): Boolean =
         a.sessionId == b.sessionId && a.usbGeneration == b.usbGeneration &&
-            a.ownershipGeneration == b.ownershipGeneration && a.strapGeneration == b.strapGeneration
+            a.ownershipGeneration == b.ownershipGeneration
 
     @Synchronized
     private fun prepareAutomatic(current: LocalActuationEvidence, freshFieldTwo: Boolean) {
-        val ride = automatic ?: return
         val now = clock()
+        val starting = pendingAutomaticSession
+        if (starting != null) {
+            if (current.scope.sessionId != starting) {
+                cancel("Workout changed before automatic resistance started")
+                return
+            }
+            if (!freshFieldTwo || !current.ready(now) || current.prescribedTarget == null) return
+            val observed = requireNotNull(current.requestedLevel).value
+            if (observed != 0 && observed != current.prescribedTarget) {
+                cancel("Resistance changed before automatic control started")
+                return
+            }
+            automatic = AutomaticRide(current.scope, observed)
+            pendingAutomaticSession = null
+        }
+        val ride = automatic ?: return
         val status = view().status
         if (!sameRide(ride.scope, current.scope) || !current.ready(now) || status == LocalActuationStatus.UNAVAILABLE) {
             cancel("Automatic resistance stopped; check bike and strap evidence")
@@ -253,7 +281,7 @@ internal class StagingWorkoutControl(
             if (valid() && !suspended()) evidence()?.takeIf { it.scope.usbGeneration == generation } else null
         val observation = current()
         if (observation == null) {
-            if (suspended()) return null
+            if (suspended() || (pendingAutomaticSession != null && valid())) return null
             cancel("Automatic resistance stopped; workout or bike not ready")
             return null
         }
