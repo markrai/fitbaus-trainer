@@ -2,6 +2,9 @@
 
 package com.fitbaus.bikebridge.host
 
+import com.fitbaus.workout.WorkoutStatus
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -75,6 +78,26 @@ class NativeWorkoutPanelTest {
         assertFalse(activity.contains("releaseManualHold"))
         assertTrue(usb.contains("externalResistanceEnabled && controllerWorkout == null"))
         assertFalse(runtime.contains("advisoryEngine.recommend"))
+    }
+
+    @Test
+    fun recordingPausePresentationDistinguishesAutomaticAndExplicitPause() {
+        assertEquals("BIKE PAUSED · Pedal to resume recording",
+            WorkoutPausePresentation.notice(WorkoutStatus.PAUSED, true, true))
+        assertEquals("RECORDING PAUSED · Pedaling is not being recorded. Tap Resume.",
+            WorkoutPausePresentation.notice(WorkoutStatus.PAUSED, false, true))
+        for (automatic in listOf(false, true)) {
+            assertEquals("RECORDING PAUSED · Pedaling is not being recorded. Resume when the bike session is ready.",
+                WorkoutPausePresentation.notice(WorkoutStatus.PAUSED, automatic, false))
+        }
+        assertNull(WorkoutPausePresentation.notice(null, false, false))
+        for (status in WorkoutStatus.values().filter { it != WorkoutStatus.PAUSED }) {
+            assertNull(WorkoutPausePresentation.notice(status, false, true))
+        }
+        val panel = source("NativeWorkoutPanel")
+        assertTrue(panel.contains("WorkoutPausePresentation.notice("))
+        assertTrue(panel.contains("timer.setTextColor(timerColor)"))
+        assertTrue(panel.contains("status.setTextColor(statusColor)"))
     }
 
     @Test

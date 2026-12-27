@@ -160,7 +160,6 @@ internal object BridgeUiStateMapper {
                 state.statusText + ". See Settings > Diagnostics."
             UsbPhase.Initialized, UsbPhase.Streaming -> when {
                 snapshot == null || !snapshot.connected || !snapshot.initialized -> "Bike not ready. See Settings > Diagnostics."
-                !snapshot.machine.canSetResistance -> "Resistance control unavailable. See Settings > Diagnostics."
                 else -> null
             }
         }
@@ -174,12 +173,11 @@ internal object BridgeUiStateMapper {
             (if (initialized) "Initialized" else "Not initialized")
     }
 
-    fun controlRow(snapshot: NativeTelemetrySnapshot?): String =
-        if (snapshot != null && snapshot.connected && snapshot.initialized && snapshot.machine.canSetResistance) {
-            "Available"
-        } else {
-            "Unavailable"
-        }
+    fun controlRow(snapshot: NativeTelemetrySnapshot?): String = when {
+        snapshot == null || !snapshot.connected || !snapshot.initialized -> "Unavailable"
+        snapshot.machine.canSetResistance -> "Available"
+        else -> "Remote resistance disabled"
+    }
 
     fun currentValue(metric: BridgeMetricJson?): Int? =
         if (metric != null && metric.current) metric.value else null

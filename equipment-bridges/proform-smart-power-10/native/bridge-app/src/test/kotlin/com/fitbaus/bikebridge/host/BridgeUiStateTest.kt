@@ -205,8 +205,13 @@ class BridgeUiStateTest {
         assertNull(BridgeUiStateMapper.dashboardNotice(ready, streaming, null))
         assertEquals("Bridge unavailable. See Settings > Diagnostics.",
             BridgeUiStateMapper.dashboardNotice(ready, streaming, "bind failed"))
-        assertEquals("Resistance control unavailable. See Settings > Diagnostics.",
-            BridgeUiStateMapper.dashboardNotice(ready, streaming.copy(machine = streaming.machine.copy(canSetResistance = false)), null))
+        val consoleOnly = streaming.copy(machine = streaming.machine.copy(canSetResistance = false))
+        assertNull(BridgeUiStateMapper.dashboardNotice(ready, consoleOnly, null))
+        assertEquals("Remote resistance disabled", BridgeUiStateMapper.controlRow(consoleOnly))
+        assertEquals("Bike not ready. See Settings > Diagnostics.",
+            BridgeUiStateMapper.dashboardNotice(ready, consoleOnly.copy(initialized = false), null))
+        assertEquals("Bridge unavailable. See Settings > Diagnostics.",
+            BridgeUiStateMapper.dashboardNotice(ready, consoleOnly, "bind failed"))
         assertEquals("Bike not ready. See Settings > Diagnostics.",
             BridgeUiStateMapper.dashboardNotice(ready, streaming.copy(connected = false), null))
         assertEquals("Starting", BridgeUiStateMapper.dashboardNotice(BridgeUiStateMapper.starting(), null, null))
