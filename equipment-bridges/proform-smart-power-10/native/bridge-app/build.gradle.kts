@@ -34,6 +34,15 @@ require(workoutLifecycleQualification == "off" || (!isProduction && unlockQualif
     "Workout lifecycle qualification requires staging identity and unlockQualification=auth"
 }
 
+val localResistanceQualification = (findProperty("localResistanceQualification") as String?) ?: "off"
+require(localResistanceQualification in setOf("off", "on")) {
+    "localResistanceQualification must be off or on"
+}
+require(localResistanceQualification == "off" ||
+    (!isProduction && unlockQualification == "auth" && workoutLifecycleQualification == "on")) {
+    "Local resistance qualification requires staging identity, auth, and workout lifecycle qualification"
+}
+
 val localProperties = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.exists()) file.inputStream().use { load(it) }
@@ -131,10 +140,12 @@ android {
         buildConfigField("String", "UNLOCK_QUALIFICATION", "\"$unlockQualification\"")
         buildConfigField("boolean", "PRODUCTION_IDENTITY", "$isProduction")
         buildConfigField("boolean", "WORKOUT_LIFECYCLE_QUALIFICATION", "${workoutLifecycleQualification == "on"}")
+        buildConfigField("boolean", "LOCAL_RESISTANCE_QUALIFICATION", "${localResistanceQualification == "on"}")
         val qualificationApplicationId =
             if (isProduction) "com.fitbaus.bikebridge" else "com.fitbaus.bikebridge.native"
         val qualificationSuffix =
-            if (workoutLifecycleQualification == "on") ";fitbaus.workoutLifecycleQualification=on" else ""
+            (if (workoutLifecycleQualification == "on") ";fitbaus.workoutLifecycleQualification=on" else "") +
+                (if (localResistanceQualification == "on") ";fitbaus.localResistanceQualification=on" else "")
         buildConfigField(
             "String",
             "QUALIFICATION_IDENTITY",
