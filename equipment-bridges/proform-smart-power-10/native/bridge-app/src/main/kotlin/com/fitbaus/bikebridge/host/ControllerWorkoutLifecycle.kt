@@ -87,7 +87,9 @@ internal object ControllerWorkoutTransition {
         if (!valid()) return unknown("Idle outcome unresolved")
         val idle = read()
         if (idle?.mode != WorkoutMode.IDLE || !valid()) return unknown("Idle readback not confirmed")
-        return ControllerWorkoutOutcome(true, WorkoutMode.IDLE, false, "Bike session ended; check physical load before dismounting")
+        val detail = if (idle.requestedZero == true) "Bike session ended; requested level 0"
+            else "Bike session ended; requested level 0 not confirmed"
+        return ControllerWorkoutOutcome(true, WorkoutMode.IDLE, false, detail)
     }
 }
 

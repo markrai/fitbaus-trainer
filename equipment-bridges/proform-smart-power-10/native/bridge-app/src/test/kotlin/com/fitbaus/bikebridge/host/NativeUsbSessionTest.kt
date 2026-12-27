@@ -23,6 +23,7 @@ import com.fitbaus.bikebridge.protocol.EquipmentRequests
 import com.fitbaus.bikebridge.protocol.EquipmentStatus
 import com.fitbaus.bikebridge.protocol.IdentityResult
 import com.fitbaus.bikebridge.protocol.MachineIdentity
+import com.fitbaus.bikebridge.protocol.WorkoutMode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -708,6 +709,97 @@ class NativeUsbSessionTest {
         assertFalse(sentCommands(transport).contains(128))
         assertFalse(sentCommands(transport).contains(136))
     }
+
+    @Test
+    fun workoutLifecycleUsesOnlyThreeModeWritesAfterExplicitActions() {
+        val transport = ScriptedBikeTransport(softwareVersion = 83, resistanceReply = byteArrayOf(0, 0),
+            qualificationStationary = true).apply {
+            locked = true
+            identityMode = IdentityMode.Valid
+        }
+        val lifecycle = ControllerWorkoutLifecycle(waitMs = 4000L)
+        val session = qualificationSession(transport, lifecycle)
+        try {
+            session.start()
+            waitUntil(session, 4000L) { lifecycle.view().canStart }
+            assertEquals(emptyList<ByteArray>(), nonemptyWritePackets(transport))
+            assertEquals(503, session.setResistance(3).statusCode)
+            assertTrue(lifecycle.start(), lifecycle.view().detail)
+            assertTrue(lifecycle.view().owned)
+            assertEquals(WorkoutMode.RUNNING, lifecycle.view().mode)
+            assertFalse(lifecycle.start())
+            transport.workoutMode = WorkoutMode.PAUSE.code
+            waitUntil(session, 4000L) { lifecycle.view().mode == WorkoutMode.PAUSE }
+            assertTrue(lifecycle.end(), lifecycle.view().detail)
+            assertEquals(WorkoutMode.IDLE, lifecycle.view().mode)
+            assertFalse(lifecycle.view().owned)
+            assertEquals(listOf(WorkoutMode.RUNNING, WorkoutMode.RESULTS, WorkoutMode.IDLE).map {
+                EquipmentRequests.writeWorkoutMode(EquipmentDevice.FITNESS_BIKE, it).encode().toList()
+            }, nonemptyWritePackets(transport).map { it.toList() })
+            assertEquals(1, commandCount(transport, EquipmentCommand.VERIFY_SECURITY))
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun workoutModeSecurityBlockStopsWithoutRetryOrAdditionalAuthentication() {
+        val transport = ScriptedBikeTransport(softwareVersion = 83, resistanceReply = byteArrayOf(0, 0),
+            qualificationStationary = true).apply {
+            locked = true
+            identityMode = IdentityMode.Valid
+        }
+        val lifecycle = ControllerWorkoutLifecycle(waitMs = 4000L)
+        val session = qualificationSession(transport, lifecycle)
+        try {
+            session.start()
+            waitUntil(session, 4000L) { lifecycle.view().canStart }
+            transport.securityBlockResistanceWrite = true
+            assertFalse(lifecycle.start())
+            waitUntil(session, 4000L) { !session.usbWorkerAlive() }
+            assertFalse(lifecycle.view().canStart)
+            assertEquals(1, nonemptyWritePackets(transport).size)
+            assertEquals(1, commandCount(transport, EquipmentCommand.VERIFY_SECURITY))
+            assertFalse(lifecycle.end())
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun unconfirmedModeIsNotRetriedAndDoesNotOwnTheSession() {
+        val transport = ScriptedBikeTransport(softwareVersion = 83, resistanceReply = byteArrayOf(0, 0),
+            qualificationStationary = true).apply {
+            locked = true
+            identityMode = IdentityMode.Valid
+            modeReadbackStuck = true
+        }
+        val lifecycle = ControllerWorkoutLifecycle(waitMs = 4000L)
+        val session = qualificationSession(transport, lifecycle)
+        try {
+            session.start()
+            waitUntil(session, 4000L) { lifecycle.view().canStart }
+            assertFalse(lifecycle.start())
+            waitUntil(session, 4000L) { lifecycle.view().mode == WorkoutMode.IDLE }
+            assertFalse(lifecycle.view().owned)
+            assertEquals(1, nonemptyWritePackets(transport).size)
+            assertEquals(1, commandCount(transport, EquipmentCommand.VERIFY_SECURITY))
+        } finally {
+            session.stop()
+        }
+    }
+
+    private fun qualificationSession(
+        transport: ScriptedBikeTransport,
+        lifecycle: ControllerWorkoutLifecycle,
+    ) = NativeUsbSession(
+        gateway = gatewayFor(transport),
+        requestPermission = { false },
+        minRequestSpacingMs = 2L,
+        coldStartWritePlan = ColdStartWritePlan.AuthOnly,
+        workerOwnership = workerOwnership,
+        controllerWorkout = lifecycle,
+    )
 
     @Test
     fun authOnlyColdStartSendsOneVerifySecurityThenAcceptsField2Write() {
@@ -1762,6 +1854,7 @@ private class ScriptedBikeTransport(
     @Volatile var idleLockout = false
     @Volatile var lockoutReadbackStuck = false
     @Volatile var workoutMode = 1
+    @Volatile var modeReadbackStuck = false
     private val sentPackets = CopyOnWriteArrayList<ByteArray>()
     val sent: List<ByteArray> get() = sentPackets.toList()
 
@@ -1858,6 +1951,7 @@ private class ScriptedBikeTransport(
                     return TransportResult.Failed(TransportFailureClass.IN_TIMEOUT_OR_FAILURE)
                 }
                 if (writeMaskBytes == 12 && !lockoutReadbackStuck) idleLockout = true
+                if (writeMaskBytes == 2 && !modeReadbackStuck) workoutMode = request[6].toInt() and 0xFF
                 return TransportResult.Ok(
                     statusFrame(device, EquipmentCommand.READ_WRITE_DATA.id, EquipmentStatus.DONE.code!!),
                 )
@@ -1868,6 +1962,11 @@ private class ScriptedBikeTransport(
             if (fields == listOf(12)) return TransportResult.Ok(rw(byteArrayOf(workoutMode.toByte())))
             if (fields == listOf(34) || fields == listOf(35)) return TransportResult.Ok(rw(byteArrayOf(30, 0)))
             if (fields == listOf(95)) return TransportResult.Ok(rw(byteArrayOf(if (idleLockout) 1 else 0)))
+            if (fields == listOf(35, 95)) return TransportResult.Ok(rw(byteArrayOf(120, 0, if (idleLockout) 1 else 0)))
+            if (fields == listOf(3, 5, 12)) return TransportResult.Ok(rw(
+                if (qualificationStationary) byteArrayOf(0, 0, 0, 0, workoutMode.toByte())
+                else byteArrayOf(0x64, 0, 0x3C, 0, workoutMode.toByte()),
+            ))
             if (fields == listOf(108)) return TransportResult.Ok(rw(byteArrayOf(1)))
             if (fields == listOf(96)) return TransportResult.Ok(statusFrame(device,
                 EquipmentCommand.READ_WRITE_DATA.id, EquipmentStatus.COMMAND_NOT_SUPPORTED.code!!))

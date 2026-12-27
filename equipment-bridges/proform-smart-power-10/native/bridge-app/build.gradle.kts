@@ -133,10 +133,12 @@ android {
         buildConfigField("boolean", "WORKOUT_LIFECYCLE_QUALIFICATION", "${workoutLifecycleQualification == "on"}")
         val qualificationApplicationId =
             if (isProduction) "com.fitbaus.bikebridge" else "com.fitbaus.bikebridge.native"
+        val qualificationSuffix =
+            if (workoutLifecycleQualification == "on") ";fitbaus.workoutLifecycleQualification=on" else ""
         buildConfigField(
             "String",
             "QUALIFICATION_IDENTITY",
-            "\"fitbaus.applicationId=$qualificationApplicationId;fitbaus.unlockQualification=$unlockQualification;fitbaus.workoutLifecycleQualification=$workoutLifecycleQualification\"",
+            "\"fitbaus.applicationId=$qualificationApplicationId;fitbaus.unlockQualification=$unlockQualification$qualificationSuffix\"",
         )
     }
 
