@@ -33,7 +33,9 @@ class HistoryQualificationRunner : Instrumentation() {
             val archive = File(targetContext.filesDir, "history-qualification.zip")
             check(HistoryBundleReader.archiveSha(archive) == sha)
             val name = "history-qualification-${UUID.randomUUID()}.db"
-            NativeWorkoutDatabase(targetContext, name).use { store ->
+            // SQLiteOpenHelper only implements AutoCloseable from API 29, so use {} fails on the console.
+            val store = NativeWorkoutDatabase(targetContext, name)
+            try {
                 var elapsed = 0L
                 val coordinator = WorkoutCoordinator(store, { "qualification-native" },
                     { WorkoutClock(elapsed, 1000L + elapsed) }, { true })
@@ -102,6 +104,8 @@ class HistoryQualificationRunner : Instrumentation() {
                 result.putLong("orphan_bike", imported.receipt.orphanBike)
                 result.putLong("undefined_count", imported.receipt.undefinedCount)
                 result.putString("archive_sha256", sha)
+            } finally {
+                store.close()
             }
             result.putString("status", "ISOLATED_HISTORY_IMPORT_PASS")
             finish(Activity.RESULT_OK, result)
