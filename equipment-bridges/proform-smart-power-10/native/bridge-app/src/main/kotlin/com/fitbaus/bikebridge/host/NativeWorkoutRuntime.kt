@@ -253,21 +253,10 @@ internal class NativeWorkoutRuntime(
     }
 
     fun resume(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) {
-        val controller = controllerWorkout?.view()
-        val current = view().session
-        when {
-            controller == null -> this.resume(id)
-            !controller.canResumeRecording || current?.id != id -> WorkoutResult.REJECTED
-            controller.mode == WorkoutMode.PAUSE && current.status == WorkoutStatus.PAUSED -> {
-                recordingPolicy.arm(id)
-                WorkoutResult.APPLIED
-            }
-            controller.mode == WorkoutMode.RUNNING -> {
-                recordingPolicy.clear()
-                this.resume(id)
-            }
-            else -> WorkoutResult.REJECTED
-        }
+        val controller = controllerWorkout
+        if (controller == null) this.resume(id)
+        else recordingPolicy.resume(this, id, controller.view(), controller::start,
+            controller::endWhenStationary, { closed })
     }
 
     fun finish(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) {
