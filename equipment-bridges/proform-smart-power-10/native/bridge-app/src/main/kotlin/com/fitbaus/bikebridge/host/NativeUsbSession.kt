@@ -675,6 +675,12 @@ internal class NativeUsbSession(
                             qualifiedWorkout.view().let { it.owned && !it.busy && it.mode == WorkoutMode.RUNNING } },
                         beforeExchange = { waitForRequestSpacing() },
                         afterExchange = { lastExchangeAtMs = System.currentTimeMillis() },
+                        controllerPaused = transport.isAttached() && controllerUnlocked.get() &&
+                            !workoutSecurityLatched.get() && qualifiedWorkout.view().let {
+                                (it.owned && it.mode == WorkoutMode.PAUSE) ||
+                                    (localControl.isPausedForResume() &&
+                                        (it.mode == WorkoutMode.RESULTS && it.owned || it.mode == WorkoutMode.IDLE))
+                            },
                     )
                     if (outcome != null) Log.i(HostConstants.LOG_TAG, "Staging local resistance outcome=$outcome")
                     if (outcome == LocalExchangeResult.SECURITY_BLOCKED) {
