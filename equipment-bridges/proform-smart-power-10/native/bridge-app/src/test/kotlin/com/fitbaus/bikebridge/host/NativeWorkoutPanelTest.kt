@@ -100,6 +100,8 @@ class NativeWorkoutPanelTest {
         }
         val panel = source("NativeWorkoutPanel")
         assertTrue(panel.contains("WorkoutPausePresentation.notice("))
+        assertTrue(panel.contains("-> controller.canResumeWorkout"))
+        assertTrue(source("NativeWorkoutRuntime").contains("recordingPolicy.resume(this, id, controller.view(), controller::start,"))
         assertTrue(panel.contains("timer.setTextColor(timerColor)"))
         assertTrue(panel.contains("status.setTextColor(statusColor)"))
     }
