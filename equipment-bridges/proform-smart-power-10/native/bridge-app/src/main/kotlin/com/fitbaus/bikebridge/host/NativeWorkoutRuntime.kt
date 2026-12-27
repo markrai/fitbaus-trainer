@@ -36,6 +36,7 @@ internal class NativeWorkoutRuntime(
     context: Context,
     private val readHeartRate: () -> NativeHeartRateObservation? = { null },
     private val bikeReady: () -> Boolean = { false },
+    private val controllerWorkout: ControllerWorkoutLifecycle? = null,
 ) : AutoCloseable {
     private val epoch = UUID.randomUUID().toString()
     private val sequence = AtomicLong()
@@ -47,10 +48,11 @@ internal class NativeWorkoutRuntime(
     )
     private val bike = AtomicReference(BikeReadings(null, null, null))
     private val database = NativeWorkoutDatabase(context)
+    private val capacityAvailable = { StatFs(context.filesDir.absolutePath).availableBytes >= ConsoleStorageMonitor.LOW_BYTES }
     private val coordinator = WorkoutCoordinator(database,
         newId = { UUID.randomUUID().toString() },
         clock = { WorkoutClock(SystemClock.elapsedRealtime(), System.currentTimeMillis()) },
-        hasCapacity = { StatFs(context.filesDir.absolutePath).availableBytes >= ConsoleStorageMonitor.LOW_BYTES },
+        hasCapacity = capacityAvailable,
     )
     @Volatile private var closed = false
     @Volatile private var latest = WorkoutView(null, false, false)
@@ -81,6 +83,8 @@ internal class NativeWorkoutRuntime(
 
     fun view(): WorkoutView = latest
 
+    fun controllerWorkoutView(): ControllerWorkoutView? = controllerWorkout?.view()
+
     fun phaseCue(): WorkoutPhaseCue? = if (closed) null else latestCue
 
     fun manualHoldView(): ManualHoldView = manualHold.view()
@@ -107,8 +111,8 @@ internal class NativeWorkoutRuntime(
     }
 
     fun armManualHold(id: String): Boolean {
-        if (!holdSessionAllowed(id)) {
-            Log.i(TAG, "Manual hold arm rejected: workout not running")
+        if (controllerWorkout != null || !holdSessionAllowed(id)) {
+            Log.i(TAG, "Manual hold arm rejected: workout not running or lifecycle qualification active")
             return false
         }
         val before = manualHold.view()
@@ -244,26 +248,57 @@ internal class NativeWorkoutRuntime(
 
     fun plans(): List<NativeWorkoutPlan> = catalog?.plans.orEmpty()
 
-    fun start(onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { this.start() }
+    fun start(onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { startControllerWorkout(null) }
 
     fun startStructured(id: String, onResult: (WorkoutResult) -> Unit) = submit(onResult) {
         val plan: FrozenWorkoutPlan = catalog?.let { available ->
             if (available.plans.none { it.id == id }) null else available.freeze(id)
         } ?: return@submit WorkoutResult.REJECTED
-        this.start(plan)
+        startControllerWorkout(plan)
     }
 
     fun earlyCooldown(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { this.earlyCooldown(id) }
 
     fun pause(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { this.pause(id) }
 
-    fun resume(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { this.resume(id) }
+    fun resume(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) {
+        if (controllerWorkout != null && !controllerWorkout.view().canResumeRecording) WorkoutResult.REJECTED
+        else this.resume(id)
+    }
 
-    fun finish(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { this.finish(id) }
+    fun finish(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) {
+        val current = view().session
+        if (controllerWorkout != null && (current?.id != id ||
+            current.status !in setOf(WorkoutStatus.RUNNING, WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED) ||
+            !controllerWorkout.end())) WorkoutResult.REJECTED else this.finish(id)
+    }
 
     fun retrySave(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { this.retrySave(id) }
 
-    fun discard(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { this.discard(id) }
+    fun discard(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) {
+        val current = view().session
+        if (controllerWorkout != null && (current?.id != id || current.terminal || !controllerWorkout.end()))
+            WorkoutResult.REJECTED else this.discard(id)
+    }
+
+    fun endBikeSession(onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) {
+        if (controllerWorkout?.end() == true) WorkoutResult.APPLIED else WorkoutResult.REJECTED
+    }
+
+    private fun WorkoutCoordinator.startControllerWorkout(plan: FrozenWorkoutPlan?): WorkoutResult {
+        val controller = controllerWorkout ?: return start(plan)
+        val current = view()
+        if (!current.ready) return WorkoutResult.STORAGE_FAILED
+        if (current.session?.terminal == false || !capacityAvailable() || closed) return WorkoutResult.REJECTED
+        if (!controller.start()) return WorkoutResult.REJECTED
+        if (closed) {
+            controller.endWhenStationary()
+            return WorkoutResult.REJECTED
+        }
+        val result = start(plan)
+        if (result != WorkoutResult.APPLIED) controller.endWhenStationary()
+        return result
+    }
 
     private fun submit(onResult: (WorkoutResult) -> Unit = {}, action: WorkoutCoordinator.() -> WorkoutResult) {
         releaseManualHold()
@@ -308,6 +343,10 @@ internal class NativeWorkoutRuntime(
         updateAdvisory()
         if (latest.storageError && !previous.storageError) Log.e(TAG, "Workout persistence unavailable; restore required")
         val session = latest.session
+        if (controllerWorkout != null && previous.session?.terminal == false &&
+            (session == null || session.terminal || session.status in setOf(WorkoutStatus.FINALIZING, WorkoutStatus.SAVE_FAILED))) {
+            controllerWorkout.endWhenStationary()
+        }
         val recording = !closed && latest.ready && session?.status == WorkoutStatus.RUNNING
         if (!recording) {
             releaseManualHold()
@@ -319,6 +358,12 @@ internal class NativeWorkoutRuntime(
                 if (!closed) {
                     collect()
                     val current = coordinator.view().session
+                    if (controllerWorkout != null && current?.status == WorkoutStatus.RUNNING &&
+                        !controllerWorkout.view().canResumeRecording) {
+                        coordinator.pause(current.id)
+                        publish()
+                        return@scheduleWithFixedDelay
+                    }
                     if (current?.plannedEndMs != null && current.status == WorkoutStatus.RUNNING) {
                         val result = coordinator.completeIfDue(current.id)
                         if (result != WorkoutResult.NO_OP) publish()
