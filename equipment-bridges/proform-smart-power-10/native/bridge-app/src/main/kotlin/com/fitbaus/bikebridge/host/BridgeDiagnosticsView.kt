@@ -24,11 +24,13 @@ internal class BridgeDiagnosticsView(context: Context) : LinearLayout(context) {
     private lateinit var machineValue: TextView
     private lateinit var bridgeValue: TextView
     private lateinit var httpValue: TextView
+    private val storagePanel = ConsoleStoragePanel(context)
     private val endpoint = DashboardEndpointState { LanEndpointDisplay.format(BridgeHttpJson.DEFAULT_PORT) }
 
     init {
         orientation = VERTICAL
         addView(buildDiagnostics())
+        addView(storagePanel)
     }
 
     fun refresh(force: Boolean = false) {
@@ -39,6 +41,7 @@ internal class BridgeDiagnosticsView(context: Context) : LinearLayout(context) {
             else BridgeUiStateMapper.map(session.phase(), session.statusLine(), telemetry)
         bind(state, telemetry)
         bindHttpEndpoint(force, service?.isHttpListening(), service?.httpError())
+        storagePanel.refresh(force)
     }
 
     private fun bind(state: BridgeUiState, telemetry: NativeTelemetrySnapshot?) {
