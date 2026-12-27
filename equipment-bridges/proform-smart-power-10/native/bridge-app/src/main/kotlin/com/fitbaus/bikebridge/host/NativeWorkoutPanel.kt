@@ -89,7 +89,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                 bind(target)
             }
         }
-        stagingCancel.text = "Cancel qualification request"
+        stagingCancel.text = "Cancel request (does not unload bike)"
         stagingCancel.setOnClickListener {
             cancelStagingControl()
             bind(runtime)
