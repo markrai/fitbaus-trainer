@@ -98,7 +98,7 @@ internal class StagingWorkoutControl(
 
     private fun evidence(): LocalActuationEvidence? {
         val bike = usb.get() ?: return null
-        val workout = context() ?: return null
+        val workout = try { context() } catch (_: Exception) { null } ?: return null
         val controller = workout.controller
         if (controller.ownershipGeneration <= 0L) return null
         return LocalActuationEvidence(
