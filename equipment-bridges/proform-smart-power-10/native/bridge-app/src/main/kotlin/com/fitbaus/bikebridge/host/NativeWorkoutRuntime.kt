@@ -264,18 +264,13 @@ internal class NativeWorkoutRuntime(
     }
 
     fun finish(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) {
-        val current = view().session
-        if (controllerWorkout != null && (current?.id != id ||
-            current.status !in setOf(WorkoutStatus.RUNNING, WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED) ||
-            !controllerWorkout.end())) WorkoutResult.REJECTED else this.finish(id)
+        this.finish(id)
     }
 
     fun retrySave(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { this.retrySave(id) }
 
     fun discard(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) {
-        val current = view().session
-        if (controllerWorkout != null && (current?.id != id || current.terminal || !controllerWorkout.end()))
-            WorkoutResult.REJECTED else this.discard(id)
+        this.discard(id)
     }
 
     fun endBikeSession(onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) {
