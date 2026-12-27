@@ -42,7 +42,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val phase = label("", 16f, Color.rgb(250, 204, 21))
     private val nextPhase = label("", 13f, Color.LTGRAY)
     private val advisoryLine = label("", 13f, Color.rgb(180, 210, 255))
-    private val resistanceMode = Button(activity).apply { visibility = View.GONE }
     private val progress = WorkoutProgressView(activity)
     private var selectedPlanId: String? = null
     private var selectionDialog: AlertDialog? = null
@@ -69,15 +68,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(nextPhase)
         addView(advisoryLine)
-        addView(resistanceMode)
-        resistanceMode.setOnClickListener {
-            val target = runtime ?: return@setOnClickListener
-            if (hostResumed && !busy && isShown) {
-                if (target.automaticResistanceEnabled()) target.cancelStagingTest()
-                else target.enableAutomaticResistance()
-                bind(target)
-            }
-        }
         addView(message)
         val row = LinearLayout(activity)
         row.orientation = HORIZONTAL
@@ -145,17 +135,12 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
 
     fun onHostPause() {
         hostResumed = false
-        cancelStagingControl()
         historyRequest += 1
         historyBusy = false
         historyDialog?.dismiss()
         historyDialog = null
         selectionDialog?.dismiss()
         selectionDialog = null
-    }
-
-    fun cancelStagingControl() {
-        runtime?.cancelStagingTest()
     }
 
     private fun chooseWorkout() {
@@ -182,7 +167,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
 
     fun bind(nextRuntime: NativeWorkoutRuntime?) {
         if (runtime !== nextRuntime) {
-            cancelStagingControl()
             runtime = nextRuntime
             request += 1
             historyRequest += 1
@@ -248,7 +232,12 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         progress.bind(timeline)
         val guidance = runtime?.advisory()?.takeIf { projection != null && it.visibleFor(projection.key, now) }
         val automatic = runtime?.automaticResistanceEnabled() == true
-        val targetText = if (projection == null || !ready || sessionStatus != WorkoutStatus.RUNNING) "" else {
+        val automationWarning = if (live && session?.frozenPlan != null && !automatic &&
+            sessionStatus == WorkoutStatus.RUNNING) {
+            val reason = runtime?.automaticResistanceReason()
+            "Automatic resistance unavailable" + (reason?.let { ": $it" } ?: "") + ". Use the bike controls."
+        } else ""
+        val targetText = if (projection == null || !ready || sessionStatus != WorkoutStatus.RUNNING || !automatic) "" else {
             val resistance = guidance?.referenceResistance
             val cadence = guidance?.referenceCadence
             if (resistance != null && cadence != null) "Target R$resistance · $cadence RPM"
@@ -256,12 +245,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         }
         setText(advisoryLine, targetText)
         advisoryLine.visibility = if (targetText.isEmpty()) View.GONE else View.VISIBLE
-        val hasResistanceControl = runtime?.stagingView() != null
-        val showResistanceMode = hasResistanceControl && projection != null &&
-            sessionStatus == WorkoutStatus.RUNNING && ready
-        resistanceMode.visibility = if (showResistanceMode) View.VISIBLE else View.GONE
-        resistanceMode.isEnabled = !busy && (automatic || runtime?.canEnableAutomaticResistance() == true)
-        setText(resistanceMode, if (automatic) "Manual resistance" else "Automatic resistance")
         setText(status, when {
             view == null -> "Workout service unavailable"
             view.storageError -> "Workout storage unavailable. Recover the last saved checkpoint."
@@ -273,11 +256,13 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                     if (session.status == WorkoutStatus.COMPLETED) "Last workout saved" else "Ride at your own pace"
                 null -> "Ride at your own pace"
             }
-            session.status == WorkoutStatus.RUNNING -> if (automatic) "Automatic resistance" else "Manual resistance"
+            session.status == WorkoutStatus.RUNNING -> automationWarning
             session.status == WorkoutStatus.PAUSED -> requireNotNull(pauseNotice)
             session.status == WorkoutStatus.INTERRUPTED -> "Interrupted · saved time only"
             else -> "Workout ended · save pending"
         })
+        status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
+        if (automationWarning.isNotEmpty()) status.setTextColor(pausedColor)
         val controllerText = controller?.takeIf { it.busy || it.mode == null ||
             (live && !it.owned && !it.canStart) || (!live && !it.canStart) }?.detail.orEmpty()
         setText(controllerStatus, controllerText)

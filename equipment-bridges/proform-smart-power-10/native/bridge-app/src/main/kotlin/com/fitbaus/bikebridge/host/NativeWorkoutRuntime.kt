@@ -197,7 +197,11 @@ internal class NativeWorkoutRuntime(
     }
 
     fun clearBike() {
-        cancelStagingTest()
+        stagingControl?.cancel("Bike telemetry lost")
+        resetBikeReadings()
+    }
+
+    private fun resetBikeReadings() {
         while (true) {
             val old = bike.get()
             if (bike.compareAndSet(old, BikeReadings(null, null, null, old.continuity + 1))) break
@@ -241,7 +245,7 @@ internal class NativeWorkoutRuntime(
             WorkoutResult.REJECTED else this.earlyCooldown(id)
     }
 
-    fun pause(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) {
+    fun pause(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult, preservePause = true) {
         val current = view().session
         if (current?.id == id && current.status == WorkoutStatus.PAUSED && recordingPolicy.isAutomaticPause(id)) {
             recordingPolicy.clear()
@@ -252,7 +256,7 @@ internal class NativeWorkoutRuntime(
         }
     }
 
-    fun resume(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) {
+    fun resume(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult, preservePause = true) {
         val controller = controllerWorkout
         if (controller == null) this.resume(id)
         else recordingPolicy.resume(this, id, controller.view(), controller::start,
@@ -297,14 +301,15 @@ internal class NativeWorkoutRuntime(
     }
 
     private fun submit(onResult: (WorkoutResult) -> Unit = {}, preserveAutomatic: Boolean = false,
-        action: WorkoutCoordinator.() -> WorkoutResult) {
+        preservePause: Boolean = false, action: WorkoutCoordinator.() -> WorkoutResult) {
         if (closed) {
             onResult(WorkoutResult.STORAGE_FAILED)
             return
         }
         if (stagingControl != null) {
             stagingMutations.incrementAndGet()
-            if (preserveAutomatic) stagingControl.phaseChange() else cancelStagingTest()
+            if (preserveAutomatic) stagingControl.phaseChange()
+            else if (!preservePause) cancelStagingTest()
         }
         worker.execute {
             try {
@@ -335,7 +340,13 @@ internal class NativeWorkoutRuntime(
             return false
         }
         val adjustment = recordingPolicy.reconcile(session.id, session.status, controller)
-        if (adjustment != RecordingAdjustment.None) cancelStagingTest()
+        if (adjustment == RecordingAdjustment.Pause) {
+            val normalPause = (controller.owned && controller.mode == WorkoutMode.PAUSE) ||
+                (stagingControl?.isPausedForResume() == true &&
+                    (controller.mode == WorkoutMode.IDLE || (controller.owned && controller.mode == WorkoutMode.RESULTS)))
+            if (normalPause) stagingControl?.pauseAutomatic()
+            else stagingControl?.cancel("Bike session unavailable")
+        }
         val result = when (adjustment) {
             RecordingAdjustment.None -> return false
             RecordingAdjustment.Pause -> coordinator.pause(session.id)
@@ -366,7 +377,9 @@ internal class NativeWorkoutRuntime(
 
     private fun publish() {
         val previous = latest
-        latest = coordinator.view()
+        val next = coordinator.view()
+        if (next.ready && next.session?.status == WorkoutStatus.PAUSED) stagingControl?.pauseAutomatic()
+        latest = next
         latestCue = cueTracker.update(latest, SystemClock.elapsedRealtime())
         updateAdvisory()
         if (latest.storageError && !previous.storageError) Log.e(TAG, "Workout persistence unavailable; restore required")
@@ -377,7 +390,8 @@ internal class NativeWorkoutRuntime(
         }
         val recording = !closed && latest.ready && session?.status == WorkoutStatus.RUNNING
         if (!recording) {
-            clearBike()
+            if (!latest.ready || session?.status != WorkoutStatus.PAUSED) cancelStagingTest()
+            resetBikeReadings()
         }
         val monitor = recording || (!closed && latest.ready && controllerWorkout != null &&
             session?.status == WorkoutStatus.PAUSED)

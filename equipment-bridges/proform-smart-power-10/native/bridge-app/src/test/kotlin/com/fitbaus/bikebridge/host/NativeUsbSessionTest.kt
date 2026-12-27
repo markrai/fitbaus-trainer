@@ -762,9 +762,11 @@ class NativeUsbSessionTest {
         }
         val lifecycle = ControllerWorkoutLifecycle(waitMs = 4000L)
         val clock = { System.nanoTime() / 1_000_000L }
+        val target = AtomicInteger(3)
+        val observed = AtomicInteger(0)
         val control = StagingWorkoutControl({
             StagingWorkoutContext("threshold", "warmup", 0L, lifecycle.view(), "no-strap", null,
-                referenceResistance = 3, referenceObserved = 0, referenceIssuedMs = clock(),
+                referenceResistance = target.get(), referenceObserved = observed.get(), referenceIssuedMs = clock(),
                 referenceRequiresHr = false)
         }, clock, LocalWorkoutActuation(LocalActuationEnvironment.OFFLINE_FIXTURE))
         val session = NativeUsbSession(
@@ -790,6 +792,18 @@ class NativeUsbSessionTest {
             assertEquals(3, session.snapshot().resistance.value)
             assertEquals(1, field2WriteCount(transport))
             assertEquals(503, session.setResistance(3).statusCode)
+            observed.set(3)
+            transport.qualificationStationary = true
+            transport.workoutMode = WorkoutMode.PAUSE.code
+            waitUntil(session, 4000L) { lifecycle.view().mode == WorkoutMode.PAUSE && control.isPausedForResume() }
+            assertTrue(control.automaticEnabled())
+            assertEquals(1, field2WriteCount(transport))
+            target.set(5)
+            transport.workoutMode = WorkoutMode.RUNNING.code
+            transport.qualificationStationary = false
+            waitUntil(session, 4000L) { control.view().requestedReadback?.value == 5 }
+            assertTrue(control.automaticEnabled())
+            assertEquals(2, field2WriteCount(transport))
         } finally {
             session.stop()
         }
