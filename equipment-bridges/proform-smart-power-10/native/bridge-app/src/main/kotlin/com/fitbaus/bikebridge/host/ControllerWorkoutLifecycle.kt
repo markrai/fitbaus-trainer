@@ -36,6 +36,7 @@ internal data class ControllerWorkoutView(
     val canStart: Boolean get() = !busy && mode == WorkoutMode.IDLE
     val canEnd: Boolean get() = !busy && mode in setOf(WorkoutMode.RUNNING, WorkoutMode.PAUSE, WorkoutMode.RESULTS)
     val canResumeRecording: Boolean get() = !busy && owned && mode in setOf(WorkoutMode.RUNNING, WorkoutMode.PAUSE)
+    val canResumeWorkout: Boolean get() = canResumeRecording || canStart
 }
 
 internal object ControllerWorkoutTransition {
