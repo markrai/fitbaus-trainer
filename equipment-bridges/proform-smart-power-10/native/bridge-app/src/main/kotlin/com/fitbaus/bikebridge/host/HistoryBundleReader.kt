@@ -25,6 +25,7 @@ internal data class HistoryBundleReceipt(
     val undefinedCount: Long,
     val manifest: ByteArray,
     val ledger: ByteArray,
+    val dataBytes: Long,
 )
 
 internal object HistoryBundleReader {
@@ -181,7 +182,8 @@ internal object HistoryBundleReader {
         historyRequire(size == member.bytes && hex(digest.digest()) == member.sha, "NDJSON integrity mismatch")
     }
 
-    fun read(file: File, expectedSha: String, onRow: (HistoryBundleRow) -> Unit): HistoryBundleReceipt {
+    fun read(file: File, expectedSha: String, onHeader: (HistoryBundleReceipt) -> Unit = {},
+        onRow: (HistoryBundleRow) -> Unit): HistoryBundleReceipt {
         historyRequire(shaPattern.matches(expectedSha) && archiveSha(file) == expectedSha, "Archive SHA-256 mismatch")
         val receipt = ZipFile(file).use { zip ->
             val entries = zip.entries().toList()
@@ -222,6 +224,12 @@ internal object HistoryBundleReader {
             val undefinedCount = paths.values.sumOf { it.size }.toLong()
             historyRequire(undefinedCount == manifest["undefined_properties_omitted"].historySecond(),
                 "Undefined ledger count mismatch")
+            val declared = HistoryBundleReceipt(expectedSha, expectedCounts,
+                manifest["orphan_hr_rows"].historySecond(), manifest["orphan_bike_rows"].historySecond(),
+                undefinedCount, manifestBytes, ledger, sizes.values.sumOf { it.bytes })
+            historyRequire(declared.orphanHr <= expectedCounts.getValue(HistoryStore.HR) &&
+                declared.orphanBike <= expectedCounts.getValue(HistoryStore.BIKE), "Invalid orphan counts")
+            onHeader(declared)
             val workoutIds = HashSet<String>()
             var orphanHr = 0L
             var orphanBike = 0L
@@ -246,9 +254,8 @@ internal object HistoryBundleReader {
                 historyRequire(count == expectedCounts.getValue(store), "Store count mismatch")
             }
             historyRequire(paths.isEmpty(), "Undefined ledger refers to missing row")
-            historyRequire(orphanHr == manifest["orphan_hr_rows"].historySecond() &&
-                orphanBike == manifest["orphan_bike_rows"].historySecond(), "Orphan count mismatch")
-            HistoryBundleReceipt(expectedSha, expectedCounts, orphanHr, orphanBike, undefinedCount, manifestBytes, ledger)
+            historyRequire(orphanHr == declared.orphanHr && orphanBike == declared.orphanBike, "Orphan count mismatch")
+            declared
         }
         historyRequire(archiveSha(file) == expectedSha, "Archive changed during import")
         return receipt
