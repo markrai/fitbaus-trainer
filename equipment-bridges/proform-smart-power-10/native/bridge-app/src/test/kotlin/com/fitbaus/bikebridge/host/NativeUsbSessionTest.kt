@@ -841,6 +841,29 @@ class NativeUsbSessionTest {
         }
     }
 
+    @Test
+    fun liveAppPolicyDisablesExternalResistanceEvenWithoutLifecycle() {
+        val transport = ScriptedBikeTransport()
+        val session = NativeUsbSession(
+            gateway = gatewayFor(transport),
+            requestPermission = { false },
+            sleeper = {},
+            minRequestSpacingMs = 0,
+            coldStartWritePlan = ColdStartWritePlan.WarmState,
+            workerOwnership = workerOwnership,
+            externalResistanceEnabled = false,
+        )
+        try {
+            session.start()
+            waitUntil(session) { session.snapshot().connected }
+            assertFalse(session.snapshot().machine.canSetResistance)
+            assertEquals(503, session.setResistance(3).statusCode)
+            assertEquals(0, nonemptyWritePackets(transport).size)
+        } finally {
+            session.stop()
+        }
+    }
+
     private fun qualificationSession(
         transport: ScriptedBikeTransport,
         lifecycle: ControllerWorkoutLifecycle,

@@ -34,6 +34,12 @@ Planned patch release: Full 2.6.1 (`versionCode 20601`).
 
 ### Changed
 
+- **Native bike workouts.** Use the equipment controller's native workout lifecycle
+  to retain console-selected resistance until workout termination. Pause recording
+  with the controller, retire manual resistance hold, and make the physical
+  console the resistance-control surface. Paired clients retain read-only bike
+  telemetry and other non-resistance functions.
+
 - **Audiobook transcription controls.** Rename Transcription Models to
   Transcription, restrict the book dialog to installed, qualified models and
   per-book transcription jobs, and keep model management in Settings. Restyle

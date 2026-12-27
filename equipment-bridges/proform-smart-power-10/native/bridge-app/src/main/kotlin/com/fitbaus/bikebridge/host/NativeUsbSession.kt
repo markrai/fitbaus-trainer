@@ -107,6 +107,7 @@ internal class NativeUsbSession(
     private val manualHoldPolling: () -> Boolean = { false },
     private val equipmentStateObservation: () -> Boolean = { false },
     private val controllerWorkout: ControllerWorkoutLifecycle? = null,
+    private val externalResistanceEnabled: Boolean = true,
 ) {
     private val running = AtomicBoolean(false)
     private var equipmentStateTraceDisabled = false
@@ -169,7 +170,7 @@ internal class NativeUsbSession(
      * HTTP 200 only after the bike returns Done. Does not send VerifySecurity.
      */
     fun setResistance(level: Int): BridgeHttpResult {
-        if (controllerWorkout != null) return unavailable("Resistance writes disabled during workout lifecycle qualification")
+        if (!externalResistanceEnabled || controllerWorkout != null) return unavailable("Resistance is controlled by the bike")
         ResistanceLimits.validate(level)?.let { error ->
             return BridgeHttpResult(400, "Bad Request", BridgeHttpJson.error(error))
         }
@@ -513,7 +514,7 @@ internal class NativeUsbSession(
         }
         var machine = BridgeMachineJson(
             type = "Bike",
-            canSetResistance = controllerWorkout == null && writeReady(unlockRequired, maxLevel),
+            canSetResistance = externalResistanceEnabled && controllerWorkout == null && writeReady(unlockRequired, maxLevel),
             maxResistanceLevel = (maxLevel ?: 0).toDouble(),
         )
         note("polling ${coldStartWritePlan.bootstrapLabel} primary=${primary.id} maxR=$maxLevel")
@@ -613,7 +614,7 @@ internal class NativeUsbSession(
                     "field2=$observed field2Polled=$resistancePolled field18=$actual field18Polled=$actualPolled")
             }
             onWorkoutReading(rpm, watts, observed, resistancePolled)
-            val hold = if (controllerWorkout == null) onManualHoldPoll(rpm, observed, resistancePolled) else null
+            val hold = if (externalResistanceEnabled && controllerWorkout == null) onManualHoldPoll(rpm, observed, resistancePolled) else null
             if (hold != null) {
                 val local = PendingResistanceWrite(hold.level, manualHold = hold)
                 val current = snapshot.get()

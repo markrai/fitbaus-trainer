@@ -72,7 +72,8 @@ class NativeBridgeService : Service() {
         val brightness = BridgeProcess.brightness(this)
         val pairing = BridgeProcess.pairing(this)
         val analytics = BridgeProcess.cyclingAnalytics(this)
-        val controllerWorkout = if (BuildConfig.WORKOUT_LIFECYCLE_QUALIFICATION) ControllerWorkoutLifecycle() else null
+        val workoutPolicy = NativeWorkoutPolicy.resolve()
+        val controllerWorkout = if (workoutPolicy.lifecycleEnabled) ControllerWorkoutLifecycle() else null
         val session = NativeUsbSession(
             gateway = gateway,
             requestPermission = { deviceName -> requestUsbPermission(usbManager, deviceName) },
@@ -85,20 +86,15 @@ class NativeBridgeService : Service() {
             onWorkoutReading = { rpm, watts, resistance, resistancePolled ->
                 workouts?.observeBike(rpm, watts, resistance, resistancePolled)
             },
-            onManualHoldPoll = { rpm, resistance, polled -> workouts?.manualHoldPoll(rpm, resistance, polled) },
-            manualHoldPolling = { workouts?.manualHoldPolling() == true },
             equipmentStateObservation = { workouts?.equipmentStateObservationActive() == true },
             controllerWorkout = controllerWorkout,
+            externalResistanceEnabled = false,
         )
         usb = session
         http = NativeHttpServer(
             snapshot = { session.snapshot() },
             onHeartRate = { bpm -> heartRate.record(bpm) },
             onBrightness = { percent -> brightness.record(percent) },
-            onResistance = { level ->
-                workouts?.externalResistanceRequested()
-                session.setResistance(level)
-            },
             pairingToken = { pairing.token() },
         )
         startHttpAndUsb()
@@ -106,7 +102,7 @@ class NativeBridgeService : Service() {
         workouts = NativeWorkoutRuntime(this, readHeartRate = { chestStrap?.reading() }, bikeReady = {
             val current = session.snapshot()
             session.phase() == UsbPhase.Streaming && current.connected && current.initialized &&
-                (current.machine.canSetResistance || controllerWorkout?.view()?.canResumeRecording == true) &&
+                controllerWorkout?.view()?.canResumeRecording == true &&
                 current.machine.maxResistanceLevel >= 15.0 &&
                 current.rpm.current && current.resistance.current
         }, controllerWorkout = controllerWorkout)
