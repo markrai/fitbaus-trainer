@@ -88,7 +88,7 @@ internal class LocalWorkoutActuation(
     environment: LocalActuationEnvironment = LocalActuationEnvironment.PRODUCTION,
 ) {
     private val enabled = environment == LocalActuationEnvironment.OFFLINE_FIXTURE ||
-        (environment == LocalActuationEnvironment.STAGING_QUALIFICATION && StagingLocalResistancePolicy.enabled())
+        (environment == LocalActuationEnvironment.STAGING_QUALIFICATION && NativeLocalResistancePolicy.enabled())
     private var state = LocalActuationView(
         if (enabled) LocalActuationStatus.MANUAL else LocalActuationStatus.DISABLED,
         if (enabled) "Explicit arm required" else "Local qualification disabled",
