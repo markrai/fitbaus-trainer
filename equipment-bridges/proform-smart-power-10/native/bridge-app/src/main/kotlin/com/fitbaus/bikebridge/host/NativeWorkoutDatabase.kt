@@ -131,10 +131,11 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         return WorkoutMetric.values().map { builders.getValue(it).result() }
     }
 
-    fun importHistory(file: java.io.File, expectedSha: String): HistoryImportResult =
+    fun importHistory(file: java.io.File, expectedSha: String, linkConfirmed: Boolean = false,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }): HistoryImportResult =
         NativeHistoryImporter(writableDatabase,
             { android.os.StatFs(filesDir.absolutePath).availableBytes },
-            { System.currentTimeMillis() }).import(file, expectedSha)
+            { System.currentTimeMillis() }).import(file, expectedSha, linkConfirmed, onProgress)
 
     fun unifiedHistory(offset: Int, limit: Int = 20): List<UnifiedHistoryListing> =
         UnifiedHistoryRepository(readableDatabase).list(offset, limit)
