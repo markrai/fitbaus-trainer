@@ -160,8 +160,10 @@ internal class TransmitAllowlist(private val localResistanceQualification: Boole
 
     @Synchronized
     fun revokeLocalResistanceWrite(expected: SessionTransmitAuthorization.Confirmed) {
-        if (authorization === expected && expected.localResistanceWrite != null) {
-            authorization = expected.copy(localResistanceWrite = null)
+        val current = authorization
+        if (current is SessionTransmitAuthorization.Confirmed && expected.localResistanceWrite != null &&
+            current.localResistanceWrite === expected.localResistanceWrite) {
+            authorization = current.copy(localResistanceWrite = null)
         }
     }
 
