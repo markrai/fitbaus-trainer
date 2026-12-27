@@ -67,7 +67,7 @@ internal class BridgeDashboardView(context: Context) : LinearLayout(context) {
             state.phase == UsbPhase.Streaming && telemetry?.connected == true && telemetry.initialized
         }
         val rpm = BridgeUiStateMapper.currentValue(telemetry?.rpm)
-        val hr = heartRate?.bpm?.takeIf { heartRate.fresh }
+        val hr = heartRate?.takeIf { it.fresh }?.bpm
         bindGridValue(rpmValue, rpm, RPM_COLOR, activeTargets?.rpmDirection(rpm) ?: MetricDirection.None)
         bindGridValue(wattsValue, BridgeUiStateMapper.currentValue(telemetry?.watts), WATTS_COLOR)
         bindGridValue(resistanceValue, BridgeUiStateMapper.currentValue(telemetry?.resistance), RESISTANCE_COLOR)
