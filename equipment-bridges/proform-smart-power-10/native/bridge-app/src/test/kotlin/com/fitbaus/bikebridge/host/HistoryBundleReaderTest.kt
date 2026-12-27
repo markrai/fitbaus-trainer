@@ -124,6 +124,22 @@ class HistoryBundleReaderTest {
     }
 
     @Test
+    fun explicitHistoricalTimingIsUsedButConflictingSourcesStayUnknown() {
+        fun project(extra: String): HistoryWorkoutProjection {
+            val text = workout.replace("\"primary_zone\":1", "\"primary_zone\":1,$extra")
+            val bytes = text.toByteArray()
+            return HistoryWorkoutProjection(HistoryBundleRow(HistoryStore.WORKOUTS,
+                HistoryRowKey("test", null), bytes, HistoryJson.parse(bytes).historyObject()))
+        }
+        val explicit = project(""" "vo2_evidence":{"schema_version":2,"active_duration_sec":40,"paused_duration_sec":20} """)
+        assertEquals(40_000L, explicit.active)
+        assertEquals(20_000L, explicit.paused)
+        val conflict = project(""" "vo2_evidence":{"schema_version":2,"active_duration_sec":40},"open_ended_timing":{"active_sec":30} """)
+        assertEquals(null, conflict.active)
+        assertTrue(conflict.flags and HistoryQuality.INVALID_TIMING != 0L)
+    }
+
+    @Test
     fun projectsUnknownTimingAndFlagsWithoutChangingOriginalEvidence() {
         withArchive { file, sha ->
             var projection: HistoryWorkoutProjection? = null
