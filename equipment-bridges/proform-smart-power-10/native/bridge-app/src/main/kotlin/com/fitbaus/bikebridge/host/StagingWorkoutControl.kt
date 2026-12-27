@@ -191,7 +191,7 @@ internal class StagingWorkoutControl(
         if (!freshFieldTwo) return null
         val ticket = queued.getAndSet(null) ?: return null
         var outcome: LocalExchangeResult? = null
-        authority.dispatch(ticket, { requireNotNull(current()) }, clock,
+        val final = authority.dispatch(ticket, { requireNotNull(current()) }, clock,
             OfflineLocalResistanceTransport { packet, permit ->
                 beforeExchange()
                 if (!valid() || !onUsbWorker()) LocalExchangeResult.NOT_SENT
@@ -203,6 +203,7 @@ internal class StagingWorkoutControl(
                     afterExchange()
                 }
             })
-        return outcome
+        return if (outcome != null && outcome != LocalExchangeResult.SECURITY_BLOCKED &&
+            final.exchange == LocalExchangeResult.UNCERTAIN) LocalExchangeResult.UNCERTAIN else outcome
     }
 }
