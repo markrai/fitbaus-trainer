@@ -133,6 +133,7 @@ android {
         applicationId = if (isProduction) "com.fitbaus.bikebridge" else "com.fitbaus.bikebridge.native"
         minSdk = 22
         targetSdk = 34
+        testInstrumentationRunner = "com.fitbaus.bikebridge.host.HistoryQualificationRunner"
         ndk { abiFilters += setOf("x86") }
         versionCode = rootProject.extra["fitbausVersionCode"] as Int
         versionName = rootProject.extra["fitbausVersionName"] as String
