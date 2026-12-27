@@ -20,8 +20,9 @@ import com.fitbaus.workout.WorkoutStatus
 import com.fitbaus.workout.WorkoutSummary
 import java.util.UUID
 
-internal class NativeWorkoutDatabase(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "fitbaus-workouts.db", null, 4), WorkoutRepository {
+internal class NativeWorkoutDatabase(context: Context, databaseName: String = "fitbaus-workouts.db") :
+    SQLiteOpenHelper(context.applicationContext, databaseName, null, 4), WorkoutRepository {
+    private val filesDir = context.applicationContext.filesDir
     private val evidence = WorkoutEvidenceBuffer()
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -76,11 +77,19 @@ internal class NativeWorkoutDatabase(context: Context) :
 
     fun history(offset: Int): List<WorkoutHistoryEntry> {
         require(offset >= 0)
+        return nativeHistoryQuery("ORDER BY s.started_ms DESC, s.session_id DESC LIMIT 20 OFFSET ?", arrayOf(offset.toString()))
+    }
+
+    fun nativeWorkout(key: HistoryKey): WorkoutHistoryEntry? {
+        require(key.origin == HistoryOrigin.NATIVE)
+        return nativeHistoryQuery("WHERE s.session_id=?", arrayOf(key.sessionId)).singleOrNull()
+    }
+
+    private fun nativeHistoryQuery(clause: String, args: Array<String>): List<WorkoutHistoryEntry> {
         val db = readableDatabase
         val summaries = db.rawQuery("SELECT s.session_id, s.athlete_id, s.started_ms, s.ended_ms, s.active_ms, s.paused_ms, " +
             "s.unknown_gap, s.finish_reason, s.schema_version, w.frozen_plan, w.early_cooldown_ms FROM workout_summary s " +
-            "JOIN workout_session w ON w.id=s.session_id ORDER BY s.started_ms DESC, s.session_id DESC LIMIT 20 OFFSET ?",
-            arrayOf(offset.toString())).use { c ->
+            "JOIN workout_session w ON w.id=s.session_id $clause", args).use { c ->
             buildList {
                 while (c.moveToNext()) {
                     val version = c.getInt(8)
@@ -105,6 +114,21 @@ internal class NativeWorkoutDatabase(context: Context) :
             WorkoutHistoryEntry(summary, stats)
         }
     }
+
+    fun importHistory(file: java.io.File, expectedSha: String): HistoryImportResult =
+        NativeHistoryImporter(writableDatabase,
+            { android.os.StatFs(filesDir.absolutePath).availableBytes },
+            { System.currentTimeMillis() }).import(file, expectedSha)
+
+    fun unifiedHistory(offset: Int, limit: Int = 20): List<UnifiedHistoryListing> =
+        UnifiedHistoryRepository(readableDatabase).list(offset, limit)
+
+    fun importedWorkout(key: HistoryKey): ImportedHistoryRecord? =
+        UnifiedHistoryRepository(readableDatabase).importedWorkout(key)
+
+    fun importedSamples(key: HistoryKey, store: HistoryStore, afterSecond: Long = -1,
+        limit: Int = 100): List<ImportedHistoryRecord> =
+        UnifiedHistoryRepository(readableDatabase).importedSamples(key, store, afterSecond, limit)
 
     override fun athleteId(): String {
         val db = writableDatabase

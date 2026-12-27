@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package com.fitbaus.bikebridge.host
+
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import com.fitbaus.workout.FrozenWorkoutPlan
+
+internal enum class HistoryOrigin { NATIVE, IMPORTED }
+
+internal data class HistoryKey(val origin: HistoryOrigin, val sessionId: String)
+
+internal data class UnifiedHistoryListing(
+    val key: HistoryKey,
+    val startedMs: Long?,
+    val endedMs: Long?,
+    val title: String?,
+    val activity: String?,
+    val durationMinutes: Double?,
+    val activeMs: Long?,
+    val pausedMs: Long?,
+    val cancelled: Boolean?,
+    val qualityFlags: Long,
+    val unknownGap: Boolean?,
+)
+
+internal data class ImportedHistoryRecord(val key: HistoryRowKey, val qualityFlags: Long, val raw: ByteArray)
+
+internal class UnifiedHistoryRepository(private val db: SQLiteDatabase) {
+    fun list(offset: Int, limit: Int = 20): List<UnifiedHistoryListing> {
+        require(offset >= 0 && limit in 1..100)
+        val sql = """
+            SELECT * FROM (
+                SELECT 'NATIVE' AS origin, s.session_id AS sid, s.started_ms AS started, s.ended_ms AS ended,
+                       w.frozen_plan AS plan, NULL AS intent, 'bike' AS activity, NULL AS duration,
+                       s.active_ms AS active, s.paused_ms AS paused, NULL AS cancelled, 0 AS flags, s.unknown_gap AS gap
+                FROM workout_summary s JOIN workout_session w ON w.id=s.session_id
+                UNION ALL
+                SELECT 'IMPORTED', session_id, started_ms, ended_ms, NULL, intent, activity, duration_minutes,
+                       active_ms, paused_ms, cancelled, quality_flags, NULL
+                FROM imported_workout
+            )
+            ORDER BY started DESC, origin ASC, sid DESC LIMIT ? OFFSET ?
+        """.trimIndent()
+        return db.rawQuery(sql, arrayOf(limit.toString(), offset.toString())).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val origin = HistoryOrigin.valueOf(cursor.getString(0))
+                    val title = if (origin == HistoryOrigin.NATIVE) {
+                        cursor.optionalString(4)?.let { FrozenWorkoutPlan(it).plan.name } ?: "Freestyle"
+                    } else cursor.optionalString(5)
+                    add(UnifiedHistoryListing(
+                        HistoryKey(origin, cursor.getString(1)), cursor.optionalLong(2), cursor.optionalLong(3),
+                        title, cursor.optionalString(6), cursor.optionalDouble(7), cursor.optionalLong(8),
+                        cursor.optionalLong(9), cursor.optionalLong(10)?.let { it != 0L }, cursor.getLong(11),
+                        cursor.optionalLong(12)?.let { it != 0L },
+                    ))
+                }
+            }
+        }
+    }
+
+    fun importedWorkout(key: HistoryKey): ImportedHistoryRecord? {
+        require(key.origin == HistoryOrigin.IMPORTED)
+        return db.rawQuery("SELECT quality_flags,original_row_json FROM imported_workout WHERE session_id=?",
+            arrayOf(key.sessionId)).use {
+            if (!it.moveToFirst()) null
+            else ImportedHistoryRecord(HistoryRowKey(key.sessionId, null), it.getLong(0), it.getBlob(1))
+        }
+    }
+
+    fun importedSamples(key: HistoryKey, store: HistoryStore, afterSecond: Long = -1,
+        limit: Int = 100): List<ImportedHistoryRecord> {
+        require(key.origin == HistoryOrigin.IMPORTED && store != HistoryStore.WORKOUTS)
+        require(afterSecond >= -1 && limit in 1..100)
+        val second = requireNotNull(store.secondColumn)
+        return db.rawQuery("SELECT $second,quality_flags,original_row_json FROM ${store.table} " +
+            "WHERE session_id=? AND $second>? ORDER BY $second ASC LIMIT ?",
+            arrayOf(key.sessionId, afterSecond.toString(), limit.toString())).use { cursor ->
+            buildList {
+                var bytes = 0
+                while (cursor.moveToNext()) {
+                    val raw = cursor.getBlob(2)
+                    if (bytes + raw.size > 1024 * 1024 && isNotEmpty()) break
+                    add(ImportedHistoryRecord(HistoryRowKey(key.sessionId, cursor.getLong(0)), cursor.getLong(1), raw))
+                    bytes += raw.size
+                }
+            }
+        }
+    }
+
+    private fun Cursor.optionalLong(index: Int): Long? = if (isNull(index)) null else getLong(index)
+    private fun Cursor.optionalDouble(index: Int): Double? = if (isNull(index)) null else getDouble(index)
+    private fun Cursor.optionalString(index: Int): String? = if (isNull(index)) null else getString(index)
+}

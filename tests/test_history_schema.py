@@ -101,7 +101,8 @@ class HistorySchemaTest(unittest.TestCase):
         self.assertEqual(2, len(EVIDENCE))
         self.assertEqual(2, len(STRUCTURED))
         self.assertEqual(9, len(HISTORY))
-        self.assertIn('"fitbaus-workouts.db", null, 4', NATIVE)
+        self.assertIn('databaseName: String = "fitbaus-workouts.db"', NATIVE)
+        self.assertIn('databaseName, null, 4', NATIVE)
         create = NATIVE.split("override fun onCreate(", 1)[1].split("private fun createImportedHistory(", 1)[0]
         self.assertIn("createImportedHistory(db)", create)
         self.assertIn("ImportedHistorySchema.statements.forEach { db.execSQL(it) }", NATIVE)

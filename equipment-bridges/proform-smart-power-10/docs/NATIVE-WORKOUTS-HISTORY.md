@@ -163,3 +163,88 @@ SQL declarations with SQLite and check fresh schema equivalence, upgrades
 from v1/v2/v3, preserved native records, nullable fields, orphan retention,
 foreign keys, conflicting inserts and transactional rollback. They do not
 substitute for on-device API 22 SQLiteOpenHelper qualification.
+
+## NW.9.2B importer and history access
+
+The internal NativeWorkoutDatabase.importHistory entry point accepts a local
+ZIP file and an independently verified, lowercase archive SHA-256. There is
+no HTTP route, exported Activity, automatic startup import or production
+operator UI in this slice. The ZIP is never extracted to shared storage.
+The reader validates UTF-8, JSON syntax, duplicate object keys, the fixed
+manifest/source/member contract, ledger references, member digests, counts
+and the archive SHA-256 before and after reading. It streams NDJSON one row
+at a time. The console limits are 64 MiB compressed, 256 MiB data, 128 MiB
+per member, 512 KiB per row and ledger, 64 KiB manifest, at most 10,000
+workouts and 10,000 ledger entries, and nesting depth 64. Larger inputs
+fail rather than truncate. The actual archive still needs qualification
+against these limits.
+
+One SQLite transaction inserts the declared receipt, original row bytes
+and hashes, and derived listing columns. Each row is immediately read
+back and compared to its original bytes and hash. Final counts and
+quality flags are verified before commit. Active/nonterminal workouts
+block import. Free space must exceed the existing 512 MiB low-storage
+threshold plus three times the uncompressed data size. Reimport of the
+same archive verifies the existing receipt, all row bytes, hashes, sample
+and workout quality flags and counts without creating duplicates.
+A differently hashed archive that conflicts with existing imported keys
+fails and rolls back. No native sessions, identities or analytics are
+modified. A reimport is not an overwrite or merge operation.
+
+Active time is only projected from explicitly recorded open-ended timing,
+VO2 evidence v1/v2, or an identity-matched workout response v1 completion.
+Paused time uses explicit open-ended or VO2 timing only. Disagreeing
+sources produce NULL for the disputed projection and a timing flag;
+original evidence is retained. Wall duration is never substituted for
+unknown active or paused time.
+
+Quality bitsets (v1, descriptive only):
+
+| Bit value | Meaning |
+| ---: | --- |
+| 1 | Orphan sample |
+| 2 | HR outside 30–250 BPM, including zero |
+| 4 | Sample outside a known active-time or wall-time bound, or bike observation outside the recorded interval |
+| 8 | Invalid or inconsistent timing |
+| 16 | Session at least 180 minutes by reported duration or wall clock |
+| 32 | Original athlete identity missing |
+| 64 | Reported HR zones without valid in-bound HR evidence |
+| 128 | No valid in-bound raw HR or HR trace |
+| 256 | Active duration unknown |
+| 512 | Bike sample not marked fresh |
+| 1024 | Source declares incomplete evidence |
+| 2048 | Bike sample athlete does not match the identified workout |
+| 4096 | Historical session overlaps another in this bundle |
+
+Workout flags aggregate relevant sample flags. These checks are intentionally
+conservative and do not certify scientific eligibility. In particular an
+app-labelled measured watts value is not proof of sensor provenance.
+No imported record participates in native fitness/control decisions.
+Explicit athlete linkage is deferred to a separately confirmed operator
+action. Unknown legacy identities are never filled in automatically.
+
+UnifiedHistoryRepository provides namespaced keys, bounded chronological
+pages across native/imported records, original imported workout JSON and
+keyset-paged imported samples (up to 100 rows and roughly 1 MiB per page).
+NativeWorkoutDatabase.nativeWorkout provides native summary/metric detail
+by namespaced key. Orphans remain in storage, not the list. The old native
+History dialog is unchanged until NW.9.3.
+
+### Isolated Android qualification
+
+The test APK contains HistoryQualificationRunner. It runs only against
+the debug staging identity com.fitbaus.bikebridge.native, requires a
+private files/history-qualification.zip and expectedSha argument, and
+creates a uniquely named history-qualification-*.db. It refuses the
+production identity. It seeds a synthetic native workout, rejects import
+while active and with a wrong digest, imports the actual bundle, verifies
+a repeat and a conflicting archive rollback, lists both history sources,
+checks native history invariance and SQLite integrity, and reports counts
+without personal rows. The generated isolated database remains for
+independent readback. Build the staging debug and androidTest APKs, install
+them on an isolated emulator, copy the archive into the staging app's
+private files directory using authorized run-as, then execute the test
+runner with the independently recorded archive SHA-256. Never run the
+qualification against the production bike database. Actual API 22
+compilation, runtime performance, row-level readback and disk use remain
+NW.9.2C gates.
