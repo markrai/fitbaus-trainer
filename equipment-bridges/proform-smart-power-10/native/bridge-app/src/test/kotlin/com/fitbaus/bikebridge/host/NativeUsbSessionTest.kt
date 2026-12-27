@@ -841,9 +841,85 @@ class NativeUsbSessionTest {
         }
     }
 
+    @Test
+    fun productionLifecyclePreservesExternalResistanceOnlyInConfirmedIdle() {
+        val transport = ScriptedBikeTransport(softwareVersion = 83, resistanceReply = byteArrayOf(0, 0),
+            qualificationStationary = true).apply {
+            locked = true
+            identityMode = IdentityMode.Valid
+        }
+        val lifecycle = ControllerWorkoutLifecycle(waitMs = 4000L)
+        val session = qualificationSession(transport, lifecycle, idleResistanceAllowed = true)
+        try {
+            assertEquals(503, session.setResistance(3).statusCode)
+            session.start()
+            waitUntil(session, 4000L) { session.snapshot().machine.canSetResistance }
+            assertEquals(200, session.setResistance(3).statusCode)
+            assertEquals(1, field2WriteCount(transport))
+            assertTrue(lifecycle.start(), lifecycle.view().detail)
+            assertFalse(session.snapshot().machine.canSetResistance)
+            assertEquals(503, session.setResistance(4).statusCode)
+            transport.workoutMode = WorkoutMode.PAUSE.code
+            waitUntil(session, 4000L) { lifecycle.view().mode == WorkoutMode.PAUSE }
+            assertEquals(503, session.setResistance(4).statusCode)
+            assertTrue(lifecycle.end(), lifecycle.view().detail)
+            waitUntil(session, 4000L) { session.snapshot().machine.canSetResistance }
+            assertEquals(200, session.setResistance(3).statusCode)
+            assertEquals(2, field2WriteCount(transport))
+            assertEquals(1, commandCount(transport, EquipmentCommand.VERIFY_SECURITY))
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun productionRejectsExternalWriteWhenControllerChangesBeforeCachedModeRefresh() {
+        val transport = ScriptedBikeTransport(softwareVersion = 83, resistanceReply = byteArrayOf(0, 0),
+            qualificationStationary = true).apply {
+            locked = true
+            identityMode = IdentityMode.Valid
+        }
+        val lifecycle = ControllerWorkoutLifecycle(waitMs = 4000L)
+        val session = qualificationSession(transport, lifecycle, idleResistanceAllowed = true)
+        try {
+            session.start()
+            waitUntil(session, 4000L) { session.snapshot().machine.canSetResistance }
+            transport.workoutMode = WorkoutMode.RUNNING.code
+            assertEquals(503, session.setResistance(3).statusCode)
+            waitUntil(session, 4000L) { lifecycle.view().mode == WorkoutMode.RUNNING }
+            assertFalse(session.snapshot().machine.canSetResistance)
+            assertFalse(lifecycle.view().owned)
+            assertEquals(0, field2WriteCount(transport))
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun productionLifecycleDoesNotAuthorizeUnqualifiedFirmware() {
+        val transport = ScriptedBikeTransport(softwareVersion = 86, resistanceReply = byteArrayOf(0, 0),
+            qualificationStationary = true).apply {
+            locked = true
+            identityMode = IdentityMode.Valid
+        }
+        val lifecycle = ControllerWorkoutLifecycle(waitMs = 4000L)
+        val session = qualificationSession(transport, lifecycle, idleResistanceAllowed = true)
+        try {
+            session.start()
+            waitUntil(session, 4000L) { session.snapshot().connected }
+            assertFalse(session.snapshot().machine.canSetResistance)
+            assertFalse(lifecycle.start())
+            assertEquals(503, session.setResistance(3).statusCode)
+            assertEquals(0, nonemptyWritePackets(transport).size)
+        } finally {
+            session.stop()
+        }
+    }
+
     private fun qualificationSession(
         transport: ScriptedBikeTransport,
         lifecycle: ControllerWorkoutLifecycle,
+        idleResistanceAllowed: Boolean = false,
     ) = NativeUsbSession(
         gateway = gatewayFor(transport),
         requestPermission = { false },
@@ -851,6 +927,7 @@ class NativeUsbSessionTest {
         coldStartWritePlan = ColdStartWritePlan.AuthOnly,
         workerOwnership = workerOwnership,
         controllerWorkout = lifecycle,
+        idleResistanceAllowed = idleResistanceAllowed,
     )
 
     @Test

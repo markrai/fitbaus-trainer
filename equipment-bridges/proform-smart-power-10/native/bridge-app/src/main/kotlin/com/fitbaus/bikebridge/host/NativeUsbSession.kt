@@ -107,6 +107,7 @@ internal class NativeUsbSession(
     private val manualHoldPolling: () -> Boolean = { false },
     private val equipmentStateObservation: () -> Boolean = { false },
     private val controllerWorkout: ControllerWorkoutLifecycle? = null,
+    private val idleResistanceAllowed: Boolean = false,
 ) {
     private val running = AtomicBoolean(false)
     private var equipmentStateTraceDisabled = false
@@ -136,7 +137,16 @@ internal class NativeUsbSession(
     @Volatile
     private var lastExchangeAtMs: Long = 0L
 
-    fun snapshot(): NativeTelemetrySnapshot = snapshot.get()
+    private fun externalResistanceAllowed(): Boolean =
+        controllerWorkout == null || (idleResistanceAllowed && controllerWorkout.view().canStart &&
+            !workoutSecurityLatched.get())
+
+    fun snapshot(): NativeTelemetrySnapshot {
+        val current = snapshot.get()
+        return if (current.machine.canSetResistance && !externalResistanceAllowed())
+            current.copy(machine = current.machine.copy(canSetResistance = false))
+        else current
+    }
 
     fun phase(): UsbPhase = phase.get()
 
@@ -169,14 +179,14 @@ internal class NativeUsbSession(
      * HTTP 200 only after the bike returns Done. Does not send VerifySecurity.
      */
     fun setResistance(level: Int): BridgeHttpResult {
-        if (controllerWorkout != null) return unavailable("Resistance writes disabled during workout lifecycle qualification")
+        if (!externalResistanceAllowed()) return unavailable("Resistance control unavailable during native workout or unconfirmed bike state")
         ResistanceLimits.validate(level)?.let { error ->
             return BridgeHttpResult(400, "Bad Request", BridgeHttpJson.error(error))
         }
         if (!running.get() || lifecycle.get() != SessionLifecycle.Running) {
             return unavailable("usb session not running")
         }
-        val snap = snapshot.get()
+        val snap = snapshot()
         if (!snap.connected || !snap.initialized || !snap.machine.canSetResistance) {
             return unavailable("resistance control unavailable")
         }
@@ -513,7 +523,7 @@ internal class NativeUsbSession(
         }
         var machine = BridgeMachineJson(
             type = "Bike",
-            canSetResistance = controllerWorkout == null && writeReady(unlockRequired, maxLevel),
+            canSetResistance = (controllerWorkout == null || idleResistanceAllowed) && writeReady(unlockRequired, maxLevel),
             maxResistanceLevel = (maxLevel ?: 0).toDouble(),
         )
         note("polling ${coldStartWritePlan.bootstrapLabel} primary=${primary.id} maxR=$maxLevel")
@@ -533,6 +543,16 @@ internal class NativeUsbSession(
         while (running.get() && transport.isAttached()) {
             drainResistanceWrite(transport, allowlist, primary, maxLevel) {
                 machine = it
+            }
+            if (controllerWorkout != null && (workoutExchangeUncertain || writeSecurityBlocked.get())) {
+                controllerWorkout.disconnect()
+                if (writeSecurityBlocked.get()) {
+                    workoutSecurityLatched.set(true)
+                    terminal("Workout lifecycle: security block; no further writes")
+                    return SessionOutcome.Stopped
+                }
+                publishOffline()
+                return if (running.get()) SessionOutcome.Reconnect else SessionOutcome.Stopped
             }
             val armed = manualHoldPolling()
             val traceNow = System.nanoTime()
@@ -1131,6 +1151,21 @@ internal class NativeUsbSession(
         maxLevel: Int?,
         onMachine: (BridgeMachineJson) -> Unit,
     ) {
+        if (controllerWorkout != null) {
+            if (!externalResistanceAllowed() || writeSecurityBlocked.get() || workoutExchangeUncertain ||
+                !controllerUnlocked.get() || pending.manualHold != null) {
+                completePending(pending, unavailable("native workout or unconfirmed bike state"),
+                    "not transmitted: native lifecycle guard")
+                return
+            }
+            val mode = readControllerMode(transport, primary)
+            controllerWorkout.observe(mode)
+            if (mode != WorkoutMode.IDLE || !externalResistanceAllowed()) {
+                completePending(pending, unavailable("bike is not confirmed Idle"),
+                    "not transmitted: native lifecycle guard")
+                return
+            }
+        }
         if (maxLevel == null || maxLevel <= 0) {
             completePending(pending, unavailable("max resistance unknown"), "not transmitted: max resistance unknown")
             return
@@ -1148,7 +1183,7 @@ internal class NativeUsbSession(
         allowlist.permitResistanceWrite()
         val outcome = try {
             exchangeOutcome(transport, request, mayTransmit = {
-                pending.manualHold?.mayTransmit?.invoke() ?: true
+                externalResistanceAllowed() && (pending.manualHold?.mayTransmit?.invoke() ?: true)
             })
         } finally {
             allowlist.revokeResistanceWrite()
@@ -1170,6 +1205,7 @@ internal class NativeUsbSession(
                         "not transmitted: ${outcome.classification.reportToken}",
                     )
                 } else {
+                    if (controllerWorkout != null) workoutExchangeUncertain = true
                     completePending(
                         pending,
                         uncertain(),
@@ -1181,6 +1217,7 @@ internal class NativeUsbSession(
             is ExchangeOutcome.Response -> outcome.bytes
         }
         if (raw == null) {
+            if (controllerWorkout != null) workoutExchangeUncertain = true
             completePending(pending, uncertain(), "uncertain: empty response")
             return
         }
@@ -1205,6 +1242,7 @@ internal class NativeUsbSession(
                 )
             }
             ResistanceWriteResult.SecurityBlocked -> {
+                if (controllerWorkout != null) workoutSecurityLatched.set(true)
                 // Intentional: do not invoke handleSecurityBlock here. Production hash
                 // compatibility is Unresolved, so N1 auth would terminal the session and kill
                 // readable telemetry. Gate 1 also proved writes can succeed without VerifySecurity
@@ -1237,8 +1275,10 @@ internal class NativeUsbSession(
                     ),
                     "rejected after transmit: ${decoded.status}",
                 )
-            is ResistanceWriteResult.Malformed ->
+            is ResistanceWriteResult.Malformed -> {
+                if (controllerWorkout != null) workoutExchangeUncertain = true
                 completePending(pending, uncertain(), "uncertain: malformed response")
+            }
         }
     }
 

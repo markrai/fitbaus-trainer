@@ -72,7 +72,8 @@ class NativeBridgeService : Service() {
         val brightness = BridgeProcess.brightness(this)
         val pairing = BridgeProcess.pairing(this)
         val analytics = BridgeProcess.cyclingAnalytics(this)
-        val controllerWorkout = if (BuildConfig.WORKOUT_LIFECYCLE_QUALIFICATION) ControllerWorkoutLifecycle() else null
+        val workoutPolicy = NativeWorkoutPolicy.resolve()
+        val controllerWorkout = if (workoutPolicy.lifecycleEnabled) ControllerWorkoutLifecycle() else null
         val session = NativeUsbSession(
             gateway = gateway,
             requestPermission = { deviceName -> requestUsbPermission(usbManager, deviceName) },
@@ -89,6 +90,7 @@ class NativeBridgeService : Service() {
             manualHoldPolling = { workouts?.manualHoldPolling() == true },
             equipmentStateObservation = { workouts?.equipmentStateObservationActive() == true },
             controllerWorkout = controllerWorkout,
+            idleResistanceAllowed = workoutPolicy.idleResistanceAllowed,
         )
         usb = session
         http = NativeHttpServer(
