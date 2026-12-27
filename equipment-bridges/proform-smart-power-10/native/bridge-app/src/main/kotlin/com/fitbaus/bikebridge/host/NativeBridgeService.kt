@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import com.fitbaus.bikebridge.host.usb.AndroidUsbHostGateway
 import com.fitbaus.bikebridge.protocol.BridgeHttpJson
@@ -74,6 +75,9 @@ class NativeBridgeService : Service() {
         val analytics = BridgeProcess.cyclingAnalytics(this)
         val workoutPolicy = NativeWorkoutPolicy.resolve()
         val controllerWorkout = if (workoutPolicy.lifecycleEnabled) ControllerWorkoutLifecycle() else null
+        val stagingControl = if (StagingLocalResistancePolicy.enabled()) {
+            StagingWorkoutControl({ workouts?.stagingContext() }, { SystemClock.elapsedRealtime() })
+        } else null
         val session = NativeUsbSession(
             gateway = gateway,
             requestPermission = { deviceName -> requestUsbPermission(usbManager, deviceName) },
@@ -89,6 +93,7 @@ class NativeBridgeService : Service() {
             equipmentStateObservation = { workouts?.equipmentStateObservationActive() == true },
             controllerWorkout = controllerWorkout,
             externalResistanceEnabled = false,
+            stagingControl = stagingControl,
         )
         usb = session
         http = NativeHttpServer(
@@ -105,7 +110,7 @@ class NativeBridgeService : Service() {
                 controllerWorkout?.view()?.canResumeRecording == true &&
                 current.machine.maxResistanceLevel >= 15.0 &&
                 current.rpm.current && current.resistance.current
-        }, controllerWorkout = controllerWorkout)
+        }, controllerWorkout = controllerWorkout, stagingControl = stagingControl)
         chestStrap = NativeChestStrap.create(this)
     }
 
