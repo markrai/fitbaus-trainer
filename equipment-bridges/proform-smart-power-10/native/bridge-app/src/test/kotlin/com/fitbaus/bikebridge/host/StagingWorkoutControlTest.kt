@@ -40,7 +40,7 @@ class StagingWorkoutControlTest {
             control.sample(generation, now, rpm, fieldTwo, level, false, null)
         }
 
-        fun noWriteStep(freshFieldTwo: Boolean = true) {
+        fun noWriteStep(freshFieldTwo: Boolean = true, valid: Boolean = true, controllerPaused: Boolean = false) {
             var calls = 0
             val transport = object : ProbeTransport {
                 override fun exchange(request: ByteArray): TransportResult {
@@ -50,8 +50,8 @@ class StagingWorkoutControlTest {
                 override fun isAttached(): Boolean = true
                 override fun close() = Unit
             }
-            assertNull(control.advance(generation, freshFieldTwo, transport, { true }, { true },
-                { calls++; error("Unexpected spacing") }, { calls++; error("Unexpected exchange") }))
+            assertNull(control.advance(generation, freshFieldTwo, transport, { true }, { valid },
+                { calls++; error("Unexpected spacing") }, { calls++; error("Unexpected exchange") }, controllerPaused))
             assertEquals(0, calls)
         }
     }
@@ -165,6 +165,67 @@ class StagingWorkoutControlTest {
     }
 
     @Test
+    fun automaticIntentSurvivesAnOrdinaryPauseWithoutAuthorizingWrites() {
+        val f = Fixture()
+        f.sample(3)
+        assertTrue(f.control.enableAutomatic())
+        f.mode = WorkoutMode.PAUSE
+        f.sample(3, rpm = 0)
+        f.noWriteStep(valid = false, controllerPaused = true)
+        assertTrue(f.control.automaticEnabled())
+        assertTrue(f.control.isPausedForResume())
+        f.available = false
+        f.noWriteStep(valid = false, controllerPaused = true)
+        f.available = true
+        f.mode = WorkoutMode.RUNNING
+        f.sample(3)
+        f.noWriteStep()
+        assertTrue(f.control.automaticEnabled())
+        assertFalse(f.control.isPausedForResume())
+    }
+
+    @Test
+    fun automaticIntentCanResumeAfterAConfirmedNewOwnerStartsAtZero() {
+        val f = Fixture()
+        f.sample(3)
+        assertTrue(f.control.enableAutomatic())
+        f.control.pauseAutomatic()
+        f.mode = WorkoutMode.IDLE
+        f.sample(0, rpm = 0)
+        f.noWriteStep(valid = false, controllerPaused = true)
+        assertTrue(f.control.automaticEnabled())
+        f.owner++
+        f.mode = WorkoutMode.RUNNING
+        f.sample(0)
+        f.noWriteStep()
+        assertTrue(f.control.automaticEnabled())
+        assertFalse(f.control.isPausedForResume())
+    }
+
+    @Test
+    fun pauseDoesNotOverrideUnexpectedResistanceOrReconnectAfterFault() {
+        val f = Fixture()
+        f.sample(3)
+        assertTrue(f.control.enableAutomatic())
+        f.control.pauseAutomatic()
+        f.sample(6)
+        f.noWriteStep()
+        assertFalse(f.control.automaticEnabled())
+        assertEquals("Resistance changed during pause", f.control.automaticReason())
+        f.sample(3)
+        f.noWriteStep()
+        assertFalse(f.control.automaticEnabled())
+        assertTrue(f.control.enableAutomatic())
+        f.control.pauseAutomatic()
+        f.control.disconnect()
+        f.generation = f.control.beginUsb(f.allowlist, 83, 22)
+        f.sample(0)
+        f.noWriteStep()
+        assertFalse(f.control.automaticEnabled())
+        assertEquals("Bike connection lost", f.control.automaticReason())
+    }
+
+    @Test
     fun productionServiceAndGatewayRetainSeparateGuards() {
         val root = File("src/main/kotlin/com/fitbaus/bikebridge/host")
         val service = root.resolve("NativeBridgeService.kt").readText()
@@ -177,8 +238,9 @@ class StagingWorkoutControlTest {
         assertTrue(usb.contains("beforeExchange = { waitForRequestSpacing() }"))
         assertTrue(usb.contains("Thread.currentThread() === sessionThread"))
         assertTrue(gateway.contains("localResistanceQualification = NativeLocalResistancePolicy.enabled()"))
-        assertTrue(panel.contains("if (hostResumed && !busy && isShown)"))
-        assertTrue(panel.contains("cancelStagingControl()"))
+        assertFalse(panel.contains("cancelStagingControl()"))
+        assertFalse(root.resolve("NativeBridgeActivity.kt").readText().contains("cancelStagingControl()"))
+        assertFalse(panel.contains("resistanceMode"))
         assertFalse(root.resolve("NativeHttpServer.kt").readText().contains("StagingWorkoutControl"))
     }
 }
