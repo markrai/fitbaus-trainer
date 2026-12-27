@@ -55,6 +55,10 @@ internal class StagingWorkoutControl(
 
     fun view(): LocalActuationView = authority.view()
 
+    fun enabled(): Boolean = view().status != LocalActuationStatus.DISABLED
+
+    fun now(): Long = clock()
+
     @Synchronized
     fun beginUsb(allowlist: TransmitAllowlist, firmware: Int, maxResistance: Int): Long {
         disconnect()
@@ -177,10 +181,11 @@ internal class StagingWorkoutControl(
             cancel()
             return null
         }
+        val queuedBeforeObservation = queued.get()
         authority.observe(observation, clock())
         val state = view().status
         if (state != LocalActuationStatus.QUEUED) {
-            if (state != LocalActuationStatus.ARMED) queued.set(null)
+            if (state != LocalActuationStatus.ARMED) queued.compareAndSet(queuedBeforeObservation, null)
             return null
         }
         if (!freshFieldTwo) return null
