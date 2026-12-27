@@ -289,8 +289,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         setText(secondary, "Finish")
         val canFinish = ready && live && sessionStatus in setOf(WorkoutStatus.RUNNING, WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED)
         secondary.visibility = if (canFinish) View.VISIBLE else View.GONE
-        secondary.isEnabled = !busy && canFinish &&
-            (controller == null || controller.canEnd || controller.canStart)
+        secondary.isEnabled = !busy && canFinish
         val canCool = ready && live && phaseState != null && phaseState.phase.kind != NativePhaseKind.COOLDOWN &&
             (sessionStatus == WorkoutStatus.RUNNING || (controller == null && sessionStatus == WorkoutStatus.PAUSED))
         cooldown.visibility = if (canCool) View.VISIBLE else View.GONE
@@ -299,8 +298,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         choose.isEnabled = ready && !busy && selectionDialog == null && runtime?.plans()?.isNotEmpty() == true
         setText(discard, "Discard")
         discard.visibility = if (ready && live) View.VISIBLE else View.GONE
-        discard.isEnabled = !busy && ready && live &&
-            (controller == null || controller.canEnd || controller.canStart)
+        discard.isEnabled = !busy && ready && live
         history.isEnabled = ready && !busy && !historyBusy && historyDialog == null
     }
 
