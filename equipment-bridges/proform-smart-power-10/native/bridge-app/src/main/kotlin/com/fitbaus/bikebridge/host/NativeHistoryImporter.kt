@@ -36,8 +36,8 @@ internal class NativeHistoryImporter(
                     else -> projections[row.key.sessionId]?.sampleFlags(row)
                         ?: HistoryWorkoutProjection.orphanFlags(row)
                 }
-                if (repeated) verifyExistingRow(row, expectedSha)
-                else insertRow(row, expectedSha, projections[row.key.sessionId], flags)
+                if (!repeated) insertRow(row, expectedSha, projections[row.key.sessionId], flags)
+                verifyExistingRow(row, expectedSha, flags.takeUnless { row.store == HistoryStore.WORKOUTS })
             }
             HistoryWorkoutProjection.flagOverlaps(projections.values)
             for (projection in projections.values) {
@@ -143,15 +143,16 @@ internal class NativeHistoryImporter(
         db.insertOrThrow(row.store.table, null, values)
     }
 
-    private fun verifyExistingRow(row: HistoryBundleRow, sha: String) {
+    private fun verifyExistingRow(row: HistoryBundleRow, sha: String, flags: Long?) {
         val column = row.store.secondColumn
         val suffix = if (column == null) "" else " AND $column=?"
         val args = if (column == null) arrayOf(row.key.sessionId, sha)
             else arrayOf(row.key.sessionId, sha, requireNotNull(row.key.second).toString())
-        db.rawQuery("SELECT row_sha256, original_row_json FROM ${row.store.table} " +
+        db.rawQuery("SELECT row_sha256, original_row_json, quality_flags FROM ${row.store.table} " +
             "WHERE session_id=? AND archive_sha256=?$suffix", args).use {
             historyRequire(it.moveToFirst() && it.getString(0) == HistoryBundleReader.sha256(row.raw) &&
-                it.getBlob(1).contentEquals(row.raw), "Existing imported row differs")
+                it.getBlob(1).contentEquals(row.raw) && (flags == null || it.getLong(2) == flags),
+                "Stored imported row differs")
         }
     }
 }
