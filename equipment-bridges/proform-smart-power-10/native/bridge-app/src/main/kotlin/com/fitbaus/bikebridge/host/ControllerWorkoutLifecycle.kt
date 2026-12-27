@@ -31,6 +31,7 @@ internal data class ControllerWorkoutView(
     val owned: Boolean,
     val busy: Boolean,
     val detail: String,
+    val ownershipGeneration: Long = 0L,
 ) {
     val canStart: Boolean get() = !busy && mode == WorkoutMode.IDLE
     val canEnd: Boolean get() = !busy && mode in setOf(WorkoutMode.RUNNING, WorkoutMode.PAUSE, WorkoutMode.RESULTS)
@@ -109,6 +110,7 @@ internal class ControllerWorkoutLifecycle(
     private var mode: WorkoutMode? = null
     private var observedAt: Long? = null
     private var owned = false
+    private var ownershipGeneration = 0L
     private var pending: Ticket? = null
     private var deferredEnd = false
     private var detail = "Bike session not verified"
@@ -121,6 +123,7 @@ internal class ControllerWorkoutLifecycle(
             owned && connected && fresh,
             pending != null || deferredEnd,
             if (connected && !fresh && pending == null) "Bike mode not current; wait for readback" else detail,
+            ownershipGeneration,
         )
     }
 
@@ -259,6 +262,7 @@ internal class ControllerWorkoutLifecycle(
         if (pending !== ticket) return
         mode = result.mode
         observedAt = result.mode?.let { nowMs() }
+        if (result.owned && !owned) ownershipGeneration++
         owned = result.owned
         deferredEnd = false
         detail = result.detail
