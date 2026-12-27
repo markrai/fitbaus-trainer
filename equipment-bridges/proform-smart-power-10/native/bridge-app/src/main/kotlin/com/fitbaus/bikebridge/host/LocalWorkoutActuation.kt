@@ -11,7 +11,7 @@ internal enum class LocalActuationEnvironment { PRODUCTION, STAGING, OFFLINE_FIX
 internal enum class LocalActuationStatus {
     DISABLED, MANUAL, ARMED, QUEUED, TRANSMITTING, AWAITING_READBACK, CONFIRMED, UNAVAILABLE
 }
-internal enum class LocalTargetKind { BASELINE, HR_ADJUSTMENT }
+internal enum class LocalTargetKind { BASELINE, HR_ADJUSTMENT, PRESCRIPTION }
 internal enum class LocalExchangeResult { NOT_SENT, ACCEPTED, REJECTED, SECURITY_BLOCKED, UNCERTAIN }
 
 internal data class LocalActuationScope(
@@ -47,6 +47,7 @@ internal data class LocalActuationEvidence(
     val heartRate: LocalActuationReading?,
     val hrResponseQualified: Boolean = false,
     val actualResistance: LocalActuationReading? = null,
+    val prescribedTarget: Int? = null,
 ) {
     fun ready(now: Long): Boolean {
         val auth = authorization as? SessionTransmitAuthorization.Confirmed ?: return false
@@ -144,7 +145,8 @@ internal class LocalWorkoutActuation(
         }
         val observed = requireNotNull(evidence.requestedLevel).value
         if (target !in 1..15 || target == observed) return null
-        if (observed == 0 && (kind != LocalTargetKind.BASELINE || target !in 1..3)) return null
+        if (observed == 0 && (kind == LocalTargetKind.HR_ADJUSTMENT || target !in 1..3)) return null
+        if (kind == LocalTargetKind.PRESCRIPTION && evidence.prescribedTarget != target) return null
         if (kind == LocalTargetKind.HR_ADJUSTMENT && !evidence.hrResponseQualified) return null
         return LocalActuationTicket(target, kind, evidence, now).also {
             pending = it
@@ -274,7 +276,8 @@ internal class LocalWorkoutActuation(
     private fun dispatchReady(ticket: LocalActuationTicket, evidence: LocalActuationEvidence, now: Long): Boolean =
         now >= ticket.issuedMs && now - ticket.issuedMs <= 1000L &&
             ticket.evidence.ready(now) && consistent(ticket.evidence, evidence, now) &&
-            (ticket.kind != LocalTargetKind.HR_ADJUSTMENT || evidence.hrResponseQualified)
+            (ticket.kind != LocalTargetKind.HR_ADJUSTMENT || evidence.hrResponseQualified) &&
+            (ticket.kind != LocalTargetKind.PRESCRIPTION || evidence.prescribedTarget == ticket.target)
 
     private fun consistent(before: LocalActuationEvidence, after: LocalActuationEvidence, now: Long): Boolean {
         if (before.scope != after.scope || !after.ready(now)) return false
