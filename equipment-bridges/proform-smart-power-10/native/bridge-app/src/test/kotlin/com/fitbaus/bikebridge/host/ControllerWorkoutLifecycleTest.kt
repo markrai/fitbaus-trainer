@@ -3,6 +3,14 @@
 package com.fitbaus.bikebridge.host
 
 import com.fitbaus.bikebridge.protocol.WorkoutMode
+import com.fitbaus.workout.NativeWorkoutCatalog
+import com.fitbaus.workout.WorkoutClock
+import com.fitbaus.workout.WorkoutCoordinator
+import com.fitbaus.workout.WorkoutRepository
+import com.fitbaus.workout.WorkoutResult
+import com.fitbaus.workout.WorkoutSession
+import com.fitbaus.workout.WorkoutStatus
+import com.fitbaus.workout.WorkoutSummary
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -160,6 +168,70 @@ class ControllerWorkoutLifecycleTest {
         lifecycle.process(true, { error("Unexpected read") }, { _, _ -> error("Unexpected write") }, {})
         assertFalse(lifecycle.view().busy)
         assertFalse(lifecycle.view().owned)
+    }
+
+    @Test
+    fun recordingCanFinishOrDiscardBeforeStationaryControllerCleanup() {
+        for (discard in listOf(false, true)) {
+            var now = 0L
+            var saved: WorkoutSession? = null
+            val summaries = mutableListOf<WorkoutSummary>()
+            val repository = object : WorkoutRepository {
+                override fun athleteId(): String = "athlete"
+                override fun current(): WorkoutSession? = saved
+                override fun commit(expected: WorkoutSession?, next: WorkoutSession, summary: WorkoutSummary?) {
+                    assertEquals(saved, expected)
+                    saved = next
+                    if (summary != null) summaries.add(summary)
+                }
+            }
+            val coordinator = WorkoutCoordinator(repository, { "ride" },
+                { WorkoutClock(now, 1_000L + now) }, { true })
+            val lifecycle = ControllerWorkoutLifecycle(nowMs = { now }, waitMs = 2000L)
+            lifecycle.connect()
+            lifecycle.observe(WorkoutMode.IDLE)
+            val started = AtomicBoolean(false)
+            val caller = thread { started.set(lifecycle.start()) }
+            awaitBusy(lifecycle)
+            val startReads = ArrayDeque(listOf(evidence(WorkoutMode.IDLE), evidence(WorkoutMode.RUNNING)))
+            lifecycle.process(true, { startReads.removeFirst() }, { _, valid -> valid() }, {})
+            caller.join(2500)
+            assertTrue(started.get())
+            assertEquals(WorkoutResult.APPLIED, coordinator.restore())
+            assertEquals(WorkoutResult.APPLIED,
+                coordinator.start(NativeWorkoutCatalog.loadBundled().freeze("Thursday")))
+
+            now = 60_000L
+            lifecycle.observe(WorkoutMode.RUNNING)
+            assertEquals(WorkoutResult.APPLIED,
+                if (discard) coordinator.discard("ride") else coordinator.finish("ride"))
+            lifecycle.endWhenStationary()
+            val terminal = requireNotNull(coordinator.view().session)
+            assertEquals(if (discard) WorkoutStatus.DISCARDED else WorkoutStatus.COMPLETED, terminal.status)
+            assertEquals(60_000L, terminal.activeMs)
+            assertEquals(if (discard) 0 else 1, summaries.size)
+            assertEquals(WorkoutMode.RUNNING, lifecycle.view().mode)
+            assertFalse(lifecycle.view().canStart)
+            lifecycle.process(false, { error("Unexpected preflight while moving") },
+                { _, _ -> error("Unexpected write while moving") }, {})
+            assertTrue(lifecycle.view().busy)
+
+            now += 30_000L
+            lifecycle.observe(WorkoutMode.RUNNING)
+            val endReads = ArrayDeque(listOf(evidence(WorkoutMode.RUNNING),
+                evidence(WorkoutMode.RESULTS), evidence(WorkoutMode.RESULTS), evidence(WorkoutMode.IDLE)))
+            val writes = mutableListOf<WorkoutMode>()
+            lifecycle.process(true, { endReads.removeFirst() }, { mode, valid ->
+                assertTrue(valid())
+                writes.add(mode)
+                true
+            }, {})
+            assertEquals(listOf(WorkoutMode.RESULTS, WorkoutMode.IDLE), writes)
+            assertTrue(lifecycle.view().canStart)
+            assertEquals(terminal, coordinator.view().session)
+            assertEquals(if (discard) 0 else 1, summaries.size)
+            if (!discard) assertEquals(60_000L, summaries.single().activeMs)
+        }
     }
 
     @Test
