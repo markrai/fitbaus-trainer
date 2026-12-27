@@ -12,6 +12,7 @@ class UnlockQualificationTest {
     fun stagingOffStaysWarmState() {
         assertEquals("off", BuildConfig.UNLOCK_QUALIFICATION)
         assertEquals(false, BuildConfig.PRODUCTION_IDENTITY)
+        assertEquals(false, BuildConfig.WORKOUT_LIFECYCLE_QUALIFICATION)
         assertEquals(ColdStartWritePlan.WarmState, UnlockQualification.plan())
         assertTrue(
             BuildConfig.QUALIFICATION_IDENTITY.contains("fitbaus.unlockQualification=off"),
@@ -62,5 +63,6 @@ class UnlockQualificationTest {
         assertTrue(gradle.contains("production authenticates when DeviceInfo requires unlock"), gradle)
         assertTrue(gradle.contains("QUALIFICATION_IDENTITY"), gradle)
         assertTrue(gradle.contains("PRODUCTION_IDENTITY"), gradle)
+        assertTrue(gradle.contains("workoutLifecycleQualification == \"off\" || (!isProduction && unlockQualification == \"auth\")"), gradle)
     }
 }

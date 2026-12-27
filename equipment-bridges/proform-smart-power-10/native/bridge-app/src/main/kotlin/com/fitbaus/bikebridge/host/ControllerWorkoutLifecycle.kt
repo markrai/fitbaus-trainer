@@ -48,7 +48,8 @@ internal object ControllerWorkoutTransition {
     ): ControllerWorkoutOutcome {
         fun unknown(detail: String) = ControllerWorkoutOutcome(false, null, false, detail)
         fun known(evidence: ControllerWorkoutEvidence, detail: String) =
-            ControllerWorkoutOutcome(false, evidence.mode, owned && evidence.mode != WorkoutMode.IDLE, detail)
+            ControllerWorkoutOutcome(false, evidence.mode,
+                owned && evidence.mode in setOf(WorkoutMode.RUNNING, WorkoutMode.PAUSE, WorkoutMode.RESULTS), detail)
 
         if (!valid()) return unknown("Controller request cancelled")
         val before = read() ?: return unknown("Controller preflight unavailable")
@@ -65,7 +66,9 @@ internal object ControllerWorkoutTransition {
             return ControllerWorkoutOutcome(true, WorkoutMode.RUNNING, true, "Bike session Running")
         }
         if (before.mode == WorkoutMode.IDLE) {
-            return ControllerWorkoutOutcome(true, WorkoutMode.IDLE, false, "Bike session already Idle")
+            val detail = if (before.requestedZero == true) "Bike session already Idle; requested level 0"
+                else "Bike session already Idle; requested level 0 not confirmed"
+            return ControllerWorkoutOutcome(true, WorkoutMode.IDLE, false, detail)
         }
         if (before.mode !in setOf(WorkoutMode.RUNNING, WorkoutMode.PAUSE, WorkoutMode.RESULTS)) {
             return known(before, "Bike mode not eligible for normal termination")
@@ -213,7 +216,7 @@ internal class ControllerWorkoutLifecycle(
                 ticket.done.countDown()
             }
         }
-        return completed && ticket.confirmed
+        return ticket.confirmed
     }
 
     @Synchronized

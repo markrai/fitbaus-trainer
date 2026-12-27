@@ -282,7 +282,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                 null -> "Ride at your own pace"
             }
             session.status == WorkoutStatus.RUNNING -> "Recording · manual resistance"
-            session.status == WorkoutStatus.PAUSED -> "Paused"
+            session.status == WorkoutStatus.PAUSED -> if (runtime?.controllerWorkoutView() != null)
+                "Recording paused · bike session may remain active" else "Paused"
             session.status == WorkoutStatus.INTERRUPTED -> "Interrupted · saved time only"
             else -> "Workout ended · save pending"
         })

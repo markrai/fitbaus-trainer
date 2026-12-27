@@ -111,6 +111,7 @@ internal class NativeUsbSession(
     private val running = AtomicBoolean(false)
     private var equipmentStateTraceDisabled = false
     private var workoutExchangeUncertain = false
+    private val workoutSecurityLatched = AtomicBoolean(false)
     private val snapshot = AtomicReference(BridgeHttpJson.emptySnapshot(nowIso()))
     private val diagnostic = AtomicReference("stopped")
     private val phase = AtomicReference(UsbPhase.Starting)
@@ -206,6 +207,7 @@ internal class NativeUsbSession(
     }
 
     fun start(): Boolean = synchronized(workerLock) {
+        if (workoutSecurityLatched.get()) return@synchronized false
         if (stopsInProgress != 0 || worker?.isAlive == true || running.get()) return@synchronized false
         val thread = Thread({
             try {
@@ -259,6 +261,7 @@ internal class NativeUsbSession(
     fun stop(): SessionStopResult {
         val thread = synchronized(workerLock) {
             running.set(false)
+            controllerWorkout?.disconnect()
             val current = worker
             if (current == null || !current.isAlive) {
                 if (waitingForUsbOwner()) {
@@ -560,6 +563,7 @@ internal class NativeUsbSession(
             consecutiveFailures = 0
             if (poll.securityBlocked) {
                 if (controllerWorkout != null) {
+                    workoutSecurityLatched.set(true)
                     controllerWorkout.disconnect()
                     terminal("Workout lifecycle qualification: telemetry security block")
                     return SessionOutcome.Stopped
@@ -638,6 +642,7 @@ internal class NativeUsbSession(
                     )
                 }
                 if (writeSecurityBlocked.get()) {
+                    workoutSecurityLatched.set(true)
                     qualifiedWorkout.disconnect()
                     terminal("Workout lifecycle qualification: security block; no further writes")
                     return SessionOutcome.Stopped
@@ -1000,6 +1005,7 @@ internal class NativeUsbSession(
         return when (val result = readFields(transport, primary, fields, null)) {
             is FieldRead.Values -> result.readings
             FieldRead.Security -> {
+                workoutSecurityLatched.set(true)
                 writeSecurityBlocked.set(true)
                 null
             }
@@ -1071,6 +1077,7 @@ internal class NativeUsbSession(
                 true
             }
             WorkoutModeWriteResult.SecurityBlocked -> {
+                workoutSecurityLatched.set(true)
                 writeSecurityBlocked.set(true)
                 false
             }

@@ -761,6 +761,8 @@ class NativeUsbSessionTest {
             assertEquals(1, nonemptyWritePackets(transport).size)
             assertEquals(1, commandCount(transport, EquipmentCommand.VERIFY_SECURITY))
             assertFalse(lifecycle.end())
+            assertFalse(session.ensureRunning())
+            assertEquals(1, commandCount(transport, EquipmentCommand.VERIFY_SECURITY))
         } finally {
             session.stop()
         }
@@ -784,6 +786,56 @@ class NativeUsbSessionTest {
             assertFalse(lifecycle.view().owned)
             assertEquals(1, nonemptyWritePackets(transport).size)
             assertEquals(1, commandCount(transport, EquipmentCommand.VERIFY_SECURITY))
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun controllerInitiatedResultsClosesWithIdleWithoutRepeatingResults() {
+        val transport = ScriptedBikeTransport(softwareVersion = 83, resistanceReply = byteArrayOf(0, 0),
+            qualificationStationary = true).apply {
+            locked = true
+            identityMode = IdentityMode.Valid
+        }
+        val lifecycle = ControllerWorkoutLifecycle(waitMs = 4000L)
+        val session = qualificationSession(transport, lifecycle)
+        try {
+            session.start()
+            waitUntil(session, 4000L) { lifecycle.view().canStart }
+            assertTrue(lifecycle.start(), lifecycle.view().detail)
+            transport.workoutMode = WorkoutMode.RESULTS.code
+            waitUntil(session, 4000L) { lifecycle.view().canStart }
+            assertEquals(listOf(WorkoutMode.RUNNING, WorkoutMode.IDLE).map {
+                EquipmentRequests.writeWorkoutMode(EquipmentDevice.FITNESS_BIKE, it).encode().toList()
+            }, nonemptyWritePackets(transport).map { it.toList() })
+            assertFalse(lifecycle.view().owned)
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun previouslyOpenSessionIsObservedButNotAdoptedOrClosedAutomatically() {
+        val transport = ScriptedBikeTransport(softwareVersion = 83, resistanceReply = byteArrayOf(0, 0),
+            qualificationStationary = true).apply {
+            locked = true
+            identityMode = IdentityMode.Valid
+            workoutMode = WorkoutMode.PAUSE.code
+        }
+        val lifecycle = ControllerWorkoutLifecycle(waitMs = 4000L)
+        val session = qualificationSession(transport, lifecycle)
+        try {
+            session.start()
+            waitUntil(session, 4000L) { lifecycle.view().canEnd }
+            assertFalse(lifecycle.view().owned)
+            assertFalse(lifecycle.start())
+            assertFalse(lifecycle.view().canResumeRecording)
+            assertEquals(0, nonemptyWritePackets(transport).size)
+            assertTrue(lifecycle.end(), lifecycle.view().detail)
+            assertEquals(listOf(WorkoutMode.RESULTS, WorkoutMode.IDLE).map {
+                EquipmentRequests.writeWorkoutMode(EquipmentDevice.FITNESS_BIKE, it).encode().toList()
+            }, nonemptyWritePackets(transport).map { it.toList() })
         } finally {
             session.stop()
         }

@@ -162,6 +162,44 @@ class ControllerWorkoutLifecycleTest {
         assertFalse(lifecycle.view().owned)
     }
 
+    @Test
+    fun cancelledStartBeforeWorkerProcessingCannotTransmitLater() {
+        val lifecycle = ControllerWorkoutLifecycle(waitMs = 50L)
+        lifecycle.connect()
+        lifecycle.observe(WorkoutMode.IDLE)
+        assertFalse(lifecycle.start())
+        assertNull(lifecycle.view().mode)
+        lifecycle.process(true, { error("Cancelled request read") }, { _, _ -> error("Cancelled write") }, {})
+        lifecycle.observe(WorkoutMode.RUNNING)
+        assertFalse(lifecycle.view().owned)
+        assertFalse(lifecycle.view().canResumeRecording)
+        assertTrue(lifecycle.view().canEnd)
+    }
+
+    @Test
+    fun cancellationAfterResultsNeverSendsIdle() {
+        val observations = ArrayDeque(listOf(evidence(WorkoutMode.PAUSE), evidence(WorkoutMode.RESULTS)))
+        val writes = mutableListOf<WorkoutMode>()
+        var valid = true
+        val outcome = ControllerWorkoutTransition.execute(
+            ControllerWorkoutIntent.End, true, { observations.removeFirst() },
+            { writes.add(it); true }, { valid = false }, { valid },
+        )
+        assertEquals(listOf(WorkoutMode.RESULTS), writes)
+        assertFalse(outcome.confirmed)
+        assertNull(outcome.mode)
+    }
+
+    @Test
+    fun stationaryEndIsNotConfirmedAsUnloadedFromModeAlone() {
+        val outcome = ControllerWorkoutTransition.execute(
+            ControllerWorkoutIntent.End, false, { evidence(WorkoutMode.IDLE, zero = false) },
+            { error("Unexpected write") }, {}, { true },
+        )
+        assertTrue(outcome.confirmed)
+        assertTrue(outcome.detail.contains("requested level 0 not confirmed"))
+    }
+
     private fun awaitBusy(lifecycle: ControllerWorkoutLifecycle) {
         val deadline = System.nanoTime() + 1_000_000_000L
         while (!lifecycle.view().busy && System.nanoTime() < deadline) Thread.yield()

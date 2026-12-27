@@ -289,7 +289,8 @@ internal class NativeWorkoutRuntime(
         val controller = controllerWorkout ?: return start(plan)
         val current = view()
         if (!current.ready) return WorkoutResult.STORAGE_FAILED
-        if (current.session?.terminal == false || !capacityAvailable() || closed) return WorkoutResult.REJECTED
+        if (current.session?.terminal == false || closed || !runCatching { capacityAvailable() }.getOrDefault(false))
+            return WorkoutResult.REJECTED
         if (!controller.start()) return WorkoutResult.REJECTED
         if (closed) {
             controller.endWhenStationary()
@@ -343,8 +344,8 @@ internal class NativeWorkoutRuntime(
         updateAdvisory()
         if (latest.storageError && !previous.storageError) Log.e(TAG, "Workout persistence unavailable; restore required")
         val session = latest.session
-        if (controllerWorkout != null && previous.session?.terminal == false &&
-            (session == null || session.terminal || session.status in setOf(WorkoutStatus.FINALIZING, WorkoutStatus.SAVE_FAILED))) {
+        if (controllerWorkout != null && (latest.storageError || (previous.session?.terminal == false &&
+            (session == null || session.terminal || session.status in setOf(WorkoutStatus.FINALIZING, WorkoutStatus.SAVE_FAILED))))) {
             controllerWorkout.endWhenStationary()
         }
         val recording = !closed && latest.ready && session?.status == WorkoutStatus.RUNNING

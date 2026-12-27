@@ -16,7 +16,7 @@ From the native Gradle root, using the existing Android SDK and JDK 21:
 
 The expected APK is `bridge-app/build/outputs/apk/debug/bridge-app-debug.apk`. Record the APK SHA-256, source commit, application ID, and qualification identity before any deployment. The gate is off by default and cannot be enabled for the production identity or combined with other unlock qualification settings. The qualification app uses the existing staging package, so preserve any previously installed staging build before replacement.
 
-The qualification path requires the confirmed fitness-bike controller, firmware 83, maximum level 22 and successful existing authentication. It intentionally rejects HTTP resistance writes and hides manual hold to isolate the candidate. Normal builds retain their existing behavior.
+The qualification path requires the confirmed fitness-bike controller, firmware 83, maximum level 22 and successful existing authentication. A security rejection during lifecycle qualification latches the current service instance against further USB starts; do not use repeated restarts as a recovery procedure. On abrupt service shutdown the pending operation is cancelled and the controller is left to its own normal safety behavior; this requires stationary verification. It intentionally rejects HTTP resistance writes and hides manual hold to isolate the candidate. Normal builds retain their existing behavior.
 
 ## Physical qualification
 
