@@ -13,16 +13,13 @@ class NativeWorkoutPolicyTest {
         val production = NativeWorkoutPolicy.resolve(productionIdentity = true, qualification = false)
         assertEquals(NativeWorkoutPolicy.ProductionLifecycle, production)
         assertTrue(production.lifecycleEnabled)
-        assertTrue(production.idleResistanceAllowed)
     }
 
     @Test
-    fun stagingRetainsIsolatedQualificationAndRollback() {
+    fun stagingRetainsIsolatedQualificationAndDiagnostics() {
         val qualified = NativeWorkoutPolicy.resolve(productionIdentity = false, qualification = true)
         assertTrue(qualified.lifecycleEnabled)
-        assertFalse(qualified.idleResistanceAllowed)
-        val legacy = NativeWorkoutPolicy.resolve(productionIdentity = false, qualification = false)
-        assertFalse(legacy.lifecycleEnabled)
-        assertFalse(legacy.idleResistanceAllowed)
+        val diagnostic = NativeWorkoutPolicy.resolve(productionIdentity = false, qualification = false)
+        assertFalse(diagnostic.lifecycleEnabled)
     }
 }

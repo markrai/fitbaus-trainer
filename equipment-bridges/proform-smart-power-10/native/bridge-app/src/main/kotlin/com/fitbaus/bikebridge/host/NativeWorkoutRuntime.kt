@@ -23,8 +23,6 @@ import com.fitbaus.workout.WorkoutPhaseCueTracker
 import com.fitbaus.workout.NativeWorkoutAdvisory
 import com.fitbaus.workout.AdvisoryBikeEvidence
 import com.fitbaus.workout.WorkoutAdvisory
-import com.fitbaus.workout.ManualResistanceHold
-import com.fitbaus.workout.ManualHoldView
 import com.fitbaus.bikebridge.protocol.WorkoutMode
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
@@ -62,7 +60,6 @@ internal class NativeWorkoutRuntime(
     private val cueTracker = WorkoutPhaseCueTracker()
     @Volatile private var latestCue: WorkoutPhaseCue? = null
     private val advisoryEngine = NativeWorkoutAdvisory()
-    private val manualHold = ManualResistanceHold()
     private val recordingPolicy = ControllerRecordingPolicy()
     private data class AdvisoryPublication(
         val value: WorkoutAdvisory,
@@ -91,85 +88,11 @@ internal class NativeWorkoutRuntime(
 
     fun phaseCue(): WorkoutPhaseCue? = if (closed) null else latestCue
 
-    fun manualHoldView(): ManualHoldView = manualHold.view()
-
-    private fun holdSessionAllowed(id: String): Boolean {
+    fun equipmentStateObservationActive(): Boolean {
         val current = latest
         val session = current.session ?: return false
-        return !closed && current.ready && session.id == id && session.status == WorkoutStatus.RUNNING &&
+        return !closed && current.ready && session.status == WorkoutStatus.RUNNING &&
             session.plannedEndMs?.let { session.activeAt(SystemClock.elapsedRealtime()) >= it } != true
-    }
-
-    private fun holdAllowed(id: String): Boolean = holdSessionAllowed(id) && bikeReady()
-
-    fun manualHoldPolling(): Boolean = !closed && manualHold.view().armed
-
-    fun equipmentStateObservationActive(): Boolean = latest.session?.id?.let { holdSessionAllowed(it) } == true
-
-    private fun traceHold(before: ManualHoldView, event: String) {
-        val after = manualHold.view()
-        if (before != after) {
-            Log.i(TAG, "Manual hold $event: status=${after.status} target=${after.target} " +
-                "candidate=${after.candidate} reason=${after.reason ?: "-"}")
-        }
-    }
-
-    fun armManualHold(id: String): Boolean {
-        if (controllerWorkout != null || !holdSessionAllowed(id)) {
-            Log.i(TAG, "Manual hold arm rejected: workout not running or lifecycle qualification active")
-            return false
-        }
-        val before = manualHold.view()
-        manualHold.arm(id)
-        if (!holdSessionAllowed(id)) {
-            releaseManualHold()
-            return false
-        }
-        traceHold(before, "armed")
-        return true
-    }
-
-    fun releaseManualHold() {
-        val before = manualHold.view()
-        manualHold.release()
-        traceHold(before, "released")
-    }
-
-    private fun suspendManualHold(reason: String) {
-        val before = manualHold.view()
-        manualHold.suspend(reason)
-        traceHold(before, "suspended")
-    }
-
-    fun externalResistanceRequested() = suspendManualHold("External resistance request; re-arm manually")
-
-    fun manualHoldPoll(rpm: Int?, resistance: Int?, resistancePolled: Boolean): ManualHoldWrite? {
-        val id = latest.session?.id ?: return null
-        val now = SystemClock.elapsedRealtime()
-        if (!holdSessionAllowed(id)) {
-            suspendManualHold("Workout no longer running; re-arm manually")
-            return null
-        }
-        val before = manualHold.view()
-        val decision = manualHold.observe(id, holdAllowed(id), rpm, resistancePolled, resistance, now)
-        if (before.armed) {
-            traceHold(before, "poll rpm=$rpm resistance=$resistance polled=$resistancePolled")
-            if (resistancePolled) {
-                val after = manualHold.view()
-                Log.i(TAG, "Manual hold field2: elapsedMs=$now rpm=$rpm observed=$resistance " +
-                    "status=${after.status} target=${after.target} candidate=${after.candidate} " +
-                    "decision=${decision?.trigger ?: "-"}")
-            }
-        }
-        if (decision == null) return null
-        Log.i(TAG, "Manual hold decision: ${decision.trigger} level=${decision.level}")
-        return ManualHoldWrite(decision.level, decision.trigger.name, {
-            holdAllowed(id) && manualHold.authorized(decision) && SystemClock.elapsedRealtime() - now in 0L..1000L
-        }, { accepted ->
-            val previous = manualHold.view()
-            manualHold.complete(decision, accepted, SystemClock.elapsedRealtime())
-            traceHold(previous, "write accepted=$accepted")
-        })
     }
 
     fun advisory(): WorkoutAdvisory? {
@@ -223,7 +146,6 @@ internal class NativeWorkoutRuntime(
     }
 
     fun clearBike() {
-        suspendManualHold("Bike continuity lost; re-arm manually")
         while (true) {
             val old = bike.get()
             if (bike.compareAndSet(old, BikeReadings(null, null, null, old.continuity + 1))) break
@@ -333,7 +255,6 @@ internal class NativeWorkoutRuntime(
     }
 
     private fun submit(onResult: (WorkoutResult) -> Unit = {}, action: WorkoutCoordinator.() -> WorkoutResult) {
-        releaseManualHold()
         if (closed) {
             onResult(WorkoutResult.STORAGE_FAILED)
             return
@@ -343,7 +264,6 @@ internal class NativeWorkoutRuntime(
                 onResult(WorkoutResult.STORAGE_FAILED)
                 return@execute
             }
-            releaseManualHold()
             reconcileControllerRecording()
             collect()
             val result = coordinator.action()
@@ -405,7 +325,6 @@ internal class NativeWorkoutRuntime(
         }
         val recording = !closed && latest.ready && session?.status == WorkoutStatus.RUNNING
         if (!recording) {
-            releaseManualHold()
             clearBike()
         }
         val monitor = recording || (!closed && latest.ready && controllerWorkout != null &&
@@ -457,7 +376,6 @@ internal class NativeWorkoutRuntime(
     override fun close() {
         if (closed) return
         closed = true
-        releaseManualHold()
         worker.execute {
             sampling?.cancel(false)
             sampling = null

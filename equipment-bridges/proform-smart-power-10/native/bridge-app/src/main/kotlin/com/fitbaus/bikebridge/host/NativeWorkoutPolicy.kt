@@ -3,12 +3,11 @@
 package com.fitbaus.bikebridge.host
 
 internal enum class NativeWorkoutPolicy {
-    LegacyStaging,
+    DiagnosticStaging,
     LifecycleQualification,
     ProductionLifecycle;
 
-    val lifecycleEnabled: Boolean get() = this != LegacyStaging
-    val idleResistanceAllowed: Boolean get() = this == ProductionLifecycle
+    val lifecycleEnabled: Boolean get() = this != DiagnosticStaging
 
     companion object {
         fun resolve(
@@ -17,7 +16,7 @@ internal enum class NativeWorkoutPolicy {
         ): NativeWorkoutPolicy = when {
             productionIdentity -> ProductionLifecycle
             qualification -> LifecycleQualification
-            else -> LegacyStaging
+            else -> DiagnosticStaging
         }
     }
 }
