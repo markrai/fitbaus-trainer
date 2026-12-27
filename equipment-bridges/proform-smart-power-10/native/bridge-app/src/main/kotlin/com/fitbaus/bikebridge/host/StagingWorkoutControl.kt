@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package com.fitbaus.bikebridge.host
+
+import com.fitbaus.bikebridge.host.policy.TransmitAllowlist
+import com.fitbaus.bikebridge.host.usb.ProbeTransport
+import com.fitbaus.bikebridge.protocol.WorkoutMode
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+
+internal object StagingLocalResistancePolicy {
+    fun enabled(
+        production: Boolean = BuildConfig.PRODUCTION_IDENTITY,
+        lifecycle: Boolean = BuildConfig.WORKOUT_LIFECYCLE_QUALIFICATION,
+        unlock: String = BuildConfig.UNLOCK_QUALIFICATION,
+        local: Boolean = BuildConfig.LOCAL_RESISTANCE_QUALIFICATION,
+    ): Boolean = !production && lifecycle && unlock == "auth" && local
+}
+
+internal data class StagingWorkoutContext(
+    val sessionId: String,
+    val phaseId: String,
+    val phaseStartMs: Long,
+    val controller: ControllerWorkoutView,
+    val strapGeneration: String,
+    val heartRate: LocalActuationReading,
+)
+
+internal data class StagingResistanceOffer(
+    val scope: LocalActuationScope,
+    val observed: Int,
+    val target: Int,
+)
+
+internal class StagingWorkoutControl(
+    private val context: () -> StagingWorkoutContext?,
+    private val clock: () -> Long,
+    private val authority: LocalWorkoutActuation = LocalWorkoutActuation(LocalActuationEnvironment.STAGING_QUALIFICATION),
+) {
+    private data class UsbEvidence(
+        val generation: Long,
+        val allowlist: TransmitAllowlist,
+        val firmware: Int,
+        val maxResistance: Int,
+        val cadence: LocalActuationReading? = null,
+        val requested: LocalActuationReading? = null,
+        val actual: LocalActuationReading? = null,
+    )
+
+    private val generations = AtomicLong()
+    private val sequence = AtomicLong()
+    private val usb = AtomicReference<UsbEvidence?>(null)
+    private val queued = AtomicReference<LocalActuationTicket?>(null)
+    @Volatile private var attemptedSession: String? = null
+
+    fun view(): LocalActuationView = authority.view()
+
+    fun enabled(): Boolean = view().status != LocalActuationStatus.DISABLED
+
+    fun now(): Long = clock()
+
+    @Synchronized
+    fun beginUsb(allowlist: TransmitAllowlist, firmware: Int, maxResistance: Int): Long {
+        disconnect()
+        val generation = generations.incrementAndGet()
+        if (firmware == 83 && maxResistance == 22) {
+            usb.set(UsbEvidence(generation, allowlist, firmware, maxResistance))
+        }
+        return generation
+    }
+
+    @Synchronized
+    fun disconnect() {
+        usb.set(null)
+        cancel()
+    }
+
+    fun sample(
+        generation: Long,
+        receivedMs: Long,
+        rpm: Int?,
+        resistancePolled: Boolean,
+        resistance: Int?,
+        actualPolled: Boolean,
+        actual: Int?,
+    ) {
+        val old = usb.get() ?: return
+        if (old.generation != generation) return
+        val id = "$generation-${sequence.incrementAndGet()}"
+        fun reading(value: Int?, field: String): LocalActuationReading? =
+            value?.let { LocalActuationReading(it, "$id-$field", receivedMs) }
+        usb.compareAndSet(old, old.copy(
+            cadence = reading(rpm, "rpm"),
+            requested = if (resistancePolled) reading(resistance, "field2") else old.requested,
+            actual = if (actualPolled) reading(actual, "field18") else old.actual,
+        ))
+    }
+
+    private fun evidence(): LocalActuationEvidence? {
+        val bike = usb.get() ?: return null
+        val workout = try { context() } catch (_: Exception) { null } ?: return null
+        val controller = workout.controller
+        if (controller.ownershipGeneration <= 0L) return null
+        return LocalActuationEvidence(
+            LocalActuationScope(workout.sessionId, workout.phaseId, workout.phaseStartMs,
+                bike.generation, controller.ownershipGeneration, workout.strapGeneration),
+            structured = true,
+            durableRunning = true,
+            owned = controller.owned,
+            mode = controller.mode,
+            busy = controller.busy,
+            authenticated = true,
+            firmware = bike.firmware,
+            maxResistance = bike.maxResistance,
+            authorization = bike.allowlist.state(),
+            requestedLevel = bike.requested,
+            cadence = bike.cadence,
+            heartRate = workout.heartRate,
+            actualResistance = bike.actual,
+        )
+    }
+
+    private fun offerFor(evidence: LocalActuationEvidence, now: Long): StagingResistanceOffer? {
+        if (!evidence.ready(now) || attemptedSession == evidence.scope.sessionId ||
+            view().status !in setOf(LocalActuationStatus.MANUAL, LocalActuationStatus.CONFIRMED,
+                LocalActuationStatus.UNAVAILABLE)) return null
+        val observed = evidence.requestedLevel?.value ?: return null
+        val target = when (observed) {
+            0 -> 1
+            1 -> 2
+            2, 3 -> observed - 1
+            else -> return null
+        }
+        return StagingResistanceOffer(evidence.scope, observed, target)
+    }
+
+    fun offer(): StagingResistanceOffer? {
+        val current = evidence() ?: return null
+        return offerFor(current, clock())
+    }
+
+    @Synchronized
+    fun queue(offer: StagingResistanceOffer): Boolean {
+        val current = evidence() ?: return false
+        val now = clock()
+        if (offerFor(current, now) != offer || queued.get() != null) return false
+        if (!authority.arm(current, now)) return false
+        val ticket = authority.request(offer.target, LocalTargetKind.BASELINE, current, now)
+        if (ticket == null) {
+            authority.release()
+            return false
+        }
+        attemptedSession = offer.scope.sessionId
+        queued.set(ticket)
+        return true
+    }
+
+    @Synchronized
+    fun cancel() {
+        queued.set(null)
+        if (view().status in setOf(LocalActuationStatus.ARMED, LocalActuationStatus.QUEUED,
+                LocalActuationStatus.TRANSMITTING, LocalActuationStatus.AWAITING_READBACK)) {
+            authority.release()
+        }
+    }
+
+    fun advance(
+        generation: Long,
+        freshFieldTwo: Boolean,
+        transport: ProbeTransport,
+        onUsbWorker: () -> Boolean,
+        valid: () -> Boolean,
+        beforeExchange: () -> Unit,
+        afterExchange: () -> Unit,
+    ): LocalExchangeResult? {
+        if (!onUsbWorker()) return null
+        fun current(): LocalActuationEvidence? =
+            if (valid()) evidence()?.takeIf { it.scope.usbGeneration == generation } else null
+        val observation = current()
+        if (observation == null) {
+            cancel()
+            return null
+        }
+        val queuedBeforeObservation = queued.get()
+        authority.observe(observation, clock())
+        val state = view().status
+        if (state != LocalActuationStatus.QUEUED) {
+            if (state != LocalActuationStatus.ARMED) queued.compareAndSet(queuedBeforeObservation, null)
+            return null
+        }
+        if (!freshFieldTwo) return null
+        val ticket = queued.getAndSet(null) ?: return null
+        var outcome: LocalExchangeResult? = null
+        val final = authority.dispatch(ticket, { requireNotNull(current()) }, clock,
+            OfflineLocalResistanceTransport { packet, permit ->
+                beforeExchange()
+                if (!valid() || !onUsbWorker()) LocalExchangeResult.NOT_SENT
+                else try {
+                    StagingLocalResistanceExchange(transport, onUsbWorker).exchange(ticket.target, packet) { outgoing ->
+                        valid() && permit(outgoing)
+                    }.also { outcome = it }
+                } finally {
+                    afterExchange()
+                }
+            })
+        return if (outcome != null && outcome != LocalExchangeResult.SECURITY_BLOCKED &&
+            final.exchange == LocalExchangeResult.UNCERTAIN) LocalExchangeResult.UNCERTAIN else outcome
+    }
+}

@@ -14,6 +14,7 @@ import com.fitbaus.bikebridge.host.usb.UsbInterfaceSnapshot
 import com.fitbaus.bikebridge.host.usb.UsbQualificationResult
 import com.fitbaus.bikebridge.host.usb.ValidatedProbeTransport
 import com.fitbaus.bikebridge.host.policy.TransmitAllowlist
+import com.fitbaus.bikebridge.host.policy.SessionTransmitAuthorization
 import com.fitbaus.bikebridge.protocol.BridgeHttpJson
 import com.fitbaus.bikebridge.protocol.EquipmentCommand
 import com.fitbaus.bikebridge.protocol.EquipmentDevice
@@ -736,6 +737,70 @@ class NativeUsbSessionTest {
             assertEquals(listOf(WorkoutMode.RUNNING, WorkoutMode.RESULTS, WorkoutMode.IDLE).map {
                 EquipmentRequests.writeWorkoutMode(EquipmentDevice.FITNESS_BIKE, it).encode().toList()
             }, nonemptyWritePackets(transport).map { it.toList() })
+            assertEquals(1, commandCount(transport, EquipmentCommand.VERIFY_SECURITY))
+        } finally {
+            session.stop()
+        }
+    }
+
+    @Test
+    fun oneShotStagingQualificationRunsOnExistingUsbWorkerAndRequiresIndependentReadback() {
+        exerciseLocalStagingWorker(false)
+    }
+
+    @Test
+    fun localStagingSecurityBlockStopsWithoutRetryOrReauthentication() {
+        exerciseLocalStagingWorker(true)
+    }
+
+    private fun exerciseLocalStagingWorker(securityBlock: Boolean) {
+        val transport = ScriptedBikeTransport(softwareVersion = 83, resistanceReply = byteArrayOf(0, 0),
+            qualificationStationary = true, localResistanceQualification = true).apply {
+            locked = true
+            identityMode = IdentityMode.Valid
+        }
+        val lifecycle = ControllerWorkoutLifecycle(waitMs = 4000L)
+        val clock = { System.nanoTime() / 1_000_000L }
+        val control = StagingWorkoutControl({
+            val now = clock()
+            StagingWorkoutContext("staging-ride", "warmup", 0L, lifecycle.view(), "strap",
+                LocalActuationReading(120, "strap-$now", now))
+        }, clock, LocalWorkoutActuation(LocalActuationEnvironment.OFFLINE_FIXTURE))
+        val session = NativeUsbSession(
+            gateway = gatewayFor(transport),
+            requestPermission = { false },
+            minRequestSpacingMs = 5L,
+            coldStartWritePlan = ColdStartWritePlan.AuthOnly,
+            workerOwnership = workerOwnership,
+            controllerWorkout = lifecycle,
+            externalResistanceEnabled = false,
+            stagingControl = control,
+        )
+        try {
+            session.start()
+            waitUntil(session, 4000L) { lifecycle.view().canStart }
+            assertTrue(lifecycle.start(), lifecycle.view().detail)
+            transport.qualificationStationary = false
+            waitUntil(session, 4000L) { control.offer() != null }
+            assertEquals(0, field2WriteCount(transport))
+            assertEquals(503, session.setResistance(3).statusCode)
+            if (securityBlock) transport.securityBlockResistanceWrite = true
+            val offer = requireNotNull(control.offer())
+            assertEquals(0, offer.observed)
+            assertEquals(1, offer.target)
+            assertTrue(control.queue(offer))
+            if (securityBlock) {
+                waitUntil(session, 4000L) { control.view().exchange == LocalExchangeResult.SECURITY_BLOCKED }
+                waitUntil(session, 4000L) { session.statusLine().contains("security block") }
+            } else {
+                waitUntil(session, 4000L) { control.view().status == LocalActuationStatus.CONFIRMED }
+                assertEquals(1, control.view().requestedReadback?.value)
+                assertEquals(LocalExchangeResult.ACCEPTED, control.view().exchange)
+                assertEquals(1, session.snapshot().resistance.value)
+            }
+            assertFalse(session.snapshot().machine.canSetResistance)
+            assertFalse(control.queue(offer))
+            assertEquals(1, field2WriteCount(transport))
             assertEquals(1, commandCount(transport, EquipmentCommand.VERIFY_SECURITY))
         } finally {
             session.stop()
@@ -1923,8 +1988,9 @@ private class ScriptedBikeTransport(
     private val failAfterSuccessfulPolls: Int = Int.MAX_VALUE,
     private val onExchange: () -> Unit = {},
     private val softwareVersion: Int = 86,
-    private val resistanceReply: ByteArray = byteArrayOf(0x5F, 0x03),
-    private val qualificationStationary: Boolean = false,
+    @Volatile private var resistanceReply: ByteArray = byteArrayOf(0x5F, 0x03),
+    @Volatile var qualificationStationary: Boolean = false,
+    private val localResistanceQualification: Boolean = false,
 ) : ProbeTransport {
     @Volatile var idleLockout = false
     @Volatile var lockoutReadbackStuck = false
@@ -1938,7 +2004,7 @@ private class ScriptedBikeTransport(
     val hangEntered = CountDownLatch(1)
     var closed: Boolean = false
         private set
-    private val allowlist = TransmitAllowlist()
+    private val allowlist = TransmitAllowlist(localResistanceQualification)
     private var attached = true
     private var successfulPolls = 0
     private val bikeInfo = fitnessBikeDeviceInfo(softwareVersion)
@@ -1957,6 +2023,11 @@ private class ScriptedBikeTransport(
     }
 
     override fun exchange(request: ByteArray): TransportResult {
+        val auth = allowlist.state() as? SessionTransmitAuthorization.Confirmed
+        val localWrite = auth?.localResistanceWrite != null
+        if (auth != null && localWrite && !allowlist.consumeLocalResistanceWrite(auth, request)) {
+            return TransportResult.Failed(TransportFailureClass.POLICY_REJECTED)
+        }
         sentPackets += request.copyOf()
         onExchange()
         val hangMs = hangExchangeMs
@@ -2025,6 +2096,7 @@ private class ScriptedBikeTransport(
                 if (failResistanceWrite) {
                     return TransportResult.Failed(TransportFailureClass.IN_TIMEOUT_OR_FAILURE)
                 }
+                if (localWrite && writeMaskBytes == 1) resistanceReply = request.copyOfRange(5, 7)
                 if (writeMaskBytes == 12 && !lockoutReadbackStuck) idleLockout = true
                 if (writeMaskBytes == 2 && !modeReadbackStuck) workoutMode = request[6].toInt() and 0xFF
                 return TransportResult.Ok(

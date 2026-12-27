@@ -603,6 +603,7 @@ class NativeBridgeActivity : Activity() {
     }
 
     private fun showContent(mode: ArcadeMode) {
+        if (mode != ArcadeMode.Dashboard && ::workoutPanel.isInitialized) workoutPanel.cancelStagingControl()
         if (mode != ArcadeMode.Books) booksContent.leaveFullscreen()
         handInput.immediateFaceLoss = mode == ArcadeMode.TrailRide
         dashboardContent.visibility = if (mode == ArcadeMode.Dashboard) View.VISIBLE else View.GONE

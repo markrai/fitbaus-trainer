@@ -44,6 +44,10 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val phase = label("", 16f, Color.rgb(250, 204, 21))
     private val nextPhase = label("", 13f, Color.LTGRAY)
     private val advisoryLine = label("", 13f, Color.rgb(180, 210, 255))
+    private val stagingLine = label("", 13f, Color.rgb(255, 199, 87)).apply { visibility = View.GONE }
+    private val stagingTest = Button(activity).apply { visibility = View.GONE }
+    private val stagingCancel = Button(activity).apply { visibility = View.GONE }
+    private var displayedStagingOffer: StagingResistanceOffer? = null
     private val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
         max = 1000
         visibility = View.GONE
@@ -73,6 +77,23 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)))
         addView(nextPhase)
         addView(advisoryLine)
+        addView(stagingLine)
+        addView(stagingTest)
+        addView(stagingCancel)
+        stagingTest.setOnClickListener {
+            val target = runtime ?: return@setOnClickListener
+            val offer = displayedStagingOffer ?: return@setOnClickListener
+            if (hostResumed && !busy && isShown) {
+                target.queueStagingTest(offer)
+                displayedStagingOffer = null
+                bind(target)
+            }
+        }
+        stagingCancel.text = "Cancel request (does not unload bike)"
+        stagingCancel.setOnClickListener {
+            cancelStagingControl()
+            bind(runtime)
+        }
         addView(message)
         val row = LinearLayout(activity)
         row.orientation = HORIZONTAL
@@ -140,12 +161,18 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
 
     fun onHostPause() {
         hostResumed = false
+        cancelStagingControl()
         historyRequest += 1
         historyBusy = false
         historyDialog?.dismiss()
         historyDialog = null
         selectionDialog?.dismiss()
         selectionDialog = null
+    }
+
+    fun cancelStagingControl() {
+        displayedStagingOffer = null
+        runtime?.cancelStagingTest()
     }
 
     private fun chooseWorkout() {
@@ -172,6 +199,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
 
     fun bind(nextRuntime: NativeWorkoutRuntime?) {
         if (runtime !== nextRuntime) {
+            cancelStagingControl()
             runtime = nextRuntime
             request += 1
             historyRequest += 1
@@ -251,6 +279,23 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         }
         setText(advisoryLine, advisoryText)
         advisoryLine.visibility = if (advisoryText.isEmpty()) View.GONE else View.VISIBLE
+        val local = runtime?.stagingView()
+        displayedStagingOffer = if (hostResumed && !busy && isShown) runtime?.stagingOffer() else null
+        val offer = displayedStagingOffer
+        val localActive = local?.status in setOf(LocalActuationStatus.ARMED, LocalActuationStatus.QUEUED,
+            LocalActuationStatus.TRANSMITTING, LocalActuationStatus.AWAITING_READBACK)
+        stagingLine.visibility = if (local == null) View.GONE else View.VISIBLE
+        if (local != null) {
+            val targetText = local.target?.let { " · target R$it" } ?: ""
+            val readbackText = local.requestedReadback?.let { " · field 2 R${it.value}" } ?: ""
+            val actualText = local.actualReadback?.let { " · field 18 R${it.value}" } ?: ""
+            setText(stagingLine, "STAGING ONLY · ${local.status} · ${local.reason}$targetText$readbackText$actualText")
+        }
+        stagingTest.visibility = if (offer == null) View.GONE else View.VISIBLE
+        stagingTest.isEnabled = offer != null
+        if (offer != null) setText(stagingTest, "Test once: R${offer.observed} → R${offer.target}")
+        stagingCancel.visibility = if (localActive) View.VISIBLE else View.GONE
+        stagingCancel.isEnabled = localActive
         setText(status, when {
             view == null -> "Workout service unavailable"
             view.storageError -> "Workout storage unavailable. Recover the last saved checkpoint."

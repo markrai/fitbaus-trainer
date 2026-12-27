@@ -45,7 +45,7 @@ class LocalWorkoutActuationTest {
         })
 
     @Test
-    fun offlineAuthorityHasNoProductionOrStagingCaller() {
+    fun authorityHasOnlyTheExplicitStagingControlCaller() {
         val root = File("src/main/kotlin")
         assertTrue(root.isDirectory)
         val callers = root.walkTopDown().filter { it.isFile && it.extension == "kt" &&
@@ -53,14 +53,16 @@ class LocalWorkoutActuationTest {
             val source = it.readText()
             source.contains("LocalWorkoutActuation") || source.contains("OfflineLocalResistanceTransport")
         }.toList()
-        assertTrue(callers.isEmpty(), callers.joinToString())
+        assertEquals(listOf("StagingWorkoutControl.kt"), callers.map { it.name })
+        assertFalse(callers.single().readText().contains("LocalActuationEnvironment.OFFLINE_FIXTURE"))
     }
 
     @Test
-    fun productionAndRealStagingAreInert() {
+    fun productionAndUnqualifiedStagingAreInert() {
         for (controller in listOf(LocalWorkoutActuation(),
             LocalWorkoutActuation(LocalActuationEnvironment.PRODUCTION),
-            LocalWorkoutActuation(LocalActuationEnvironment.STAGING))) {
+            LocalWorkoutActuation(LocalActuationEnvironment.STAGING),
+            LocalWorkoutActuation(LocalActuationEnvironment.STAGING_QUALIFICATION))) {
             assertEquals(LocalActuationStatus.DISABLED, controller.view().status)
             assertFalse(controller.arm(evidence(), t))
             assertNull(controller.request(6, LocalTargetKind.BASELINE, evidence(), t))
