@@ -21,7 +21,7 @@ import com.fitbaus.workout.WorkoutSummary
 import java.util.UUID
 
 internal class NativeWorkoutDatabase(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "fitbaus-workouts.db", null, 3), WorkoutRepository {
+    SQLiteOpenHelper(context.applicationContext, "fitbaus-workouts.db", null, 4), WorkoutRepository {
     private val evidence = WorkoutEvidenceBuffer()
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -41,6 +41,11 @@ internal class NativeWorkoutDatabase(context: Context) :
         db.execSQL("CREATE INDEX workout_summary_started ON workout_summary(athlete_id, started_ms)")
         createEvidence(db)
         addStructuredColumns(db)
+        createImportedHistory(db)
+    }
+
+    private fun createImportedHistory(db: SQLiteDatabase) {
+        ImportedHistorySchema.statements.forEach { db.execSQL(it) }
     }
 
     private fun addStructuredColumns(db: SQLiteDatabase) {
@@ -57,9 +62,10 @@ internal class NativeWorkoutDatabase(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..2 && newVersion == 3) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
-        if (oldVersion == 1) createEvidence(db)
-        addStructuredColumns(db)
+        check(oldVersion in 1..3 && newVersion == 4) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
+        if (oldVersion < 2) createEvidence(db)
+        if (oldVersion < 3) addStructuredColumns(db)
+        createImportedHistory(db)
     }
 
     fun clearPending() = evidence.clear()
