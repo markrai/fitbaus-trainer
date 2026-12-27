@@ -414,7 +414,10 @@ class NativeBridgeActivity : Activity() {
         }
         val serviceForHr = NativeBridgeService.instance
         val heartRate = if (serviceForHr == null) BridgeProcess.heartRate().view() else serviceForHr.displayedHeartRate()
-        dashboardContent.bind(state, telemetry, heartRate, service?.httpError())
+        val targets = if (modeController.mode == ArcadeMode.Dashboard)
+            DashboardWorkoutTargets.project(service?.workoutRuntime()?.view(), SystemClock.elapsedRealtime())
+        else null
+        dashboardContent.bind(state, telemetry, heartRate, service?.httpError(), targets)
         if (modeController.mode == ArcadeMode.Dashboard) workoutPanel.bind(service?.workoutRuntime())
         val mediaHud = when (modeController.mode) {
             ArcadeMode.YouTube -> youtubeContent.hud
