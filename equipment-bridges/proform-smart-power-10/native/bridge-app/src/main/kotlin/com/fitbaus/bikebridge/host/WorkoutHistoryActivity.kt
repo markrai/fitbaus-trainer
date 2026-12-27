@@ -31,7 +31,6 @@ class WorkoutHistoryActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var header: TextView
     private lateinit var body: LinearLayout
-    private lateinit var back: Button
     private var generation = 0L
     private var offset = 0
     private var rows = emptyList<HistoryListRow>()
@@ -52,8 +51,7 @@ class WorkoutHistoryActivity : Activity() {
             setPadding(dp(16), dp(8), dp(16), dp(8))
         }
         val toolbar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        back = button("Back") { goBack() }
-        toolbar.addView(back)
+        toolbar.addView(button("Back") { goBack() })
         header = label("Workout History", 22f, Color.WHITE, true)
         toolbar.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
             leftMargin = dp(12)
