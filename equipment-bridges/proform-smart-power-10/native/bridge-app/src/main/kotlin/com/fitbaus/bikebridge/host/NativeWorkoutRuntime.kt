@@ -121,13 +121,15 @@ internal class NativeWorkoutRuntime(
         if (active >= end) return null
         val phase = WorkoutPhaseProjection.project(session, active)?.key ?: return null
         val controller = controllerWorkout?.view() ?: return null
-        val hr = readHeartRate() ?: return null
-        val generation = hr.sourceSampleId.substringBeforeLast('-', "")
+        val hr = readHeartRate()?.takeIf { it.bpm in 30..250 &&
+            now - it.receivedElapsedMs in 0L..2500L && it.sourceSampleId.isNotBlank() }
+        val generation = hr?.sourceSampleId?.substringBeforeLast('-') ?: "no-strap"
         if (generation.isBlank() || latest !== current || stagingMutations.get() != 0 || closed) return null
         val reference = advisory()?.takeIf { it.visibleFor(phase, now) }
         return StagingWorkoutContext(session.id, phase.phaseId, phase.startMs, controller, generation,
-            LocalActuationReading(hr.bpm, hr.sourceSampleId, hr.receivedElapsedMs),
-            reference?.referenceResistance, reference?.observedResistance, reference?.issuedElapsedMs)
+            hr?.let { LocalActuationReading(it.bpm, it.sourceSampleId, it.receivedElapsedMs) },
+            reference?.referenceResistance, reference?.observedResistance, reference?.issuedElapsedMs,
+            referenceRequiresHr = reference?.requiresFreshHeartRate == true)
     }
 
     fun isControllerPaused(id: String?): Boolean = recordingPolicy.isAutomaticPause(id)
@@ -145,13 +147,15 @@ internal class NativeWorkoutRuntime(
         if (closed || !bikeReady()) return null
         val published = latestAdvisory ?: return null
         val observations = bike.get()
-        val hr = readHeartRate() ?: return null
+        val hr = readHeartRate()
         val now = SystemClock.elapsedRealtime()
         val resistance = observations.resistance ?: return null
         val cadence = observations.rpm ?: return null
+        val needsHr = stagingControl == null || published.value.requiresFreshHeartRate
+        if (needsHr && (hr == null || hr.bpm !in 30..250 ||
+                published.strapGeneration != hr.sourceSampleId.substringBeforeLast('-') ||
+                now - hr.receivedElapsedMs !in 0L..2500L)) return null
         if (published.continuity != observations.continuity ||
-            published.strapGeneration != hr.sourceSampleId.substringBeforeLast('-') ||
-            now - hr.receivedElapsedMs !in 0L..2500L ||
             now - resistance.receivedElapsedMs !in 0L..2500L ||
             now - cadence.receivedElapsedMs !in 0L..2500L ||
             resistance.value != published.value.observedResistance || cadence.value !in 5..250) return null
@@ -163,7 +167,8 @@ internal class NativeWorkoutRuntime(
         val hr = readHeartRate()
         val value = advisoryEngine.update(coordinator.view(),
             AdvisoryBikeEvidence(bikeReady(), observations.continuity, observations.resistance, observations.rpm),
-            hr, SystemClock.elapsedRealtime(), allowZeroBootstrap = stagingControl != null)
+            hr, SystemClock.elapsedRealtime(), allowZeroBootstrap = stagingControl != null,
+            allowBaselineWithoutHr = stagingControl != null)
         latestAdvisory = AdvisoryPublication(value, observations.continuity, hr?.sourceSampleId?.substringBeforeLast('-'))
         val key = value.key
         if (key == null) {
@@ -176,7 +181,7 @@ internal class NativeWorkoutRuntime(
         val evaluation = value.evaluation?.takeUnless { it.deferred }
         if (signature != lastAdvisoryTrace || evaluation != null) {
             lastAdvisoryTrace = signature
-            Log.i(TAG, "Advisory only: $trace evaluation=${evaluation?.classification?.reason ?: "-"}")
+            Log.i(TAG, "Workout guidance: $trace evaluation=${evaluation?.classification?.reason ?: "-"}")
         }
     }
 
@@ -298,6 +303,7 @@ internal class NativeWorkoutRuntime(
         recordingPolicy.clear()
         val result = start(plan)
         if (result != WorkoutResult.APPLIED) controller.endWhenStationary()
+        else if (plan != null) view().session?.let { stagingControl?.startAutomatic(it.id) }
         return result
     }
 
