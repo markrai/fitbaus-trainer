@@ -44,47 +44,60 @@ internal object HistoryQuality {
 }
 
 internal class HistoryWorkoutProjection(row: HistoryBundleRow) {
-    private val summary = row.value["summary"].historyObject()
     val sessionId = row.key.sessionId
-    val athlete = HistoryQuality.string(summary["athlete_id"])
-    val started = HistoryQuality.instant(summary["startedAt"])
-    val ended = HistoryQuality.instant(summary["endedAt"])
-    val duration = HistoryQuality.nonnegative(summary["duration_minutes"])
-    private val timing = summary["open_ended_timing"] as? Map<*, *>
-    private val vo2 = (summary["vo2_evidence"] as? Map<*, *>)?.takeIf {
-        it["schema_version"] in setOf(1L, 2L)
-    }
-    private val response = (summary["workout_response"] as? Map<*, *>)?.takeIf {
-        it["schemaVersion"] == 1L && it["sessionId"] == sessionId &&
-            athlete != null && it["athleteId"] == athlete
-    }
-    private val completion = response?.get("completion") as? Map<*, *>
-    private val activeCandidates = listOfNotNull(
-        HistoryQuality.secondsMs(timing?.get("active_sec")),
-        HistoryQuality.secondsMs(vo2?.get("active_duration_sec")),
-        HistoryQuality.secondsMs(completion?.get("completedActiveSec")),
-    ).distinct()
-    private val pausedCandidates = listOfNotNull(
-        HistoryQuality.secondsMs(timing?.get("paused_sec")),
-        HistoryQuality.secondsMs(vo2?.get("paused_duration_sec")),
-    ).distinct()
-    val active = activeCandidates.singleOrNull()
-    val paused = pausedCandidates.singleOrNull()
-    val intent = HistoryQuality.string(summary["intent"])
-    val activity = HistoryQuality.string(summary["activity"])
-    val day = HistoryQuality.string(summary["day"]) ?: HistoryQuality.string(row.value["day"])
-    val cancelled = summary["cancelled"] as? Boolean
-    private val wall = if (started != null && ended != null && ended >= started &&
-        started >= 0) ended - started else null
-    private val bound = listOfNotNull(active, wall).minOrNull()
-    private val zoneClaim = (summary["zone_minutes"] as? Map<*, *>)?.values?.any {
-        (it as? Number)?.toDouble()?.let { number -> number > 0 } == true
-    } == true || ((summary["primary_zone"] as? Number)?.toDouble() ?: 0.0) > 0
-    private var validHr = false
+    val athlete: String?
+    val started: Long?
+    val ended: Long?
+    val duration: Double?
+    val active: Long?
+    val paused: Long?
+    val intent: String?
+    val activity: String?
+    val day: String?
+    val cancelled: Boolean?
+    private val wall: Long?
+    private val bound: Long?
+    private val zoneClaim: Boolean
+    private var validHr: Boolean
     var flags: Long = 0
         private set
 
     init {
+        val summary = row.value["summary"].historyObject()
+        athlete = HistoryQuality.string(summary["athlete_id"])
+        started = HistoryQuality.instant(summary["startedAt"])
+        ended = HistoryQuality.instant(summary["endedAt"])
+        duration = HistoryQuality.nonnegative(summary["duration_minutes"])
+        val timing = summary["open_ended_timing"] as? Map<*, *>
+        val vo2 = (summary["vo2_evidence"] as? Map<*, *>)?.takeIf {
+            it["schema_version"] in setOf(1L, 2L)
+        }
+        val response = (summary["workout_response"] as? Map<*, *>)?.takeIf {
+            it["schemaVersion"] == 1L && it["sessionId"] == sessionId &&
+                athlete != null && it["athleteId"] == athlete
+        }
+        val completion = response?.get("completion") as? Map<*, *>
+        val activeCandidates = listOfNotNull(
+            HistoryQuality.secondsMs(timing?.get("active_sec")),
+            HistoryQuality.secondsMs(vo2?.get("active_duration_sec")),
+            HistoryQuality.secondsMs(completion?.get("completedActiveSec")),
+        ).distinct()
+        val pausedCandidates = listOfNotNull(
+            HistoryQuality.secondsMs(timing?.get("paused_sec")),
+            HistoryQuality.secondsMs(vo2?.get("paused_duration_sec")),
+        ).distinct()
+        active = activeCandidates.singleOrNull()
+        paused = pausedCandidates.singleOrNull()
+        intent = HistoryQuality.string(summary["intent"])
+        activity = HistoryQuality.string(summary["activity"])
+        day = HistoryQuality.string(summary["day"]) ?: HistoryQuality.string(row.value["day"])
+        cancelled = summary["cancelled"] as? Boolean
+        wall = if (started != null && ended != null && ended >= started &&
+            started >= 0) ended - started else null
+        bound = listOfNotNull(active, wall).minOrNull()
+        zoneClaim = (summary["zone_minutes"] as? Map<*, *>)?.values?.any {
+            (it as? Number)?.toDouble()?.let { number -> number > 0 } == true
+        } == true || ((summary["primary_zone"] as? Number)?.toDouble() ?: 0.0) > 0
         if (athlete == null) add(HistoryQuality.UNKNOWN_ATHLETE)
         if (active == null) add(HistoryQuality.UNKNOWN_ACTIVE_TIME)
         if (wall == null || (active != null && active > wall) ||
