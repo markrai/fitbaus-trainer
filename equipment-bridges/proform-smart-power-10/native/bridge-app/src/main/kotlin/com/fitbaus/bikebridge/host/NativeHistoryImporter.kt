@@ -15,13 +15,19 @@ internal class NativeHistoryImporter(
     private val availableBytes: () -> Long,
     private val clockMs: () -> Long,
 ) {
-    fun import(file: File, expectedSha: String): HistoryImportResult {
+    fun import(file: File, expectedSha: String, linkConfirmed: Boolean = false,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }): HistoryImportResult {
         db.beginTransaction()
         try {
             historyRequire(!hasActiveWorkout(), "Finish or discard the active workout before importing")
             val projections = linkedMapOf<String, HistoryWorkoutProjection>()
             var repeated = false
+            var processed = 0L
+            var total = 0L
+            val bikeAthletes = hashSetOf<String>()
             val receipt = HistoryBundleReader.read(file, expectedSha, onHeader = { header ->
+                total = header.counts.values.sum()
+                onProgress(0L, total)
                 repeated = receiptExists(header)
                 if (!repeated) {
                     historyRequire(availableBytes() >= ConsoleStorageMonitor.LOW_BYTES + header.dataBytes * 3,
@@ -29,6 +35,10 @@ internal class NativeHistoryImporter(
                     insertReceipt(header)
                 }
             }) { row ->
+                if (linkConfirmed && row.store == HistoryStore.BIKE) {
+                    bikeAthletes.add(row.value["athlete_id"].historyString())
+                    historyRequire(bikeAthletes.size <= 1, "Multiple source athlete identities; import without linking")
+                }
                 val flags = when (row.store) {
                     HistoryStore.WORKOUTS -> HistoryWorkoutProjection(row).also {
                         projections[row.key.sessionId] = it
@@ -38,6 +48,8 @@ internal class NativeHistoryImporter(
                 }
                 if (!repeated) insertRow(row, expectedSha, projections[row.key.sessionId], flags)
                 verifyExistingRow(row, expectedSha, flags.takeUnless { row.store == HistoryStore.WORKOUTS })
+                processed++
+                if (processed % 250L == 0L || processed == total) onProgress(processed, total)
             }
             HistoryWorkoutProjection.flagOverlaps(projections.values)
             for (projection in projections.values) {
@@ -60,12 +72,41 @@ internal class NativeHistoryImporter(
                         "Stored import row count mismatch")
                 }
             }
+            if (linkConfirmed) {
+                val athletes = projections.values.mapNotNull { it.athlete }.toSet()
+                historyRequire(athletes.size == 1 && bikeAthletes.all { it in athletes },
+                    "Cannot link ambiguous source athlete identities; import without linking")
+                linkAthlete(athletes.single())
+            }
             db.setTransactionSuccessful()
             return HistoryImportResult(
                 if (repeated) HistoryImportOutcome.ALREADY_IMPORTED else HistoryImportOutcome.IMPORTED, receipt)
         } finally {
             db.endTransaction()
         }
+    }
+
+    private fun linkAthlete(sourceId: String) {
+        val native = db.rawQuery("SELECT athlete_id FROM athlete_identity WHERE slot=1", null).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: java.util.UUID.randomUUID().toString().also { id ->
+            db.insertOrThrow("athlete_identity", null, ContentValues().apply {
+                put("slot", 1)
+                put("athlete_id", id)
+            })
+        }
+        val existing = db.rawQuery("SELECT native_athlete_id FROM history_athlete_link " +
+            "WHERE source_package=? AND source_athlete_id=?",
+            arrayOf(HistoryBundleReader.SOURCE_PACKAGE, sourceId)).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+        historyRequire(existing == null || existing == native, "Existing athlete association conflicts")
+        if (existing == null) db.insertOrThrow("history_athlete_link", null, ContentValues().apply {
+            put("source_package", HistoryBundleReader.SOURCE_PACKAGE)
+            put("source_athlete_id", sourceId)
+            put("native_athlete_id", native)
+            put("confirmed_ms", clockMs())
+        })
     }
 
     private fun hasActiveWorkout(): Boolean = db.rawQuery(
