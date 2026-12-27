@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package com.fitbaus.bikebridge.host
+
+import com.fitbaus.workout.WorkoutMetric
+import com.fitbaus.workout.FinishReason
+
+internal class HistoryDetailLoader(private val database: NativeWorkoutDatabase) {
+    private fun summary(record: ImportedHistoryRecord): Map<*, *> =
+        HistoryJson.parse(record.raw).historyObject()["summary"].historyObject()
+
+    fun list(offset: Int, limit: Int): List<HistoryListRow> =
+        database.unifiedHistory(offset, limit).map { entry ->
+            val parts = mutableListOf<String>()
+            if (entry.key.origin == HistoryOrigin.IMPORTED) {
+                val summary = summary(requireNotNull(database.importedWorkout(entry.key)))
+                parts.add("Reported zone ${HistoryPresentation.zone(summary)}")
+                parts.add("Stress: ${HistoryPresentation.label(summary["stress_profile"] as? String)}")
+                HistoryPresentation.reportedVo2(summary)?.let { parts.add(it) }
+                if (entry.cancelled == true) parts.add("Ended early")
+                if (entry.qualityFlags and HistoryQuality.UNVERIFIED_ZONES != 0L) parts.add("Unverified zones")
+                if (entry.qualityFlags and HistoryQuality.LONG_SESSION != 0L) parts.add("Long session")
+            } else if (entry.unknownGap == true) parts.add("Interrupted")
+            HistoryListRow(entry, parts.joinToString(" · "))
+        }
+
+    fun detail(entry: UnifiedHistoryListing): HistoryDetail {
+        val lines = mutableListOf(
+            "Started: ${HistoryPresentation.date(entry.startedMs)}",
+            "Ended: ${HistoryPresentation.date(entry.endedMs)}",
+            "Active: ${HistoryPresentation.duration(entry.activeMs)}",
+            "Paused: ${HistoryPresentation.duration(entry.pausedMs)}",
+            "Activity: ${HistoryPresentation.label(entry.activity)}",
+        )
+        if (entry.key.origin == HistoryOrigin.NATIVE) {
+            val native = requireNotNull(database.nativeWorkout(entry.key))
+            lines.add(when (native.summary.finishReason) {
+                FinishReason.PLAN_COMPLETED -> "Planned workout completed"
+                FinishReason.EARLY_COOLDOWN_COMPLETED -> "Completed with early cooldown"
+                FinishReason.USER_FINISHED -> "Finished by rider"
+                FinishReason.INTERRUPTED_FINISHED -> "Finished after interruption"
+            })
+            lines.add("Observed work: " + (native.observedWorkKj?.let { HistoryPresentation.number(it) + " kJ" } ?: "Unknown"))
+            val warnings = if (native.summary.unknownGap) listOf("Unobserved downtime excluded.") else emptyList()
+            return HistoryDetail(entry, lines, warnings, database.nativeHistoryPlots(entry.key, native.summary.activeMs), null)
+        }
+        val record = requireNotNull(database.importedWorkout(entry.key))
+        val summary = summary(record)
+        lines.add("Reported duration: ${HistoryPresentation.number(entry.durationMinutes)} min")
+        lines.add("Reported primary zone: ${HistoryPresentation.zone(summary)}")
+        lines.add("Reported stress: ${HistoryPresentation.label(summary["stress_profile"] as? String)}")
+        lines.add("Original athlete: " + if (HistoryQuality.string(summary["athlete_id"]) == null) "Unknown" else "Recorded")
+        if (entry.cancelled == true) lines.add("Ended early")
+        val zones = summary["zone_minutes"] as? Map<*, *>
+        if (zones != null) lines.add("Reported zone minutes: " + (1..5).joinToString(" · ") { zone ->
+            "Z$zone ${HistoryPresentation.number((zones["z$zone"] as? Number)?.toDouble())}"
+        })
+        HistoryPresentation.reportedVo2(summary)?.let { lines.add(it) }
+        val evidence = listOf(
+            "resolved_prescription" to "Frozen prescription",
+            "workout_response" to "Workout response",
+            "freestyle_ride_response" to "Freestyle response",
+            "freestyle_stable_observation" to "Freestyle observations",
+            "vo2_evidence" to "VO₂ evidence",
+            "shadow_prescription_evaluation" to "Personalization evaluation",
+            "shadow_prescription_characterization" to "Personalization characterization",
+            "athlete_fitness_snapshot" to "Athlete fitness snapshot",
+            "execution_provenance" to "Execution provenance",
+            "machine_guidance_trace" to "Machine guidance trace",
+            "machine_decision_audit" to "Machine decision audit",
+        ).filter { summary[it.first] != null }.map { it.second }
+        if (evidence.isNotEmpty()) lines.add("Additional recorded metadata: " + evidence.joinToString(", "))
+        val wall = if (entry.startedMs != null && entry.endedMs != null &&
+            entry.startedMs >= 0 && entry.endedMs >= entry.startedMs) entry.endedMs - entry.startedMs else null
+        val bound = listOfNotNull(entry.activeMs, wall).minOrNull()
+        val seconds = bound?.let { it / 1000 + if (it % 1000 == 0L) 0 else 1 } ?: 0
+        val plots = importedPlots(entry.key, summary, seconds)
+        if (entry.activeMs == null && seconds > 0) lines.add("Graph time axis uses recorded wall duration as an upper bound; active duration is unknown.")
+        return HistoryDetail(entry, lines, HistoryPresentation.warnings(record.qualityFlags),
+            plots, record.raw.toString(Charsets.UTF_8))
+    }
+
+    private fun importedPlots(key: HistoryKey, summary: Map<*, *>, seconds: Long): List<HistoryPlot> {
+        val builders = WorkoutMetric.values().associateWith { HistoryPlotBuilder(it, seconds) }
+        for (store in listOf(HistoryStore.HR, HistoryStore.BIKE)) {
+            var after = -1L
+            while (true) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                val page = database.importedSamples(key, store, after, 100)
+                if (page.isEmpty()) break
+                for (record in page) {
+                    val second = requireNotNull(record.key.second)
+                    after = second
+                    if (record.qualityFlags != 0L) continue
+                    val row = HistoryJson.parse(record.raw).historyObject()
+                    if (store == HistoryStore.HR) {
+                        val value = (row["hr"] as? Number)?.toDouble() ?: continue
+                        builders.getValue(WorkoutMetric.HR).add(second, value)
+                    } else {
+                        val sample = row["sample"].historyObject()
+                        for ((metric, field, source) in listOf(
+                            Triple(WorkoutMetric.RPM, "cadenceRpm", setOf("measured")),
+                            Triple(WorkoutMetric.WATTS, "watts", setOf("measured_watts", "calibrated_watts")),
+                            Triple(WorkoutMetric.RESISTANCE, "observedResistance", setOf("observed")),
+                        )) {
+                            val item = sample[field] as? Map<*, *> ?: continue
+                            if (item["source"] !in source) continue
+                            val freshness = (item["freshnessMs"] as? Number)?.toDouble() ?: continue
+                            if (freshness !in 0.0..2500.0) continue
+                            val value = (item["value"] as? Number)?.toDouble() ?: continue
+                            builders.getValue(metric).add(second, value)
+                        }
+                    }
+                }
+            }
+        }
+        val raw = builders.getValue(WorkoutMetric.HR).result()
+        val hr = if (raw.count > 0) raw else {
+            val trace = HistoryPlotBuilder(WorkoutMetric.HR, seconds)
+            val samples = (summary["hr_trace"] as? Map<*, *>)?.get("samples") as? List<*>
+            for (value in samples.orEmpty()) {
+                val item = value as? Map<*, *> ?: continue
+                val second = (item["t"] as? Number)?.toDouble() ?: continue
+                if (!second.isFinite() || second < 0 || second % 1 != 0.0 || second >= seconds.toDouble()) continue
+                val bpm = (item["hr"] as? Number)?.toDouble() ?: continue
+                trace.add(second.toLong(), bpm)
+            }
+            trace.result(trace = true)
+        }
+        return listOf(hr) + WorkoutMetric.values().filter { it != WorkoutMetric.HR }.map { builders.getValue(it).result() }
+    }
+}
