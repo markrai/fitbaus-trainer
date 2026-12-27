@@ -41,13 +41,18 @@ class StagingWorkoutControlTest {
         }
 
         fun noWriteStep(freshFieldTwo: Boolean = true) {
+            var calls = 0
             val transport = object : ProbeTransport {
-                override fun exchange(request: ByteArray): TransportResult = error("Unexpected transport call")
+                override fun exchange(request: ByteArray): TransportResult {
+                    calls++
+                    error("Unexpected transport call")
+                }
                 override fun isAttached(): Boolean = true
                 override fun close() = Unit
             }
             assertNull(control.advance(generation, freshFieldTwo, transport, { true }, { true },
-                { error("Unexpected spacing") }, { error("Unexpected exchange") }))
+                { calls++; error("Unexpected spacing") }, { calls++; error("Unexpected exchange") }))
+            assertEquals(0, calls)
         }
     }
 
