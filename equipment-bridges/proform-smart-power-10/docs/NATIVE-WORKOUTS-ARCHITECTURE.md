@@ -6,6 +6,122 @@ Reference paths in this document are relative to the repository root unless
 otherwise stated. All new schemas, package names and acceptance thresholds below
 are design proposals for subsequent implementation, not claims of completed work.
 
+## NW.5C.1 — Post-M2F reconciliation (2026-12-27)
+
+Status: proposed implementation contract, documentation only. Audited main
+`03b0c31f0d51f37cedd5a9bb7d6d28cb4ccf3001` (PR #255).
+This section supersedes the original roadmap's NW.5C.0 manual hold prerequisite,
+its proposed `NativeUsbSession.setResistance` execution adapter, and its
+assumption that the existing remote resistance endpoint remains available.
+The original NW.0 design and historical qualification guides are retained as
+history. Do not interpret this update as actuation permission.
+
+### Evidence and current boundary
+
+- [M2F production contract](../native/M2F-PRODUCTION.md) is authoritative:
+  native controller workout lifecycle, physical console resistance selection,
+  external resistance disabled, no manual hold or zero restoration, no
+  direct-resistance fallback. Keep the established primary FITNESS_BIKE,
+  firmware 83, max level 22, authenticated bootstrap and stationary transition
+  preconditions. Do not change authentication, lockout, timeout or mode
+  semantics to enable automatic control.
+- [M2E results](../native/M2E-RESULTS.md) and
+  [M2F.3 results](../native/M2F3-RESULTS.md) establish mode-only lifecycle
+  writes, sustained rider-selected resistance, pause/expiry and unloading,
+  and recording reconciliation on their specified APKs. They do not establish
+  programmatic resistance control inside an owned Running workout. The
+  M2F.4 presentation delta needs the operator's targeted smoke check. USB
+  reconnect still requires reopening; physical unplug, moving Finish, direct
+  strap and actual audiobook/game playback were not covered by M2F.3.
+- NW.4 already supplies seven structured cycling routines, a canonical
+  generated catalog, frozen plans, phase projection, visual cues and
+  completion. NW.5A already supplies shared TypeScript/Kotlin baseline
+  guidance replay. NW.5B already computes a conservative live advisory
+  from native HR and bike observations. No new workout definitions,
+  physiology, learned loads or generic science port are required.
+- Legacy field-2 writes are a candidate protocol mechanism, not a proven
+  M2F mechanism. Do not infer permission or persistence from historical
+  acceptance or from physical-key operation. No search over unknown
+  commands or firmware behavior.
+
+### Source audit and required changes for subsequent slices
+
+Paths below are relative to `native/` unless indicated. Host sources are
+under `bridge-app/src/main/kotlin/com/fitbaus/bikebridge/host/`; the pure
+guidance sources are under `workout-core/src/main/kotlin/com/fitbaus/workout/`.
+
+| Current source / behavior | Reconciliation |
+| --- | --- |
+| `NativeBridgeService.kt` instantiates the service-owned lifecycle and runtime, sets `externalResistanceEnabled = false`, supplies direct strap readings and readiness. | Keep one service-owned session and existing worker; add local authority separately from remote availability. No HTTP loopback or phone dependency. |
+| `NativeWorkoutRuntime.kt` starts the controller then records a frozen session; reconciles automatic vs explicit recording pause; natural completion and storage failure request stationary termination. | Keep these transitions and persistence. Automatic actuation must additionally require the same durable, ready, running structured session and fresh owned controller Running. Invalidate outstanding decisions before pause, early cooldown, finish, discard, natural completion, interruption, storage error or replacement. |
+| `ControllerWorkoutLifecycle.kt` exposes current mode, ownership and busy/deferred-end state; `canResumeRecording` allows both Running and Pause. | Do not use `canResumeRecording` alone as write authorization. Require fresh Running, ownership and no transition/deferred end. Preserve stationary Start/End, independent readback and no adoption/replay after disconnect. |
+| `NativeUsbSession.kt` rejects `setResistance` when external control is disabled or the lifecycle exists; the retired manual hold path is excluded under M2F. | Do not remove these checks. A future local-only staging path must use the existing serialized USB worker, never an exposed HTTP writer or a second USB owner. |
+| `NativeUsbSession.transmitResistance` is legacy-oriented; on acceptance it publishes `machine.canSetResistance = true`, updates requested level and returns an HTTP-shaped outcome. | Do not call it wholesale for local execution. Preserve remote unavailable even after local acceptance. Reuse only verified encoding, transport and decoding primitives; use typed local outcomes and independent readback. |
+| `policy/TransmitAllowlist.kt` and `policy/ReadOnlyTransmitGate.kt` enforce a mode-specific one-shot permit and a separate historical resistance permit. | Preserve existing mode gate; design a separate exact-target, single-use local resistance permit, mutually exclusive with mode, unlock and lockout writes. Fail closed; no broadened legacy permit or arbitrary command path. |
+| `NativeWorkoutAdvisory.kt` accepts only fresh observed resistance 1–15, cadence 5–250, and direct HR; it maintains hypothetical baseline state and separate matching-load response evidence. | Advisory output is not a command. Fresh zero after a legitimate Start cannot enter this advisory engine; explicitly resolve first-load admission without treating zero as a valid HR-response load or restoring a historic target. Until that contract and physical evidence exist, use manual selection. Do not relax response admission to make control appear functional. |
+| `ProFormBaselineGuidance` and `GuidanceHrQuality` already have shared reference fixtures; the live advisory withholds adaptation on mismatch and lacks live short-work fallback. | Keep the pure baseline algorithm and fixtures. Separate baseline phase entry from HR adjustment and from actual delivery. Qualify missing, late and duplicate samples, matching-load wait and short-interval boundary behavior; no speculative response from a late or missed interval. |
+
+### Authority and execution invariants
+
+Future production automation is explicit per structured session; Freestyle
+remains manual. Activation is a separate, reviewed release gate. Automatic
+targets remain within the original 1–15 policy, not the firmware maximum of
+22. An observed manual value outside the automatic range is not to be
+clamped automatically. Treat unexpected load changes as loss of automatic
+authority, not proven rider key intent: cancel automation, show manual state
+and require deliberate re-arm with fresh evidence. Do not fight a rider
+selection or use periodic reassertion. The exact initial-target, override
+and re-arm UI/policy must be covered by NW.5C.2 tests before physical use.
+
+Bind every proposed adjustment to a durable session, phase/subsection,
+connection/ownership generation and fresh observation identity; revalidate
+all authority and freshness at the USB dispatch boundary after any queue
+or transport delay. One outstanding local write at most, no catch-up
+bursts, automatic retries, replay on reconnect, or writes while paused,
+stationary, interrupted, terminating, unowned, unauthorized or uncertain.
+Do not change controller motion-pause behavior. Do not automatically
+re-arm after pause, stale HR, loss of continuity or failure. Explicit
+resume of recording alone is not an automation re-arm.
+
+Distinguish recommendation, submitted target, accepted response,
+independent requested-level readback (field 2), actual-resistance evidence
+(field 18) and physical load. No acknowledgement constitutes proof of
+applied load; do not feed a command into physiological evidence. Retain
+the NW.5B native HR freshness and matching-load rules. In particular
+field-2 and field-18 are independently sampled; do not assume every USB
+cycle provides either. Measure observation ages and command latency under
+real load before changing polling cadence or timeouts.
+
+On stale/missing HR or telemetry, unexpected resistance, rejected/uncertain
+exchange or authorization loss, suppress further automatic changes and
+surface the manual/unavailable reason. Preserve M2F security latch,
+termination, expiry and safe stationary recovery semantics; do not
+invent a direct zero write or a new emergency-mode operation. An
+already-started transport operation cannot be recalled; require no
+subsequent write and reconcile independently. Verify unloading using
+existing qualified lifecycle, and distinguish reported level from
+physical load.
+
+### Revised delivery and evidence gates
+
+| Slice | Scope and exit gate |
+| --- | --- |
+| NW.5C.1 | This audit; docs-only contract and explicit open questions. No hardware write, production change, new test claim or activation. |
+| NW.5C.2A | Offline staging-only local execution contract and fake transport qualification: prove disabled-by-default production/HTTP paths, exact one-shot authorization, stale ticket cancellation, no overlap with mode transitions, explicit arm and release, zero bootstrap policy, override, bounds, distinct acceptance/readback outcomes and no replay. Re-run existing lifecycle and TypeScript/Kotlin parity tests. |
+| NW.5C.2B | Operator-supervised staging gate, only after offline review and explicit approval: establish whether the candidate field-2 operation works inside a confirmed owned Running workout with a bounded comfortable load, independent observations and termination. Capture exact APK, actual readbacks, manual selection/override, no repeated correction and recovery. First confirm direct native strap and advisory evidence (NW.5Q/NW.5B outstanding physical gate). If mechanism, freshness, safe release or override is not demonstrated, mark PARTIAL/FAIL and stop; no alternate writes or expanded exploration by default. |
+| NW.5C.3 | Connect proven local execution to existing baseline/advisory logic. Use deterministic replay across all seven frozen plans, and supervised short representative continuous and interval rides rather than requiring seven full rides. Confirm pause, early cooldown, natural completion and stationary end, HR loss, manual override, storage failure and simulated USB loss without replay; verify saved history, preserved Freestyle and unavailable remote actuation. Physical disconnect only if separately approved and safe, nobody riding. No live science expansion. |
+| NW.5C.4 | Production-signed APK activation and final regression review, operator approval and exact APK evidence. Validate M2F.4 presentation on the deployed baseline first; record limitations without silently extending M2F claims. No version/tag unless separately requested. |
+| NW.6 | Service-owned persistent workout HUD and visual cues across Books, YouTube and compatible games; separately qualify spoken cues/TTS and audio focus on API 22, actual audiobook playback/gameplay, resource use and uninterrupted recording. |
+| IR.0–4 | After NW.6, fast-track iFit retirement: inventory packages/services/reinstallation sources and dependencies; preserve verified recovery media and rollback instructions; reversible quarantine/disable first, cold power-cycle and qualify FitBaus standalone, then remove confirmed unnecessary components and repeat qualification. No firmware or Android platform deletion. Stop if any dependency or restoration path is unresolved. |
+| NW.7–9 | Resume athlete profile, separately qualified fitness/model projections, formal VO2 assessment and data portability; these are not prerequisites for iFit retirement. |
+
+All slices retain existing Trainer and bridge CI and the pure reference
+fixtures. The original NW.5C.0 manual latch/restore effort is superseded
+by M2F, not an unfinished gate to revive. The unresolved physical advisory
+gate and new local actuation gate are independent. Avoid retesting the
+entire M2 sequence unless a regression requires it. Do not claim NW.5C
+complete or iFit removable on this audit alone.
+
 ## Decision
 
 FitBaus Trainer (PWA/Capacitor) remains a supported independent multi-activity
