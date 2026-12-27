@@ -68,7 +68,7 @@ internal class ConsoleStoragePanel(context: Context) : LinearLayout(context) {
                 internalVolume.bind(breakdown, data?.let {
                     "${StorageBreakdown.formatBytes(it.available)} available of ${StorageBreakdown.formatBytes(it.total)}"
                 } ?: "Unavailable")
-                systemVolume.bind(system?.let(StorageBreakdown::system), system?.let {
+                systemVolume.bind(system?.let { StorageBreakdown.system(it) }, system?.let {
                     "${StorageBreakdown.formatBytes(it.used)} used of ${StorageBreakdown.formatBytes(it.total)} · Read-only"
                 } ?: "Unavailable")
                 val detail = if (data != null && breakdown?.segments?.none { it.label == "FitBaus data" } == true)
