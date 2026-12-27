@@ -10,7 +10,7 @@ import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.util.Log
 import com.fitbaus.bikebridge.host.HostConstants
-import com.fitbaus.bikebridge.host.BuildConfig
+import com.fitbaus.bikebridge.host.NativeLocalResistancePolicy
 import com.fitbaus.bikebridge.host.policy.ReadOnlyTransmitGate
 import com.fitbaus.bikebridge.host.policy.TransmitAllowlist
 import com.fitbaus.bikebridge.host.policy.SessionTransmitAuthorization
@@ -88,9 +88,7 @@ internal class AndroidUsbHostGateway(
         }
 
         val allowlist = TransmitAllowlist(
-            localResistanceQualification = !BuildConfig.PRODUCTION_IDENTITY &&
-                BuildConfig.WORKOUT_LIFECYCLE_QUALIFICATION && BuildConfig.UNLOCK_QUALIFICATION == "auth" &&
-                BuildConfig.LOCAL_RESISTANCE_QUALIFICATION,
+            localResistanceQualification = NativeLocalResistancePolicy.enabled(),
         )
         val raw = AndroidProbeTransport(
             connection = connection,
