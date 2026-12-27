@@ -753,6 +753,48 @@ class NativeUsbSessionTest {
         exerciseLocalStagingWorker(true)
     }
 
+    @Test
+    fun structuredStartRequestsWarmupR3OnFirstPedalingWithoutHeartRate() {
+        val transport = ScriptedBikeTransport(softwareVersion = 83, resistanceReply = byteArrayOf(0, 0),
+            qualificationStationary = true, localResistanceQualification = true).apply {
+            locked = true
+            identityMode = IdentityMode.Valid
+        }
+        val lifecycle = ControllerWorkoutLifecycle(waitMs = 4000L)
+        val clock = { System.nanoTime() / 1_000_000L }
+        val control = StagingWorkoutControl({
+            StagingWorkoutContext("threshold", "warmup", 0L, lifecycle.view(), "no-strap", null,
+                referenceResistance = 3, referenceObserved = 0, referenceIssuedMs = clock(),
+                referenceRequiresHr = false)
+        }, clock, LocalWorkoutActuation(LocalActuationEnvironment.OFFLINE_FIXTURE))
+        val session = NativeUsbSession(
+            gateway = gatewayFor(transport),
+            requestPermission = { false },
+            minRequestSpacingMs = 5L,
+            coldStartWritePlan = ColdStartWritePlan.AuthOnly,
+            workerOwnership = workerOwnership,
+            controllerWorkout = lifecycle,
+            externalResistanceEnabled = false,
+            stagingControl = control,
+        )
+        try {
+            session.start()
+            waitUntil(session, 4000L) { lifecycle.view().canStart }
+            assertTrue(lifecycle.start(), lifecycle.view().detail)
+            control.startAutomatic("threshold")
+            assertTrue(control.automaticEnabled())
+            assertEquals(0, field2WriteCount(transport))
+            transport.qualificationStationary = false
+            waitUntil(session, 4000L) { control.view().status == LocalActuationStatus.CONFIRMED }
+            assertEquals(3, control.view().requestedReadback?.value)
+            assertEquals(3, session.snapshot().resistance.value)
+            assertEquals(1, field2WriteCount(transport))
+            assertEquals(503, session.setResistance(3).statusCode)
+        } finally {
+            session.stop()
+        }
+    }
+
     private fun exerciseLocalStagingWorker(securityBlock: Boolean) {
         val transport = ScriptedBikeTransport(softwareVersion = 83, resistanceReply = byteArrayOf(0, 0),
             qualificationStationary = true, localResistanceQualification = true).apply {

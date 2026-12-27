@@ -75,7 +75,7 @@ class NativeBridgeService : Service() {
         val analytics = BridgeProcess.cyclingAnalytics(this)
         val workoutPolicy = NativeWorkoutPolicy.resolve()
         val controllerWorkout = if (workoutPolicy.lifecycleEnabled) ControllerWorkoutLifecycle() else null
-        val stagingControl = if (StagingLocalResistancePolicy.enabled()) {
+        val stagingControl = if (NativeLocalResistancePolicy.enabled()) {
             StagingWorkoutControl({ workouts?.stagingContext() }, { SystemClock.elapsedRealtime() },
                 suspended = { workouts?.stagingMutationInProgress() == true })
         } else null

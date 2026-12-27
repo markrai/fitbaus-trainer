@@ -20,7 +20,6 @@ import com.fitbaus.workout.FinishReason
 import com.fitbaus.workout.NativePhaseKind
 import com.fitbaus.workout.NativePrescriptionPhase
 import com.fitbaus.workout.WorkoutPhaseProjection
-import com.fitbaus.workout.AdvisoryStatus
 import com.fitbaus.workout.WorkoutMetric
 import com.fitbaus.workout.WorkoutResult
 import com.fitbaus.workout.WorkoutStatus
@@ -44,10 +43,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val phase = label("", 16f, Color.rgb(250, 204, 21))
     private val nextPhase = label("", 13f, Color.LTGRAY)
     private val advisoryLine = label("", 13f, Color.rgb(180, 210, 255))
-    private val stagingLine = label("", 13f, Color.rgb(255, 199, 87)).apply { visibility = View.GONE }
-    private val stagingTest = Button(activity).apply { visibility = View.GONE }
-    private val stagingCancel = Button(activity).apply { visibility = View.GONE }
-    private var displayedStagingOffer: StagingResistanceOffer? = null
+    private val resistanceMode = Button(activity).apply { visibility = View.GONE }
     private val progress = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
         max = 1000
         visibility = View.GONE
@@ -77,22 +73,14 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)))
         addView(nextPhase)
         addView(advisoryLine)
-        addView(stagingLine)
-        addView(stagingTest)
-        addView(stagingCancel)
-        stagingTest.setOnClickListener {
+        addView(resistanceMode)
+        resistanceMode.setOnClickListener {
             val target = runtime ?: return@setOnClickListener
-            val offer = displayedStagingOffer ?: return@setOnClickListener
             if (hostResumed && !busy && isShown) {
-                target.queueStagingTest(offer)
-                displayedStagingOffer = null
+                if (target.automaticResistanceEnabled()) target.cancelStagingTest()
+                else target.enableAutomaticResistance()
                 bind(target)
             }
-        }
-        stagingCancel.text = "Cancel request (does not unload bike)"
-        stagingCancel.setOnClickListener {
-            cancelStagingControl()
-            bind(runtime)
         }
         addView(message)
         val row = LinearLayout(activity)
@@ -171,7 +159,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     }
 
     fun cancelStagingControl() {
-        displayedStagingOffer = null
         runtime?.cancelStagingTest()
     }
 
@@ -244,7 +231,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             val remaining = duration(((phaseState.remainingMs + 999L) / 1000L) * 1000L)
             "$prefix${phaseName(p)}  |  $remaining left  |  HR ${p.heartRate.display} BPM"
         } else if (!live && selected != null) {
-            "${selected.totalSec / 60} min · fixed legacy HR targets · manual resistance"
+            "${selected.totalSec / 60} min"
         } else if (!live && ready && runtime?.plans().isNullOrEmpty()) "Structured workouts unavailable" else ""
         setText(phase, phaseText)
         phase.visibility = if (phaseText.isEmpty()) View.GONE else View.VISIBLE
@@ -261,41 +248,22 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         progress.visibility = if (projection == null) View.GONE else View.VISIBLE
         val amount = projection?.progressPermille ?: 0
         if (progress.progress != amount) progress.progress = amount
-        val advisory = runtime?.advisory()
-        val advisoryText = if (!ready || sessionStatus != WorkoutStatus.RUNNING || projection == null) "" else {
-            if (advisory == null || !advisory.visibleFor(projection.key, now) ||
-                advisory.status == AdvisoryStatus.WAITING_FOR_EVIDENCE || advisory.status == AdvisoryStatus.UNAVAILABLE) {
-                "Advisory only · waiting for fresh bike and strap evidence"
-            } else {
-                val detail = when (advisory.status) {
-                    AdvisoryStatus.LOAD_DIFFERS -> "load differs; HR adaptation withheld"
-                    AdvisoryStatus.OBSERVING_RESPONSE -> "observing response"
-                    AdvisoryStatus.SHADOW_READY -> "reference evaluation enabled"
-                    else -> "waiting for evidence"
-                }
-                "Advisory only · reference R${advisory.referenceResistance} / observed R${advisory.observedResistance}" +
-                    " · reference ${advisory.referenceCadence} RPM · $detail"
-            }
+        val guidance = runtime?.advisory()?.takeIf { projection != null && it.visibleFor(projection.key, now) }
+        val automatic = runtime?.automaticResistanceEnabled() == true
+        val targetText = if (projection == null || !ready || sessionStatus != WorkoutStatus.RUNNING) "" else {
+            val resistance = guidance?.referenceResistance
+            val cadence = guidance?.referenceCadence
+            if (resistance != null && cadence != null) "Target R$resistance · $cadence RPM"
+            else if (automatic) "Pedal to begin" else ""
         }
-        setText(advisoryLine, advisoryText)
-        advisoryLine.visibility = if (advisoryText.isEmpty()) View.GONE else View.VISIBLE
-        val local = runtime?.stagingView()
-        displayedStagingOffer = if (hostResumed && !busy && isShown) runtime?.stagingOffer() else null
-        val offer = displayedStagingOffer
-        val localActive = local?.status in setOf(LocalActuationStatus.ARMED, LocalActuationStatus.QUEUED,
-            LocalActuationStatus.TRANSMITTING, LocalActuationStatus.AWAITING_READBACK)
-        stagingLine.visibility = if (local == null) View.GONE else View.VISIBLE
-        if (local != null) {
-            val targetText = local.target?.let { " · target R$it" } ?: ""
-            val readbackText = local.requestedReadback?.let { " · field 2 R${it.value}" } ?: ""
-            val actualText = local.actualReadback?.let { " · field 18 R${it.value}" } ?: ""
-            setText(stagingLine, "STAGING ONLY · ${local.status} · ${local.reason}$targetText$readbackText$actualText")
-        }
-        stagingTest.visibility = if (offer == null) View.GONE else View.VISIBLE
-        stagingTest.isEnabled = offer != null
-        if (offer != null) setText(stagingTest, "Test once: R${offer.observed} → R${offer.target}")
-        stagingCancel.visibility = if (localActive) View.VISIBLE else View.GONE
-        stagingCancel.isEnabled = localActive
+        setText(advisoryLine, targetText)
+        advisoryLine.visibility = if (targetText.isEmpty()) View.GONE else View.VISIBLE
+        val hasResistanceControl = runtime?.stagingView() != null
+        val showResistanceMode = hasResistanceControl && projection != null &&
+            sessionStatus == WorkoutStatus.RUNNING && ready
+        resistanceMode.visibility = if (showResistanceMode) View.VISIBLE else View.GONE
+        resistanceMode.isEnabled = !busy && (automatic || runtime?.canEnableAutomaticResistance() == true)
+        setText(resistanceMode, if (automatic) "Manual resistance" else "Automatic resistance")
         setText(status, when {
             view == null -> "Workout service unavailable"
             view.storageError -> "Workout storage unavailable. Recover the last saved checkpoint."
@@ -307,16 +275,15 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                     if (session.status == WorkoutStatus.COMPLETED) "Last workout saved" else "Ride at your own pace"
                 null -> "Ride at your own pace"
             }
-            session.status == WorkoutStatus.RUNNING -> "Recording · manual resistance"
+            session.status == WorkoutStatus.RUNNING -> if (automatic) "Automatic resistance" else "Manual resistance"
             session.status == WorkoutStatus.PAUSED -> requireNotNull(pauseNotice)
             session.status == WorkoutStatus.INTERRUPTED -> "Interrupted · saved time only"
             else -> "Workout ended · save pending"
         })
-        val controllerText = controller?.let {
-            "Bike: ${it.mode ?: "UNKNOWN"} · ${it.detail}. Lower resistance and stop pedaling before dismounting."
-        } ?: ""
+        val controllerText = controller?.takeIf { it.busy || it.mode == null ||
+            (live && !it.owned) || (!live && !it.canStart) }?.detail.orEmpty()
         setText(controllerStatus, controllerText)
-        controllerStatus.visibility = if (controller == null) View.GONE else View.VISIBLE
+        controllerStatus.visibility = if (controllerText.isEmpty()) View.GONE else View.VISIBLE
         val canEndBike = controller?.canEnd == true && (!live || !controller.owned)
         endBikeSession.visibility = if (canEndBike) View.VISIBLE else View.GONE
         endBikeSession.isEnabled = !busy && canEndBike
@@ -324,7 +291,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         message.visibility = if (outcome.isEmpty()) View.GONE else View.VISIBLE
         setText(primary, when {
             view?.storageError == true -> "Recover"
-            !live -> "Start"
+            !live -> if (busy) "Starting…" else "Start"
             sessionStatus == WorkoutStatus.RUNNING -> "Pause"
             runtime?.isControllerPaused(session?.id) == true -> "Keep paused"
             sessionStatus == WorkoutStatus.PAUSED || sessionStatus == WorkoutStatus.INTERRUPTED -> "Resume"

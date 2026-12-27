@@ -57,18 +57,18 @@ class StagingWorkoutControlTest {
     }
 
     @Test
-    fun everyBuildIdentityConditionIsMandatory() {
+    fun productionAndExplicitLifecycleStagingSupportNativeControl() {
         for (production in listOf(false, true)) {
             for (lifecycle in listOf(false, true)) {
                 for (unlock in listOf("off", "auth", "lockout")) {
                     for (local in listOf(false, true)) {
-                        assertEquals(!production && lifecycle && unlock == "auth" && local,
-                            StagingLocalResistancePolicy.enabled(production, lifecycle, unlock, local))
+                        assertEquals(production || (lifecycle && unlock == "auth" && local),
+                            NativeLocalResistancePolicy.enabled(production, lifecycle, unlock, local))
                     }
                 }
             }
         }
-        assertFalse(StagingLocalResistancePolicy.enabled())
+        assertFalse(NativeLocalResistancePolicy.enabled())
     }
 
     @Test
@@ -171,13 +171,12 @@ class StagingWorkoutControlTest {
         val usb = root.resolve("NativeUsbSession.kt").readText()
         val panel = root.resolve("NativeWorkoutPanel.kt").readText()
         val gateway = root.resolve("usb/AndroidUsbHostGateway.kt").readText()
-        assertTrue(service.contains("if (StagingLocalResistancePolicy.enabled())"))
+        assertTrue(service.contains("if (NativeLocalResistancePolicy.enabled())"))
         assertTrue(service.contains("externalResistanceEnabled = false"))
         assertTrue(usb.contains("qualifiedWorkout != null && !externalResistanceEnabled && it.enabled()"))
         assertTrue(usb.contains("beforeExchange = { waitForRequestSpacing() }"))
         assertTrue(usb.contains("Thread.currentThread() === sessionThread"))
-        assertTrue(gateway.contains("!BuildConfig.PRODUCTION_IDENTITY"))
-        assertTrue(gateway.contains("BuildConfig.LOCAL_RESISTANCE_QUALIFICATION"))
+        assertTrue(gateway.contains("localResistanceQualification = NativeLocalResistancePolicy.enabled()"))
         assertTrue(panel.contains("if (hostResumed && !busy && isShown)"))
         assertTrue(panel.contains("cancelStagingControl()"))
         assertFalse(root.resolve("NativeHttpServer.kt").readText().contains("StagingWorkoutControl"))

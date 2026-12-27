@@ -48,6 +48,7 @@ internal data class LocalActuationEvidence(
     val hrResponseQualified: Boolean = false,
     val actualResistance: LocalActuationReading? = null,
     val prescribedTarget: Int? = null,
+    val requiresFreshHeartRate: Boolean = true,
 ) {
     fun ready(now: Long): Boolean {
         val auth = authorization as? SessionTransmitAuthorization.Confirmed ?: return false
@@ -60,8 +61,10 @@ internal data class LocalActuationEvidence(
             auth.workoutModeWrite == null && auth.localResistanceWrite == null &&
             requestedLevel?.let { it.fresh(now) && it.value in 0..15 } == true &&
             cadence?.let { it.fresh(now) && it.value in 5..250 } == true &&
-            heartRate?.let { it.fresh(now) && it.value in 30..250 } == true
+            (!requiresFreshHeartRate || freshHeartRate(now))
     }
+
+    fun freshHeartRate(now: Long): Boolean = heartRate?.let { it.fresh(now) && it.value in 30..250 } == true
 }
 
 internal class LocalActuationTicket internal constructor(
@@ -88,7 +91,7 @@ internal class LocalWorkoutActuation(
     environment: LocalActuationEnvironment = LocalActuationEnvironment.PRODUCTION,
 ) {
     private val enabled = environment == LocalActuationEnvironment.OFFLINE_FIXTURE ||
-        (environment == LocalActuationEnvironment.STAGING_QUALIFICATION && StagingLocalResistancePolicy.enabled())
+        (environment == LocalActuationEnvironment.STAGING_QUALIFICATION && NativeLocalResistancePolicy.enabled())
     private var state = LocalActuationView(
         if (enabled) LocalActuationStatus.MANUAL else LocalActuationStatus.DISABLED,
         if (enabled) "Explicit arm required" else "Local qualification disabled",
@@ -147,7 +150,7 @@ internal class LocalWorkoutActuation(
         if (target !in 1..15 || target == observed) return null
         if (observed == 0 && (kind == LocalTargetKind.HR_ADJUSTMENT || target !in 1..3)) return null
         if (kind == LocalTargetKind.PRESCRIPTION && evidence.prescribedTarget != target) return null
-        if (kind == LocalTargetKind.HR_ADJUSTMENT && !evidence.hrResponseQualified) return null
+        if (kind == LocalTargetKind.HR_ADJUSTMENT && (!evidence.hrResponseQualified || !evidence.freshHeartRate(now))) return null
         return LocalActuationTicket(target, kind, evidence, now).also {
             pending = it
             state = LocalActuationView(LocalActuationStatus.QUEUED, "Waiting for dispatch", target)
@@ -276,16 +279,21 @@ internal class LocalWorkoutActuation(
     private fun dispatchReady(ticket: LocalActuationTicket, evidence: LocalActuationEvidence, now: Long): Boolean =
         now >= ticket.issuedMs && now - ticket.issuedMs <= 1000L &&
             ticket.evidence.ready(now) && consistent(ticket.evidence, evidence, now) &&
-            (ticket.kind != LocalTargetKind.HR_ADJUSTMENT || evidence.hrResponseQualified) &&
+            (ticket.kind != LocalTargetKind.HR_ADJUSTMENT || (evidence.hrResponseQualified && evidence.freshHeartRate(now))) &&
+            (!ticket.evidence.requiresFreshHeartRate || evidence.freshHeartRate(now)) &&
             (ticket.kind != LocalTargetKind.PRESCRIPTION || evidence.prescribedTarget == ticket.target)
 
     private fun consistent(before: LocalActuationEvidence, after: LocalActuationEvidence, now: Long): Boolean {
         if (before.scope != after.scope || !after.ready(now)) return false
         val old = before.requestedLevel ?: return false
         val level = after.requestedLevel ?: return false
+        val oldHr = before.heartRate
+        val newHr = after.heartRate
+        val hrConsistent = if (before.requiresFreshHeartRate || after.requiresFreshHeartRate)
+            oldHr != null && newHr != null && newHr.follows(oldHr) && after.freshHeartRate(now)
+        else true
         return level.value == old.value && level.follows(old) &&
-            requireNotNull(after.cadence).follows(requireNotNull(before.cadence)) &&
-            requireNotNull(after.heartRate).follows(requireNotNull(before.heartRate))
+            requireNotNull(after.cadence).follows(requireNotNull(before.cadence)) && hrConsistent
     }
 
     private fun packet(ticket: LocalActuationTicket): ByteArray =

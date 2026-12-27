@@ -49,15 +49,19 @@ class NativeWorkoutPanelTest {
     }
 
     @Test
-    fun advisoryUsesServiceOwnedReadOnlyEvidence() {
+    fun nativeGuidanceUsesServiceOwnedEvidenceAndSimpleTargets() {
         val runtime = source("NativeWorkoutRuntime")
         val service = source("NativeBridgeService")
         val panel = source("NativeWorkoutPanel")
         assertTrue(runtime.contains("NativeWorkoutAdvisory()"))
         assertTrue(runtime.contains("AdvisoryBikeEvidence(bikeReady(), observations.continuity"))
         assertTrue(service.contains("controllerWorkout?.view()?.canResumeRecording == true"))
-        assertTrue(panel.contains("Advisory only"))
-        assertTrue(panel.contains("load differs; HR adaptation withheld"))
+        assertTrue(panel.contains("Target R"))
+        assertTrue(panel.contains("Automatic resistance"))
+        assertTrue(runtime.contains("else if (plan != null) view().session?.let { stagingControl?.startAutomatic(it.id) }"))
+        for (diagnostic in listOf("Advisory only", "STAGING ONLY", "Test once", "fixed legacy HR targets", "field 2 R")) {
+            assertFalse(panel.contains(diagnostic), diagnostic)
+        }
         assertFalse(runtime.contains("setResistance("))
         assertFalse(panel.contains("setResistance("))
     }

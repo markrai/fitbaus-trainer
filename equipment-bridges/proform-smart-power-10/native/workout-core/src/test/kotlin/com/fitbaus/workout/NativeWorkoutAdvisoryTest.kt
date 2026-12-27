@@ -22,6 +22,44 @@ class NativeWorkoutAdvisoryTest {
             NativeHeartRateObservation(bpm, "$strap-$hrAt", hrAt), now)
 
     @Test
+    fun thresholdScriptedTargetsDoNotRequireHeartRate() {
+        val tracker = NativeWorkoutAdvisory()
+        val checkpoints = listOf(0L to 3, 200_000L to 5, 400_000L to 6, 600_000L to 8, 1_800_000L to 2)
+        var observed = 0
+        for ((active, expected) in checkpoints) {
+            val now = 1000L + active
+            val result = tracker.update(WorkoutView(start, false, true),
+                AdvisoryBikeEvidence(true, 0, WorkoutMetricReading(observed, "r-$now", now),
+                    WorkoutMetricReading(65, "rpm-$now", now)), null, now,
+                allowZeroBootstrap = true, allowBaselineWithoutHr = true)
+            assertEquals(expected, result.referenceResistance)
+            assertEquals(false, result.requiresFreshHeartRate)
+            assertNull(result.evaluation)
+            observed = expected
+        }
+    }
+
+    @Test
+    fun lossOfHrDoesNotSendPreviouslyUnconfirmedAdaptiveIncrease() {
+        fun step(now: Long, hr: NativeHeartRateObservation?): WorkoutAdvisory =
+            tracker.update(WorkoutView(start, false, true),
+                AdvisoryBikeEvidence(true, 0, WorkoutMetricReading(8, "r-$now", now),
+                    WorkoutMetricReading(70, "rpm-$now", now)), hr, now,
+                allowZeroBootstrap = true, allowBaselineWithoutHr = true)
+        var result = step(workStart, NativeHeartRateObservation(145, "strap-$workStart", workStart))
+        for (i in 1..90) {
+            val now = workStart + i * 1000L
+            result = step(now, NativeHeartRateObservation(145, "strap-$now", now))
+        }
+        assertEquals(9, result.referenceResistance)
+        assertTrue(result.requiresFreshHeartRate)
+        val withoutHr = step(workStart + 91_000L, null)
+        assertEquals(8, withoutHr.referenceResistance)
+        assertEquals(false, withoutHr.requiresFreshHeartRate)
+        assertNull(withoutHr.evaluation)
+    }
+
+    @Test
     fun matchingLoadAndContinuousDistinctEvidencePermitReferenceEvaluation() {
         var result = update(workStart)
         assertEquals(8, result.referenceResistance)
