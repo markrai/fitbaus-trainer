@@ -56,6 +56,33 @@ internal class HistoryDetailLoader(private val database: NativeWorkoutDatabase) 
             "Z$zone ${HistoryPresentation.number((zones["z$zone"] as? Number)?.toDouble())}"
         })
         HistoryPresentation.reportedVo2(summary)?.let { lines.add(it) }
+        val assessment = summary["vo2_assessment"] as? Map<*, *>
+        if (assessment != null) {
+            lines.add("Reported VO₂ fit: " + HistoryPresentation.label(assessment["fit_quality"] as? String))
+            lines.add("Eligible stages: " + HistoryPresentation.number((assessment["eligible_stage_count"] as? Number)?.toDouble()))
+            val diagnostics = assessment["diagnostics"] as? Map<*, *>
+            val stages = (diagnostics?.get("stage_points") as? List<*>)
+                ?: (diagnostics?.get("accepted_points") as? List<*>)
+            for (value in stages.orEmpty().take(32)) {
+                val stage = value as? Map<*, *> ?: continue
+                val name = HistoryQuality.string(stage["stage_id"]) ?: "Stage"
+                val watts = HistoryPresentation.number((stage["watts"] as? Number)?.toDouble())
+                val bpm = HistoryPresentation.number((stage["steady_state_bpm"] as? Number)?.toDouble())
+                val eligibility = when (stage["estimator_eligible"]) {
+                    true -> "eligible"
+                    false -> "not eligible"
+                    else -> "eligibility unknown"
+                }
+                lines.add("$name: $watts W · $bpm BPM · $eligibility")
+            }
+        }
+        val freestyle = summary["freestyle_ride_response"] as? Map<*, *>
+        val workload = freestyle?.get("workload") as? Map<*, *>
+        if (workload != null) {
+            lines.add("Reported Freestyle work: " +
+                HistoryPresentation.number((workload["observedWorkKj"] as? Number)?.toDouble()) + " kJ")
+            lines.add("Reported workload status: " + HistoryPresentation.label(workload["workStatus"] as? String))
+        }
         val evidence = listOf(
             "resolved_prescription" to "Frozen prescription",
             "workout_response" to "Workout response",
