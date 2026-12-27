@@ -35,6 +35,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val timer = label("", 28f, Color.WHITE)
     private val message = label("", 13f, Color.LTGRAY)
     private val status = label("", 13f, Color.LTGRAY)
+    private val controllerStatus = label("", 13f, Color.LTGRAY)
+    private val endBikeSession = Button(activity)
     private val primary = Button(activity)
     private val secondary = Button(activity)
     private val discard = Button(activity)
@@ -70,6 +72,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         timer.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
         addView(timer)
         addView(status)
+        addView(controllerStatus)
         addView(phase)
         addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)))
         addView(nextPhase)
@@ -83,6 +86,12 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         }
         addView(row)
         addView(hold, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(endBikeSession, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        endBikeSession.text = "End bike session"
+        endBikeSession.setOnClickListener {
+            val target = runtime ?: return@setOnClickListener
+            runAction(target) { target.endBikeSession(it) }
+        }
         hold.setOnClickListener {
             val target = runtime ?: return@setOnClickListener
             if (target.manualHoldView().armed) {
@@ -128,7 +137,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                     if (id == null) runAction(target) { target.start(it) }
                     else runAction(target) { target.startStructured(id, it) }
                 }
-                session.status == WorkoutStatus.RUNNING -> runAction(target) { target.pause(session.id, it) }
+                session.status == WorkoutStatus.RUNNING || target.isControllerPaused(session.id) ->
+                    runAction(target) { target.pause(session.id, it) }
                 session.status == WorkoutStatus.PAUSED || session.status == WorkoutStatus.INTERRUPTED ->
                     runAction(target) { target.resume(session.id, it) }
                 session.status == WorkoutStatus.FINALIZING || session.status == WorkoutStatus.SAVE_FAILED ->
@@ -273,12 +283,25 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                 null -> "Ride at your own pace"
             }
             session.status == WorkoutStatus.RUNNING -> "Recording · manual resistance"
-            session.status == WorkoutStatus.PAUSED -> "Paused"
+            session.status == WorkoutStatus.PAUSED -> when {
+                runtime?.isControllerPaused(session.id) == true -> "Bike paused · pedal to resume recording"
+                runtime?.controllerWorkoutView() != null -> "Recording paused · bike session may remain active"
+                else -> "Paused"
+            }
             session.status == WorkoutStatus.INTERRUPTED -> "Interrupted · saved time only"
             else -> "Workout ended · save pending"
         })
         val holdView = runtime?.manualHoldView()
-        val showHold = ready && sessionStatus == WorkoutStatus.RUNNING
+        val controller = runtime?.controllerWorkoutView()
+        val controllerText = controller?.let {
+            "Bike: ${it.mode ?: "UNKNOWN"} · ${it.detail}. Lower resistance and stop pedaling before dismounting."
+        } ?: ""
+        setText(controllerStatus, controllerText)
+        controllerStatus.visibility = if (controller == null) View.GONE else View.VISIBLE
+        val canEndBike = controller?.canEnd == true && (!live || !controller.owned)
+        endBikeSession.visibility = if (canEndBike) View.VISIBLE else View.GONE
+        endBikeSession.isEnabled = !busy && canEndBike
+        val showHold = controller == null && ready && sessionStatus == WorkoutStatus.RUNNING
         val holdText = when (holdView?.status) {
             ManualHoldStatus.WAITING -> holdView.reason ?: "Hold enabled: waiting for fresh readings"
             ManualHoldStatus.LEARNING -> holdView.target?.let { "Hold: verifying observed R$it" }
@@ -304,23 +327,31 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             view?.storageError == true -> "Recover"
             !live -> "Start"
             sessionStatus == WorkoutStatus.RUNNING -> "Pause"
+            runtime?.isControllerPaused(session?.id) == true -> "Keep paused"
             sessionStatus == WorkoutStatus.PAUSED || sessionStatus == WorkoutStatus.INTERRUPTED -> "Resume"
             else -> "Retry save"
         })
-        primary.isEnabled = !busy && (ready || view?.storageError == true)
+        primary.isEnabled = !busy && (ready || view?.storageError == true) && when {
+            controller == null || view?.storageError == true -> true
+            !live -> controller.canStart
+            sessionStatus in setOf(WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED) -> controller.canResumeRecording
+            else -> true
+        }
         setText(secondary, "Finish")
         val canFinish = ready && live && sessionStatus in setOf(WorkoutStatus.RUNNING, WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED)
         secondary.visibility = if (canFinish) View.VISIBLE else View.GONE
-        secondary.isEnabled = !busy && canFinish
+        secondary.isEnabled = !busy && canFinish &&
+            (controller == null || controller.canEnd || controller.canStart)
         val canCool = ready && live && phaseState != null && phaseState.phase.kind != NativePhaseKind.COOLDOWN &&
-            (sessionStatus == WorkoutStatus.RUNNING || sessionStatus == WorkoutStatus.PAUSED)
+            (sessionStatus == WorkoutStatus.RUNNING || (controller == null && sessionStatus == WorkoutStatus.PAUSED))
         cooldown.visibility = if (canCool) View.VISIBLE else View.GONE
         cooldown.isEnabled = !busy && canCool
         choose.visibility = if (live) View.GONE else View.VISIBLE
         choose.isEnabled = ready && !busy && selectionDialog == null && runtime?.plans()?.isNotEmpty() == true
         setText(discard, "Discard")
         discard.visibility = if (ready && live) View.VISIBLE else View.GONE
-        discard.isEnabled = !busy && ready && live
+        discard.isEnabled = !busy && ready && live &&
+            (controller == null || controller.canEnd || controller.canStart)
         history.isEnabled = ready && !busy && !historyBusy && historyDialog == null
     }
 
@@ -336,7 +367,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                 busy = false
                 outcome = when (result) {
                     WorkoutResult.APPLIED, WorkoutResult.NO_OP -> ""
-                    WorkoutResult.REJECTED -> "Action unavailable. Check session state or free storage (512 MiB required to start)."
+                    WorkoutResult.REJECTED -> target.controllerWorkoutView()?.detail
+                        ?: "Action unavailable. Check session state or free storage (512 MiB required to start)."
                     WorkoutResult.STORAGE_FAILED -> "Storage operation failed. Recover to continue."
                     WorkoutResult.SAVE_FAILED -> "Workout retained. Retry save."
                 }

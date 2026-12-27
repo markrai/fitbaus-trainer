@@ -72,6 +72,7 @@ class NativeBridgeService : Service() {
         val brightness = BridgeProcess.brightness(this)
         val pairing = BridgeProcess.pairing(this)
         val analytics = BridgeProcess.cyclingAnalytics(this)
+        val controllerWorkout = if (BuildConfig.WORKOUT_LIFECYCLE_QUALIFICATION) ControllerWorkoutLifecycle() else null
         val session = NativeUsbSession(
             gateway = gateway,
             requestPermission = { deviceName -> requestUsbPermission(usbManager, deviceName) },
@@ -87,6 +88,7 @@ class NativeBridgeService : Service() {
             onManualHoldPoll = { rpm, resistance, polled -> workouts?.manualHoldPoll(rpm, resistance, polled) },
             manualHoldPolling = { workouts?.manualHoldPolling() == true },
             equipmentStateObservation = { workouts?.equipmentStateObservationActive() == true },
+            controllerWorkout = controllerWorkout,
         )
         usb = session
         http = NativeHttpServer(
@@ -104,9 +106,10 @@ class NativeBridgeService : Service() {
         workouts = NativeWorkoutRuntime(this, readHeartRate = { chestStrap?.reading() }, bikeReady = {
             val current = session.snapshot()
             session.phase() == UsbPhase.Streaming && current.connected && current.initialized &&
-                current.machine.canSetResistance && current.machine.maxResistanceLevel >= 15.0 &&
+                (current.machine.canSetResistance || controllerWorkout?.view()?.canResumeRecording == true) &&
+                current.machine.maxResistanceLevel >= 15.0 &&
                 current.rpm.current && current.resistance.current
-        })
+        }, controllerWorkout = controllerWorkout)
         chestStrap = NativeChestStrap.create(this)
     }
 

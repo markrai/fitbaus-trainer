@@ -12,6 +12,7 @@ import android.util.Log
 import com.fitbaus.bikebridge.host.HostConstants
 import com.fitbaus.bikebridge.host.policy.ReadOnlyTransmitGate
 import com.fitbaus.bikebridge.host.policy.TransmitAllowlist
+import com.fitbaus.bikebridge.host.policy.SessionTransmitAuthorization
 import com.fitbaus.bikebridge.host.policy.TransmitDecision
 
 internal class AndroidUsbHostGateway(
@@ -168,11 +169,17 @@ internal class AndroidProbeTransport(
         if (closed) return TransportResult.Failed(TransportFailureClass.DETACHED_BEFORE_OUT)
         if (!attachedCheck()) return TransportResult.Failed(TransportFailureClass.DETACHED_BEFORE_OUT)
 
-        when (val decision = ReadOnlyTransmitGate.validateOutgoing(request, allowlist.state())) {
+        val authorization = allowlist.state()
+        when (ReadOnlyTransmitGate.validateOutgoing(request, authorization)) {
             is TransmitDecision.Reject -> {
                 return TransportResult.Failed(TransportFailureClass.POLICY_REJECTED)
             }
             TransmitDecision.Allow -> Unit
+        }
+
+        if (authorization is SessionTransmitAuthorization.Confirmed && authorization.workoutModeWrite != null &&
+            !allowlist.consumeWorkoutModeWrite(authorization)) {
+            return TransportResult.Failed(TransportFailureClass.POLICY_REJECTED)
         }
 
         outTransfers += 1

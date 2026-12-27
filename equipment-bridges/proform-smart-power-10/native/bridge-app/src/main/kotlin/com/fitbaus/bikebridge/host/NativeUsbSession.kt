@@ -35,6 +35,7 @@ import com.fitbaus.bikebridge.protocol.ResistanceLimits
 import com.fitbaus.bikebridge.protocol.ResistanceWriteResult
 import com.fitbaus.bikebridge.protocol.VerifySecurityOutcome
 import com.fitbaus.bikebridge.protocol.WorkoutMode
+import com.fitbaus.bikebridge.protocol.WorkoutModeWriteResult
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -105,9 +106,12 @@ internal class NativeUsbSession(
     private val onManualHoldPoll: (Int?, Int?, Boolean) -> ManualHoldWrite? = { _, _, _ -> null },
     private val manualHoldPolling: () -> Boolean = { false },
     private val equipmentStateObservation: () -> Boolean = { false },
+    private val controllerWorkout: ControllerWorkoutLifecycle? = null,
 ) {
     private val running = AtomicBoolean(false)
     private var equipmentStateTraceDisabled = false
+    private var workoutExchangeUncertain = false
+    private val workoutSecurityLatched = AtomicBoolean(false)
     private val snapshot = AtomicReference(BridgeHttpJson.emptySnapshot(nowIso()))
     private val diagnostic = AtomicReference("stopped")
     private val phase = AtomicReference(UsbPhase.Starting)
@@ -165,6 +169,7 @@ internal class NativeUsbSession(
      * HTTP 200 only after the bike returns Done. Does not send VerifySecurity.
      */
     fun setResistance(level: Int): BridgeHttpResult {
+        if (controllerWorkout != null) return unavailable("Resistance writes disabled during workout lifecycle qualification")
         ResistanceLimits.validate(level)?.let { error ->
             return BridgeHttpResult(400, "Bad Request", BridgeHttpJson.error(error))
         }
@@ -202,6 +207,7 @@ internal class NativeUsbSession(
     }
 
     fun start(): Boolean = synchronized(workerLock) {
+        if (workoutSecurityLatched.get()) return@synchronized false
         if (stopsInProgress != 0 || worker?.isAlive == true || running.get()) return@synchronized false
         val thread = Thread({
             try {
@@ -212,6 +218,7 @@ internal class NativeUsbSession(
                 publishOffline()
             } finally {
                 try {
+                    controllerWorkout?.disconnect()
                     onCyclingReading(null, null)
                     failPendingResistance("usb session stopped")
                     if (!terminalFailure.get()) {
@@ -254,6 +261,7 @@ internal class NativeUsbSession(
     fun stop(): SessionStopResult {
         val thread = synchronized(workerLock) {
             running.set(false)
+            controllerWorkout?.disconnect()
             val current = worker
             if (current == null || !current.isAlive) {
                 if (waitingForUsbOwner()) {
@@ -333,6 +341,7 @@ internal class NativeUsbSession(
         maxReconnectAttempts >= 0 && attempts > maxReconnectAttempts
 
     private fun publishOffline() {
+        controllerWorkout?.disconnect()
         onCyclingReading(null, null)
         snapshot.set(ContinuousReadPlan.afterUnsuccessfulRead(snapshot.get(), connected = false))
     }
@@ -421,6 +430,8 @@ internal class NativeUsbSession(
     }
 
     private fun session(transport: ProbeTransport): SessionOutcome {
+        controllerWorkout?.disconnect()
+        workoutExchangeUncertain = false
         note("bootstrap ${coldStartWritePlan.bootstrapLabel}")
         phase.set(UsbPhase.Initializing)
         val allowlist = transport.transmitAllowlist() ?: run {
@@ -502,11 +513,19 @@ internal class NativeUsbSession(
         }
         var machine = BridgeMachineJson(
             type = "Bike",
-            canSetResistance = writeReady(unlockRequired, maxLevel),
+            canSetResistance = controllerWorkout == null && writeReady(unlockRequired, maxLevel),
             maxResistanceLevel = (maxLevel ?: 0).toDouble(),
         )
         note("polling ${coldStartWritePlan.bootstrapLabel} primary=${primary.id} maxR=$maxLevel")
         phase.set(UsbPhase.Initialized)
+        val qualifiedWorkout = controllerWorkout?.takeIf {
+            primary == EquipmentDevice.FITNESS_BIKE && adopted.deviceInfo.softwareVersion == 83 &&
+                coldStartWritePlan == ColdStartWritePlan.AuthOnly && unlockRequired &&
+                controllerUnlocked.get() && maxLevel == 22
+        }
+        if (controllerWorkout != null && qualifiedWorkout == null) {
+            Log.w(HostConstants.LOG_TAG, "Workout lifecycle qualification unavailable for this controller")
+        }
         var cycle = 0
         var consecutiveFailures = 0
         var lastArmedTraceNanos: Long? = null
@@ -523,7 +542,7 @@ internal class NativeUsbSession(
             } == true
             val observingEquipmentState = !equipmentStateTraceDisabled &&
                 primary.id == EquipmentDevice.FITNESS_BIKE.id && adopted.deviceInfo.softwareVersion == 83 &&
-                (equipmentStateObservation() || trace)
+                controllerWorkout == null && (equipmentStateObservation() || trace)
             val fields = ContinuousReadPlan.fieldsForCycle(cycle, armed)
             val poll = readCycle(transport, primary, fields, if (trace) cycle else null) ?: run {
                 if (!running.get()) return SessionOutcome.Stopped
@@ -543,6 +562,12 @@ internal class NativeUsbSession(
             }
             consecutiveFailures = 0
             if (poll.securityBlocked) {
+                if (controllerWorkout != null) {
+                    workoutSecurityLatched.set(true)
+                    controllerWorkout.disconnect()
+                    terminal("Workout lifecycle qualification: telemetry security block")
+                    return SessionOutcome.Stopped
+                }
                 onCyclingReading(null, null)
                 when (handleSecurityBlock(transport, allowlist, primary, adopted.deviceInfo)) {
                     N1Resume.Stop -> return SessionOutcome.Stopped
@@ -580,8 +605,15 @@ internal class NativeUsbSession(
                     "field18=${current.actualResistance.value} field18Polled=${BikeField.ACTUAL_RESISTANCE in fields} " +
                     "field18Current=${current.actualResistance.current}")
             }
+            if (qualifiedWorkout != null && (resistancePolled || BikeField.ACTUAL_RESISTANCE in fields)) {
+                val current = snapshot.get()
+                val actualPolled = BikeField.ACTUAL_RESISTANCE in fields
+                val actual = if (actualPolled) current.actualResistance.takeIf { it.current }?.value else null
+                Log.i(HostConstants.LOG_TAG, "Workout lifecycle telemetry cycle=$cycle rpm=$rpm watts=$watts " +
+                    "field2=$observed field2Polled=$resistancePolled field18=$actual field18Polled=$actualPolled")
+            }
             onWorkoutReading(rpm, watts, observed, resistancePolled)
-            val hold = onManualHoldPoll(rpm, observed, resistancePolled)
+            val hold = if (controllerWorkout == null) onManualHoldPoll(rpm, observed, resistancePolled) else null
             if (hold != null) {
                 val local = PendingResistanceWrite(hold.level, manualHold = hold)
                 val current = snapshot.get()
@@ -599,6 +631,34 @@ internal class NativeUsbSession(
                     }
                 } else {
                     hold.complete(false)
+                }
+            }
+            if (qualifiedWorkout != null) {
+                if (cycle % 4 == 0 && running.get()) {
+                    qualifiedWorkout.connect()
+                    val mode = readControllerMode(transport, primary)
+                    qualifiedWorkout.observe(mode)
+                    Log.i(HostConstants.LOG_TAG, "Workout lifecycle readback mode=$mode rpm=$rpm watts=$watts")
+                }
+                if (!writeSecurityBlocked.get() && !workoutExchangeUncertain && running.get()) {
+                    qualifiedWorkout.process(
+                        stationary = rpm == 0 && watts == 0,
+                        read = { readControllerWorkoutEvidence(transport, primary) },
+                        write = { mode, valid -> writeControllerMode(transport, allowlist, primary, mode, valid) },
+                        settle = { sleeper(200L) },
+                    )
+                }
+                if (writeSecurityBlocked.get()) {
+                    workoutSecurityLatched.set(true)
+                    qualifiedWorkout.disconnect()
+                    terminal("Workout lifecycle qualification: security block; no further writes")
+                    return SessionOutcome.Stopped
+                }
+                if (workoutExchangeUncertain) {
+                    qualifiedWorkout.disconnect()
+                    note("usb workout lifecycle exchange uncertain; reopening without replay")
+                    publishOffline()
+                    return if (running.get()) SessionOutcome.Reconnect else SessionOutcome.Stopped
                 }
             }
             if (observingEquipmentState && running.get() && pendingResistance.get() == null) {
@@ -940,6 +1000,102 @@ internal class NativeUsbSession(
             ReadWriteDataResult.SecurityBlocked -> FieldRead.Security
             is ReadWriteDataResult.Values -> FieldRead.Values(decoded.readings)
             else -> FieldRead.Failed
+        }
+    }
+
+    private fun workoutFields(
+        transport: ProbeTransport,
+        primary: EquipmentDevice,
+        fields: List<BikeField>,
+    ): Map<BikeField, FieldValue>? {
+        if (!running.get() || writeSecurityBlocked.get() || workoutExchangeUncertain) return null
+        return when (val result = readFields(transport, primary, fields, null)) {
+            is FieldRead.Values -> result.readings
+            FieldRead.Security -> {
+                workoutSecurityLatched.set(true)
+                writeSecurityBlocked.set(true)
+                null
+            }
+            FieldRead.Failed -> {
+                workoutExchangeUncertain = true
+                null
+            }
+        }
+    }
+
+    private fun readControllerMode(transport: ProbeTransport, primary: EquipmentDevice): WorkoutMode? =
+        (workoutFields(transport, primary, listOf(BikeField.WORKOUT_MODE))
+            ?.get(BikeField.WORKOUT_MODE) as? FieldValue.Mode)?.mode
+
+    private fun readControllerWorkoutEvidence(
+        transport: ProbeTransport,
+        primary: EquipmentDevice,
+    ): ControllerWorkoutEvidence? {
+        val start = System.nanoTime()
+        val resistance = workoutFields(transport, primary, listOf(BikeField.RESISTANCE))
+            ?.get(BikeField.RESISTANCE) as? FieldValue.Undecoded ?: return null
+        val configuration = workoutFields(transport, primary,
+            listOf(BikeField.IDLE_MODE_LOCKOUT, BikeField.PAUSE_TIMEOUT)) ?: return null
+        val motion = workoutFields(transport, primary,
+            listOf(BikeField.WORKOUT_MODE, BikeField.RPM, BikeField.WATTS)) ?: return null
+        if (System.nanoTime() - start !in 0L..2_500_000_000L) return null
+        return ControllerWorkoutEvidence(
+            mode = (motion[BikeField.WORKOUT_MODE] as? FieldValue.Mode)?.mode,
+            rpm = (motion[BikeField.RPM] as? FieldValue.Number)?.value,
+            watts = (motion[BikeField.WATTS] as? FieldValue.Number)?.value,
+            requestedZero = resistance.bytes().contentEquals(byteArrayOf(0, 0)),
+            lockout = (configuration[BikeField.IDLE_MODE_LOCKOUT] as? FieldValue.Flag)?.value,
+            pauseTimeout = (configuration[BikeField.PAUSE_TIMEOUT] as? FieldValue.Number)?.value,
+        )
+    }
+
+    private fun writeControllerMode(
+        transport: ProbeTransport,
+        allowlist: TransmitAllowlist,
+        primary: EquipmentDevice,
+        mode: WorkoutMode,
+        valid: () -> Boolean,
+    ): Boolean {
+        if (!running.get() || !controllerUnlocked.get() || writeSecurityBlocked.get() ||
+            workoutExchangeUncertain || !valid()) return false
+        val request = EquipmentRequests.writeWorkoutMode(primary, mode)
+        allowlist.permitWorkoutModeWrite(mode)
+        val outcome = try {
+            exchangeOutcome(transport, request, mayTransmit = valid)
+        } finally {
+            allowlist.revokeWorkoutModeWrite()
+        }
+        val raw = when (outcome) {
+            ExchangeOutcome.NotSent -> return false
+            is ExchangeOutcome.Failed -> {
+                workoutExchangeUncertain = !outcome.classification.definitelyNotTransmitted()
+                Log.w(HostConstants.LOG_TAG, "Workout mode $mode exchange failed: ${outcome.classification.reportToken}")
+                return false
+            }
+            is ExchangeOutcome.Response -> outcome.bytes
+        }
+        if (raw == null) {
+            workoutExchangeUncertain = true
+            return false
+        }
+        return when (val result = request.decode(raw)) {
+            WorkoutModeWriteResult.Accepted -> {
+                Log.i(HostConstants.LOG_TAG, "Workout mode $mode acknowledged; independent readback required")
+                true
+            }
+            WorkoutModeWriteResult.SecurityBlocked -> {
+                workoutSecurityLatched.set(true)
+                writeSecurityBlocked.set(true)
+                false
+            }
+            is WorkoutModeWriteResult.StatusRejected -> {
+                Log.w(HostConstants.LOG_TAG, "Workout mode $mode rejected: ${result.statusCode}")
+                false
+            }
+            is WorkoutModeWriteResult.Malformed -> {
+                workoutExchangeUncertain = true
+                false
+            }
         }
     }
 
