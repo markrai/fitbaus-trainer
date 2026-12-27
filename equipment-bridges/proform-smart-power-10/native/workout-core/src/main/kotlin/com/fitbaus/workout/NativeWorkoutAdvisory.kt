@@ -41,6 +41,8 @@ public class NativeWorkoutAdvisory {
     private var lastSeenResistance: Long? = null
     private var lastSeenCadence: Long? = null
     private val window = ArrayList<GuidanceHrSample>()
+    private data class ShortResponse(val endMs: Long, val receivedMs: Long, val work: CompletedShortGuidanceWork)
+    private var shortResponse: ShortResponse? = null
 
     public fun reset() {
         sessionId = null
@@ -57,6 +59,7 @@ public class NativeWorkoutAdvisory {
 
     private fun clearResponse() {
         matchingSince = null
+        shortResponse = null
         window.clear()
     }
 
@@ -74,7 +77,7 @@ public class NativeWorkoutAdvisory {
         previous != null && (current < previous || current - previous > 2500L)
 
     public fun update(view: WorkoutView, bike: AdvisoryBikeEvidence, hr: NativeHeartRateObservation?,
-        nowMs: Long): WorkoutAdvisory {
+        nowMs: Long, allowZeroBootstrap: Boolean = false): WorkoutAdvisory {
         val session = view.session
         if (!view.ready || session == null || session.status != WorkoutStatus.RUNNING || session.frozenPlan == null) {
             reset()
@@ -91,7 +94,7 @@ public class NativeWorkoutAdvisory {
         val validHr = hr?.takeIf { it.bpm in 30..250 && it.sourceSampleId.isNotBlank() &&
             it.receivedElapsedMs >= 0 && it.receivedElapsedMs <= nowMs && nowMs - it.receivedElapsedMs <= 2500L }
         val generation = validHr?.sourceSampleId?.substringBeforeLast('-')
-        val observed = fresh(bike.resistance, nowMs)?.takeIf { it.value in 1..15 }
+        val observed = fresh(bike.resistance, nowMs)?.takeIf { it.value in 1..15 || (allowZeroBootstrap && it.value == 0) }
         val cadence = fresh(bike.cadence, nowMs)?.takeIf { it.value in 5..250 }
         if (!bike.ready || observed == null || cadence == null || validHr == null) {
             reset()
@@ -111,6 +114,10 @@ public class NativeWorkoutAdvisory {
         lastSeenHr = validHr.receivedElapsedMs
         lastSeenResistance = observed.receivedElapsedMs
         lastSeenCadence = cadence.receivedElapsedMs
+        val completed = if (phaseKey != key) shortResponse?.takeIf {
+            it.endMs == phase.startMs && nowMs - it.receivedMs in 0L..2500L &&
+                it.work.phaseId == state.phaseId
+        }?.work else null
         if (phaseKey != key) {
             phaseKey = key
             resetEvidence()
@@ -119,7 +126,7 @@ public class NativeWorkoutAdvisory {
         val duration = ((phase.endMs - phase.startMs) / 1000L).toInt()
         val elapsed = ((active - phase.startMs) / 1000L).toInt()
         val input = BaselineGuidanceInput(p.phaseId, p.kind, elapsed, duration, session.frozenPlan.plan.intent,
-            p.heartRate.min, p.heartRate.max, emptyList())
+            p.heartRate.min, p.heartRate.max, emptyList(), completed)
         val baseline = ProFormBaselineGuidance.recommend(input, state)
         if (baseline.resistance != observed.value) {
             state = baseline.state
@@ -154,6 +161,12 @@ public class NativeWorkoutAdvisory {
             else baseline
         state = result.state
         if (result.resistance != observed.value) resetEvidence()
+        else if (p.kind == NativePhaseKind.WORK && duration <= 75 && !state.shortEvaluated &&
+            phase.remainingMs in 1L..2500L && nowMs - since >= (duration - 5).coerceAtLeast(0) * 1000L &&
+            GuidanceHrQuality.qualifiedMedian(window) != null) {
+            shortResponse = ShortResponse(phase.endMs, nowMs, CompletedShortGuidanceWork(p.phaseId,
+                duration, observed.value, p.heartRate.min, p.heartRate.max, window.toList()))
+        }
         return WorkoutAdvisory(key, if (responseQualified) AdvisoryStatus.SHADOW_READY else AdvisoryStatus.OBSERVING_RESPONSE,
             nowMs, observed.value, cadence.value, result.resistance, result.cadenceRpm, result.evaluation)
     }
