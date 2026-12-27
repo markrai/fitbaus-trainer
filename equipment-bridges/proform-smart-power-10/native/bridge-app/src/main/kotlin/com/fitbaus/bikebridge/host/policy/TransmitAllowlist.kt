@@ -4,6 +4,7 @@ package com.fitbaus.bikebridge.host.policy
 
 import com.fitbaus.bikebridge.protocol.EquipmentDeviceIds
 import com.fitbaus.bikebridge.protocol.PrimaryDeviceBootstrap
+import com.fitbaus.bikebridge.protocol.WorkoutMode
 
 /**
  * Session-scoped TX authorization. Starts [SessionTransmitAuthorization.MainOnly];
@@ -61,6 +62,7 @@ internal class TransmitAllowlist {
         require(current is SessionTransmitAuthorization.Confirmed) {
             "permitVerifySecurity requires CONFIRMED; was $current"
         }
+        require(current.workoutModeWrite == null)
         authorization = current.copy(allowVerifySecurity = true)
     }
 
@@ -76,6 +78,7 @@ internal class TransmitAllowlist {
         require(current is SessionTransmitAuthorization.Confirmed) {
             "permitResistanceWrite requires CONFIRMED; was $current"
         }
+        require(current.workoutModeWrite == null)
         authorization = current.copy(allowResistanceWrite = true)
     }
 
@@ -91,7 +94,31 @@ internal class TransmitAllowlist {
         require(current is SessionTransmitAuthorization.Confirmed) {
             "permitIdleModeLockout requires CONFIRMED; was $current"
         }
+        require(current.workoutModeWrite == null)
         authorization = current.copy(allowIdleModeLockout = true)
+    }
+
+    fun permitWorkoutModeWrite(mode: WorkoutMode) {
+        val current = authorization
+        require(current is SessionTransmitAuthorization.Confirmed)
+        require(current.primaryDeviceId == EquipmentDeviceIds.FITNESS_BIKE)
+        require(mode in setOf(WorkoutMode.RUNNING, WorkoutMode.RESULTS, WorkoutMode.IDLE))
+        require(!current.allowVerifySecurity && !current.allowResistanceWrite && !current.allowIdleModeLockout)
+        require(current.workoutModeWrite == null)
+        authorization = current.copy(workoutModeWrite = mode)
+    }
+
+    fun consumeWorkoutModeWrite(expected: SessionTransmitAuthorization.Confirmed): Boolean {
+        if (authorization !== expected || expected.workoutModeWrite == null) return false
+        authorization = expected.copy(workoutModeWrite = null)
+        return true
+    }
+
+    fun revokeWorkoutModeWrite() {
+        val current = authorization
+        if (current is SessionTransmitAuthorization.Confirmed) {
+            authorization = current.copy(workoutModeWrite = null)
+        }
     }
 
     fun revokeIdleModeLockout() {

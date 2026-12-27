@@ -37,6 +37,9 @@ public object EquipmentRequests {
         maxResistanceLevel: Int,
     ): WriteResistanceRequest = WriteResistanceRequest.create(device, level, maxResistanceLevel)
 
+    public fun writeWorkoutMode(device: EquipmentDevice, mode: WorkoutMode): WriteWorkoutModeRequest =
+        WriteWorkoutModeRequest.create(device, mode)
+
     public fun writeIdleModeLockout(device: EquipmentDevice): WriteIdleModeLockoutRequest =
         WriteIdleModeLockoutRequest.create(device)
 }

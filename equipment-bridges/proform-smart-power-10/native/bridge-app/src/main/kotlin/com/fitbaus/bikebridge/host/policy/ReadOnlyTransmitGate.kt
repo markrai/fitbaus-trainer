@@ -6,6 +6,7 @@ import com.fitbaus.bikebridge.protocol.EquipmentCommand
 import com.fitbaus.bikebridge.protocol.EquipmentDeviceIds
 import com.fitbaus.bikebridge.protocol.EquipmentFrameCodec
 import com.fitbaus.bikebridge.protocol.EquipmentSecurity
+import com.fitbaus.bikebridge.protocol.WorkoutMode
 
 internal sealed class TransmitDecision {
     object Allow : TransmitDecision()
@@ -80,6 +81,16 @@ internal object ReadOnlyTransmitGate {
                     return TransmitDecision.Reject(
                         "CONFIRMED permits device ${auth.primaryDeviceId} only; got $deviceId",
                     )
+                }
+                val mode = auth.workoutModeWrite
+                if (mode != null) {
+                    if (deviceId != EquipmentDeviceIds.FITNESS_BIKE ||
+                        commandId != EquipmentCommand.READ_WRITE_DATA.id ||
+                        auth.allowVerifySecurity || auth.allowResistanceWrite || auth.allowIdleModeLockout ||
+                        mode !in setOf(WorkoutMode.RUNNING, WorkoutMode.RESULTS, WorkoutMode.IDLE) ||
+                        !content.contentEquals(byteArrayOf(2, 0, 0x10, mode.code.toByte(), 0))
+                    ) return TransmitDecision.Reject("workout mode permit is for one exact field-12 write")
+                    return TransmitDecision.Allow
                 }
                 return validateConfirmedCommand(
                     commandId,

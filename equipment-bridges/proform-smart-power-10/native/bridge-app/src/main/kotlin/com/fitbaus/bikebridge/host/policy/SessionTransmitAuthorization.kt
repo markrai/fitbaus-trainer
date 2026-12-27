@@ -2,6 +2,8 @@
 
 package com.fitbaus.bikebridge.host.policy
 
+import com.fitbaus.bikebridge.protocol.WorkoutMode
+
 /**
  * Session-scoped PrimaryDevice TX authorization lifecycle.
  *
@@ -28,10 +30,11 @@ internal sealed class SessionTransmitAuthorization {
         val allowVerifySecurity: Boolean = false,
         val allowResistanceWrite: Boolean = false,
         val allowIdleModeLockout: Boolean = false,
+        val workoutModeWrite: WorkoutMode? = null,
     ) : SessionTransmitAuthorization() {
         override fun toString(): String =
             "CONFIRMED(primary=$primaryDeviceId,verify=${if (allowVerifySecurity) 1 else 0}," +
                 "resist=${if (allowResistanceWrite) 1 else 0}," +
-                "lockout=${if (allowIdleModeLockout) 1 else 0})"
+                "lockout=${if (allowIdleModeLockout) 1 else 0},mode=${workoutModeWrite ?: "-"})"
     }
 }
