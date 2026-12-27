@@ -70,7 +70,7 @@ internal class HistoryWorkoutProjection(row: HistoryBundleRow) {
     init {
         if (athlete == null) add(HistoryQuality.UNKNOWN_ATHLETE)
         if (active == null) add(HistoryQuality.UNKNOWN_ACTIVE_TIME)
-        if (wall == null || (active != null && wall != null && active > wall)) add(HistoryQuality.INVALID_TIMING)
+        if (wall == null || (active != null && active > wall)) add(HistoryQuality.INVALID_TIMING)
         if ((duration ?: 0.0) >= 180 || (wall ?: 0L) >= 10_800_000) add(HistoryQuality.LONG_SESSION)
         if (summary["evidence_incomplete"] == true) add(HistoryQuality.INCOMPLETE_EVIDENCE)
         val samples = (summary["hr_trace"] as? Map<*, *>)?.get("samples") as? List<*>
