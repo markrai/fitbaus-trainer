@@ -76,7 +76,7 @@ class WorkoutHistoryActivity : Activity() {
         super.onDestroy()
     }
 
-    @Suppress("DEPRECATION")
+    @Deprecated("Legacy back navigation for API 22 compatibility")
     override fun onBackPressed() = goBack()
 
     private fun goBack() {
