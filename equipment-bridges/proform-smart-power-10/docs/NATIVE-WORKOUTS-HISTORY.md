@@ -4,7 +4,9 @@
 
 - NW.9.0: read-only source inventory and verified private snapshot.
 - NW.9.1: offline, versioned history bundle packer and verifier.
-- NW.9.2: additive native SQLite import, receipt, provenance, quality flags and unified history queries.
+- NW.9.2A: additive native SQLite v4 storage contract.
+- NW.9.2B: transactional importer, provenance, quality flags and unified history queries.
+- NW.9.2C: isolated actual-bundle qualification.
 - NW.9.3: full-screen native History activity and workout detail.
 - NW.9.4: actual migration and physical verification.
 
@@ -121,3 +123,43 @@ A future unified history repository provides native and imported entries
 without treating orphan samples as workouts. Preserve every actual
 workout even when its evidence is questionable, exposing quality
 warnings separately from derived statistics.
+
+## NW.9.2A storage contract
+
+The private workout database advances from version 3 to 4. Fresh creation
+and upgrades from versions 1, 2 and 3 use the existing native DDL in its
+original order, adding only missing historical migrations and the new tables.
+SQLiteOpenHelper owns the upgrade transaction. No data is copied from or into
+the live workout slot, and no native identity is changed.
+
+| Table | Purpose |
+| --- | --- |
+| history_import_receipt | Archive SHA-256, source identity, bundle version, import time, verified counts, original manifest and undefined ledger bytes |
+| imported_workout | Original row bytes and SHA-256, unique source session ID, nullable indexed listing metadata |
+| imported_hr_sample | Original row bytes and SHA-256, unique session/active-second key, original numeric HR |
+| imported_bike_telemetry | Original row bytes and SHA-256, unique session/active-second key, original source athlete |
+| history_athlete_link | Explicitly confirmed source-to-native identity link, separate from original records |
+
+Raw JSON is stored as BLOB to retain its exact UTF-8 row bytes (without the
+NDJSON line delimiter). No schema field is discarded. Original archive bytes
+remain the external backup. Listing metadata is a nullable projection, never
+a replacement for the original row. Duration_minutes is the original reported
+value; active_ms and paused_ms remain NULL unless independently supported.
+All records reference a durable import receipt. Sample session IDs deliberately
+have no foreign key to imported_workout: orphan observations are preserved
+without manufacturing workouts. Imported session keys belong to a separate
+namespace from native workout keys. Unified history must retain the source
+namespace when identifying an entry. The v1 contract accepts the one current
+source package/database; NW.9.2B must enforce these source identities and
+reject conflicting imported keys rather than use replace/upsert semantics.
+Quality flags are nonnegative integer bitsets whose version-1 meanings and
+eligibility checks are defined by NW.9.2B. No imported data is automatically
+eligible for fitness or resistance control, even if no flags are set.
+
+NW.9.2A creates no import entry point, inserts no receipts or athlete links,
+and leaves the existing native-only History query unchanged. The importer
+and unified repository are the next slice. Desktop tests execute the actual
+SQL declarations with SQLite and check fresh schema equivalence, upgrades
+from v1/v2/v3, preserved native records, nullable fields, orphan retention,
+foreign keys, conflicting inserts and transactional rollback. They do not
+substitute for on-device API 22 SQLiteOpenHelper qualification.
