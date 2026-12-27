@@ -4,6 +4,7 @@ package com.fitbaus.bikebridge.host
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.SystemClock
@@ -12,18 +13,13 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
-import com.fitbaus.workout.WorkoutHistoryEntry
 import com.fitbaus.workout.FinishReason
 import com.fitbaus.workout.NativePhaseKind
 import com.fitbaus.workout.NativePrescriptionPhase
 import com.fitbaus.workout.WorkoutPhaseProjection
-import com.fitbaus.workout.WorkoutMetric
 import com.fitbaus.workout.WorkoutResult
 import com.fitbaus.workout.WorkoutStatus
-import java.text.DateFormat
-import java.util.Date
 import java.util.Locale
 
 internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout(activity) {
@@ -48,9 +44,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private var runtime: NativeWorkoutRuntime? = null
     private var busy = false
     private var request = 0L
-    private var historyRequest = 0L
-    private var historyBusy = false
-    private var historyDialog: AlertDialog? = null
     private var outcome = ""
     private var hostResumed = false
 
@@ -90,7 +83,11 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             runAction(target) { target.earlyCooldown(session.id, it) }
         }
         history.text = "History"
-        history.setOnClickListener { showHistory(0) }
+        history.setOnClickListener {
+            if (hostResumed && !activity.isFinishing && !activity.isDestroyed) {
+                activity.startActivity(Intent(activity, WorkoutHistoryActivity::class.java))
+            }
+        }
         primary.setOnClickListener {
             val target = runtime ?: return@setOnClickListener
             val view = target.view()
@@ -135,10 +132,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
 
     fun onHostPause() {
         hostResumed = false
-        historyRequest += 1
-        historyBusy = false
-        historyDialog?.dismiss()
-        historyDialog = null
         selectionDialog?.dismiss()
         selectionDialog = null
     }
@@ -169,10 +162,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         if (runtime !== nextRuntime) {
             runtime = nextRuntime
             request += 1
-            historyRequest += 1
-            historyBusy = false
-            historyDialog?.dismiss()
-            historyDialog = null
             selectionDialog?.dismiss()
             selectionDialog = null
             selectedPlanId = null
@@ -299,7 +288,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         setText(discard, "Discard")
         discard.visibility = if (ready && live) View.VISIBLE else View.GONE
         discard.isEnabled = !busy && ready && live
-        history.isEnabled = ready && !busy && !historyBusy && historyDialog == null
+        history.isEnabled = ready && !busy
     }
 
     private fun runAction(target: NativeWorkoutRuntime, action: ((WorkoutResult) -> Unit) -> Unit) {
@@ -324,78 +313,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         }
     }
 
-    private fun showHistory(offset: Int) {
-        val target = runtime ?: return
-        if (historyBusy || activity.isFinishing || activity.isDestroyed) return
-        historyBusy = true
-        val token = ++historyRequest
-        history.isEnabled = false
-        target.history(offset) { result ->
-            activity.runOnUiThread {
-                if (activity.isFinishing || activity.isDestroyed || runtime !== target || historyRequest != token) return@runOnUiThread
-                historyBusy = false
-                if (!isShown || !hostResumed) {
-                    bind(target)
-                    return@runOnUiThread
-                }
-                val entries = result.getOrNull()
-                if (entries == null) {
-                    outcome = "Unable to load workout history"
-                    bind(target)
-                    return@runOnUiThread
-                }
-                val body = LinearLayout(activity).apply {
-                    orientation = VERTICAL
-                    setPadding(dp(18), dp(8), dp(18), dp(8))
-                }
-                if (entries.isEmpty()) body.addView(label("No workouts on this page", 15f, Color.WHITE))
-                for (entry in entries) {
-                    val title = label((entry.summary.frozenPlan?.plan?.name ?: "Freestyle") + "  ·  " +
-                        DateFormat.getDateTimeInstance().format(Date(entry.summary.startedWallMs)), 15f, Color.WHITE)
-                    title.setTypeface(Typeface.DEFAULT_BOLD, Typeface.BOLD)
-                    body.addView(title)
-                    val detail = label(describe(entry), 14f, Color.LTGRAY)
-                    detail.setPadding(0, 0, 0, dp(14))
-                    body.addView(detail)
-                }
-                val scroll = ScrollView(activity).apply { addView(body) }
-                val builder = AlertDialog.Builder(activity).setTitle("Workout history")
-                    .setView(scroll).setPositiveButton("Done", null)
-                if (offset > 0) builder.setNeutralButton("Newer") { _, _ -> showHistory((offset - 20).coerceAtLeast(0)) }
-                if (entries.size == 20) builder.setNegativeButton("Older") { _, _ -> showHistory(offset + 20) }
-                val dialog = builder.create()
-                historyDialog = dialog
-                dialog.setOnDismissListener {
-                    if (historyDialog === dialog) historyDialog = null
-                    bind(runtime)
-                }
-                dialog.show()
-                bind(target)
-            }
-        }
-    }
-
-    private fun describe(entry: WorkoutHistoryEntry): String {
-        val s = entry.summary
-        val lines = mutableListOf("Active ${duration(s.activeMs)}  |  Paused ${duration(s.pausedMs)}")
-        if (s.frozenPlan != null) {
-            lines.add(when (s.finishReason) {
-                FinishReason.PLAN_COMPLETED -> "Planned workout completed"
-                FinishReason.EARLY_COOLDOWN_COMPLETED -> "Completed with early cooldown"
-                FinishReason.USER_FINISHED, FinishReason.INTERRUPTED_FINISHED -> "Finished early"
-            })
-        }
-        if (s.unknownGap) lines.add("Interrupted: unobserved downtime excluded")
-        for ((metric, name) in listOf(WorkoutMetric.HR to "HR (BPM)", WorkoutMetric.RPM to "Cadence (RPM)",
-            WorkoutMetric.WATTS to "Power (W)", WorkoutMetric.RESISTANCE to "Observed resistance")) {
-            val stats = entry.metrics[metric]
-            lines.add(if (stats == null) "$name: unavailable" else
-                "$name: ${decimal(stats.mean)} avg (${stats.min}–${stats.max}), ${(stats.coverage(s.activeMs) * 100).toInt()}% coverage")
-        }
-        lines.add("Observed work: " + (entry.observedWorkKj?.let { decimal(it) + " kJ" } ?: "unavailable"))
-        return lines.joinToString("\n")
-    }
-
     private fun phaseName(phase: NativePrescriptionPhase): String {
         val name = when (phase.kind) {
             NativePhaseKind.WARMUP -> "Warm-up"
@@ -407,8 +324,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val interval = phase.intervalIndex?.let { " #$it" }.orEmpty()
         return name + interval + detail
     }
-
-    private fun decimal(value: Double?): String = if (value == null) "—" else String.format(Locale.US, "%.1f", value)
 
     private fun duration(ms: Long): String {
         val seconds = ms / 1000L

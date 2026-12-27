@@ -115,6 +115,22 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         }
     }
 
+    fun nativeHistoryPlots(key: HistoryKey, activeMs: Long): List<HistoryPlot> {
+        require(key.origin == HistoryOrigin.NATIVE)
+        val seconds = activeMs / 1000
+        val builders = WorkoutMetric.values().associateWith { HistoryPlotBuilder(it, seconds) }
+        readableDatabase.rawQuery("SELECT active_sec,metric,value FROM workout_sample " +
+            "WHERE session_id=? AND active_sec<? ORDER BY active_sec",
+            arrayOf(key.sessionId, seconds.toString())).use { cursor ->
+            while (cursor.moveToNext()) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                builders.getValue(WorkoutMetric.valueOf(cursor.getString(1)))
+                    .add(cursor.getLong(0), cursor.getDouble(2))
+            }
+        }
+        return WorkoutMetric.values().map { builders.getValue(it).result() }
+    }
+
     fun importHistory(file: java.io.File, expectedSha: String): HistoryImportResult =
         NativeHistoryImporter(writableDatabase,
             { android.os.StatFs(filesDir.absolutePath).availableBytes },

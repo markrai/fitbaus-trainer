@@ -248,3 +248,18 @@ runner with the independently recorded archive SHA-256. Never run the
 qualification against the production bike database. Actual API 22
 compilation, runtime performance, row-level readback and disk use remain
 NW.9.2C gates.
+
+## NW.9.3 native History
+
+The Dashboard History button launches a private landscape Activity with a
+recycled, paginated list of native and imported workouts. Detail views
+show original timing and reported historical metadata, descriptive quality
+warnings, VO2 and Freestyle summary fields where present, and bounded
+observation plots. Flagged raw samples are excluded from the plots; missing
+values are not interpolated, and summary HR traces are labeled separately.
+The original imported row JSON remains viewable in bounded text pages.
+Reads execute on a background worker using a separate database helper;
+no live workout or control authority is acquired. No personal data is
+included in the APK. Import activation, confirmed identity association,
+JSON file export, deletion and additional history interactions remain
+separate from this read-only history UI. No automatic import is enabled.
