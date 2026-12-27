@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+import hashlib
+import json
+import re
+import sqlite3
+import unittest
+from pathlib import Path
+
+HOST = (Path(__file__).resolve().parents[1] /
+        "equipment-bridges/proform-smart-power-10/native/bridge-app/src/main/kotlin/com/fitbaus/bikebridge/host")
+NATIVE = (HOST / "NativeWorkoutDatabase.kt").read_text(encoding="utf-8")
+IMPORTED = (HOST / "ImportedHistorySchema.kt").read_text(encoding="utf-8")
+ARCHIVE = "a" * 64
+
+
+def native_statements(method, next_method):
+    section = NATIVE.split(method, 1)[1].split(next_method, 1)[0]
+    expressions = re.findall(r'db\.execSQL\(\s*((?:"(?:[^"\\]|\\.)*"\s*(?:\+\s*)?)+)\)', section)
+    return ["".join(json.loads(token) for token in re.findall(r'"(?:[^"\\]|\\.)*"', expr))
+            for expr in expressions]
+
+
+BASE = native_statements("override fun onCreate(", "private fun createImportedHistory(")
+EVIDENCE = native_statements("private fun createEvidence(", "override fun onUpgrade(")
+STRUCTURED = native_statements("private fun addStructuredColumns(", "private fun createEvidence(")
+HISTORY = re.findall(r'"""(.*?)"""\.trimIndent\(\)', IMPORTED, re.S)
+
+
+def execute(db, statements):
+    for statement in statements:
+        db.execute(statement)
+
+
+def initialize(db, version):
+    execute(db, BASE)
+    if version >= 2:
+        execute(db, EVIDENCE)
+    if version >= 3:
+        execute(db, STRUCTURED)
+    if version >= 4:
+        execute(db, HISTORY)
+
+
+def upgrade(db, version):
+    if version < 2:
+        execute(db, EVIDENCE)
+    if version < 3:
+        execute(db, STRUCTURED)
+    execute(db, HISTORY)
+
+
+def receipt(db, archive=ARCHIVE):
+    db.execute(
+        "INSERT INTO history_import_receipt VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (archive, 1, "com.markrai.fitbaus.trainer", "fitbaus_trainer_db", 3, 1000,
+         1, 2, 1, 1, 0, 0, b'{}', b'[]'))
+
+
+def insert_workout(db, sid="phone-ride", athlete=None, archive=ARCHIVE):
+    raw = b'{"summary":{"future":{"version":99},"duration_minutes":2.5}}'
+    db.execute(
+        "INSERT INTO imported_workout "
+        "(session_id,archive_sha256,source_athlete_id,started_ms,duration_minutes,"
+        "quality_flags,row_sha256,original_row_json) VALUES (?,?,?,?,?,?,?,?)",
+        (sid, archive, athlete, 1234, 2.5, 0, hashlib.sha256(raw).hexdigest(), raw))
+    return raw
+
+
+class HistorySchemaTest(unittest.TestCase):
+    def database(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
+
+    def seed_native(self, db, version):
+        db.execute("INSERT INTO athlete_identity VALUES (1,'native-athlete')")
+        for sid, slot, status, ended, reason in (
+                ("old-native", None, "COMPLETED", 2000, "USER_FINISHED"),
+                ("active-native", 1, "PAUSED", None, None)):
+            db.execute(
+                "INSERT INTO workout_session "
+                "(id,athlete_id,slot,revision,status,started_ms,checkpoint_ms,active_ms,"
+                "paused_ms,segment_ms,unknown_gap,ended_ms,finish_reason) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (sid, "native-athlete", slot, 3, status, 1000, 2000, 900, 100,
+                 None, 0, ended, reason))
+        db.execute("INSERT INTO workout_summary VALUES (?,?,?,?,?,?,?,?,?)",
+                   ("old-native", 1, "native-athlete", 1000, 2000, 900, 100, 0, "USER_FINISHED"))
+        if version >= 2:
+            db.execute("INSERT INTO workout_sample VALUES (?,?,?,?,?,?)",
+                       ("active-native", 0, "HR", 135, "native-sample", 1250))
+        if version >= 3:
+            db.execute("UPDATE workout_session SET frozen_plan=?, early_cooldown_ms=? WHERE slot=1",
+                       ("synthetic-frozen-plan", 800))
+        db.commit()
+
+    def test_schema_is_wired_to_fresh_create_and_all_existing_upgrades(self):
+        self.assertEqual(4, len(BASE))
+        self.assertEqual(2, len(EVIDENCE))
+        self.assertEqual(2, len(STRUCTURED))
+        self.assertEqual(9, len(HISTORY))
+        self.assertIn('"fitbaus-workouts.db", null, 4', NATIVE)
+        create = NATIVE.split("override fun onCreate(", 1)[1].split("private fun createImportedHistory(", 1)[0]
+        self.assertIn("createImportedHistory(db)", create)
+        self.assertIn("ImportedHistorySchema.statements.forEach { db.execSQL(it) }", NATIVE)
+        migration = NATIVE.split("override fun onUpgrade(", 1)[1].split("fun clearPending(", 1)[0]
+        self.assertIn("oldVersion in 1..3 && newVersion == 4", migration)
+        self.assertIn("if (oldVersion < 2) createEvidence(db)", migration)
+        self.assertIn("if (oldVersion < 3) addStructuredColumns(db)", migration)
+        self.assertIn("createImportedHistory(db)", migration)
+        self.assertNotIn("DROP TABLE", NATIVE + IMPORTED)
+
+    def test_upgrade_preserves_all_native_rows_and_matches_fresh_schema(self):
+        fresh = self.database()
+        initialize(fresh, 4)
+        expected_schema = fresh.execute(
+            "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall()
+        for version in (1, 2, 3):
+            with self.subTest(version=version):
+                db = self.database()
+                initialize(db, version)
+                self.seed_native(db, version)
+                tables = ["athlete_identity", "workout_session", "workout_summary"]
+                if version >= 2:
+                    tables.append("workout_sample")
+                before = {}
+                for table in tables:
+                    columns = [row[1] for row in db.execute(f"PRAGMA table_info({table})")]
+                    query = f"SELECT {','.join(columns)} FROM {table} ORDER BY rowid"
+                    before[query] = db.execute(query).fetchall()
+                with db:
+                    upgrade(db, version)
+                for query, rows in before.items():
+                    self.assertEqual(rows, db.execute(query).fetchall())
+                self.assertEqual("active-native", db.execute(
+                    "SELECT id FROM workout_session WHERE slot=1").fetchone()[0])
+                self.assertEqual(expected_schema, db.execute(
+                    "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall())
+                self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
+                self.assertEqual((0,), db.execute("SELECT COUNT(*) FROM imported_workout").fetchone())
+
+    def test_import_storage_preserves_unknowns_original_bytes_and_orphans(self):
+        db = self.database()
+        initialize(db, 4)
+        self.seed_native(db, 3)
+        receipt(db)
+        raw = insert_workout(db)
+        hr = b'{"session_id":"orphan","timestamp_sec":1,"hr":0}'
+        db.execute("INSERT INTO imported_hr_sample VALUES (?,?,?,?,?,?,?)",
+                   ("orphan", 1, ARCHIVE, 0, 3, hashlib.sha256(hr).hexdigest(), hr))
+        bike = b'{"sample":{"desiredResistance":9,"commandedResistance":8}}'
+        db.execute("INSERT INTO imported_bike_telemetry VALUES (?,?,?,?,?,?,?)",
+                   ("phone-ride", 600, ARCHIVE, "phone-athlete", 4,
+                    hashlib.sha256(bike).hexdigest(), bike))
+        self.assertEqual((None, None, None, 2.5, raw), db.execute(
+            "SELECT source_athlete_id,active_ms,paused_ms,duration_minutes,original_row_json "
+            "FROM imported_workout").fetchone())
+        self.assertEqual(("orphan", 0.0, hr), db.execute(
+            "SELECT session_id,hr,original_row_json FROM imported_hr_sample").fetchone())
+        self.assertEqual((600, bike), db.execute(
+            "SELECT active_sec,original_row_json FROM imported_bike_telemetry").fetchone())
+        self.assertEqual((2,), db.execute("SELECT COUNT(*) FROM workout_session").fetchone())
+        self.assertEqual((0,), db.execute("SELECT COUNT(*) FROM history_athlete_link").fetchone())
+        self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
+
+    def test_receipts_and_primary_keys_reject_conflicting_inserts(self):
+        db = self.database()
+        initialize(db, 4)
+        with self.assertRaises(sqlite3.IntegrityError):
+            insert_workout(db)
+        receipt(db)
+        insert_workout(db)
+        with self.assertRaises(sqlite3.IntegrityError):
+            receipt(db)
+        with self.assertRaises(sqlite3.IntegrityError):
+            insert_workout(db)
+        row = ("phone-ride", 0, ARCHIVE, 0, 0, "b" * 64, b"{}")
+        db.execute("INSERT INTO imported_hr_sample VALUES (?,?,?,?,?,?,?)", row)
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO imported_hr_sample VALUES (?,?,?,?,?,?,?)", row)
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("UPDATE imported_workout SET active_ms=-1")
+
+    def test_athlete_link_requires_existing_native_identity(self):
+        db = self.database()
+        initialize(db, 4)
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO history_athlete_link VALUES (?,?,?,?)",
+                       ("phone-package", "phone-athlete", "missing-native", 1000))
+        db.execute("INSERT INTO athlete_identity VALUES (1,'native-athlete')")
+        db.execute("INSERT INTO history_athlete_link VALUES (?,?,?,?)",
+                   ("phone-package", "phone-athlete", "native-athlete", 1000))
+        self.assertEqual(("phone-athlete", "native-athlete"), db.execute(
+            "SELECT source_athlete_id,native_athlete_id FROM history_athlete_link").fetchone())
+
+    def test_transaction_failure_does_not_leave_partial_history(self):
+        db = self.database()
+        initialize(db, 4)
+        db.commit()
+        with self.assertRaises(sqlite3.IntegrityError):
+            with db:
+                receipt(db)
+                insert_workout(db)
+                insert_workout(db)
+        self.assertEqual((0,), db.execute("SELECT COUNT(*) FROM history_import_receipt").fetchone())
+        self.assertEqual((0,), db.execute("SELECT COUNT(*) FROM imported_workout").fetchone())
+
+
+if __name__ == "__main__":
+    unittest.main()
