@@ -791,6 +791,7 @@ class NativeUsbSessionTest {
             assertTrue(control.queue(offer))
             if (securityBlock) {
                 waitUntil(session, 4000L) { control.view().exchange == LocalExchangeResult.SECURITY_BLOCKED }
+                waitUntil(session, 4000L) { session.statusLine().contains("security block") }
             } else {
                 waitUntil(session, 4000L) { control.view().status == LocalActuationStatus.CONFIRMED }
                 assertEquals(1, control.view().requestedReadback?.value)
