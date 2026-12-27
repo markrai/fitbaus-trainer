@@ -51,8 +51,25 @@ internal class HistoryWorkoutProjection(row: HistoryBundleRow) {
     val ended = HistoryQuality.instant(summary["endedAt"])
     val duration = HistoryQuality.nonnegative(summary["duration_minutes"])
     private val timing = summary["open_ended_timing"] as? Map<*, *>
-    val active = HistoryQuality.secondsMs(timing?.get("active_sec"))
-    val paused = HistoryQuality.secondsMs(timing?.get("paused_sec"))
+    private val vo2 = (summary["vo2_evidence"] as? Map<*, *>)?.takeIf {
+        it["schema_version"] in setOf(1L, 2L)
+    }
+    private val response = (summary["workout_response"] as? Map<*, *>)?.takeIf {
+        it["schemaVersion"] == 1L && it["sessionId"] == sessionId &&
+            athlete != null && it["athleteId"] == athlete
+    }
+    private val completion = response?.get("completion") as? Map<*, *>
+    private val activeCandidates = listOfNotNull(
+        HistoryQuality.secondsMs(timing?.get("active_sec")),
+        HistoryQuality.secondsMs(vo2?.get("active_duration_sec")),
+        HistoryQuality.secondsMs(completion?.get("completedActiveSec")),
+    ).distinct()
+    private val pausedCandidates = listOfNotNull(
+        HistoryQuality.secondsMs(timing?.get("paused_sec")),
+        HistoryQuality.secondsMs(vo2?.get("paused_duration_sec")),
+    ).distinct()
+    val active = activeCandidates.singleOrNull()
+    val paused = pausedCandidates.singleOrNull()
     val intent = HistoryQuality.string(summary["intent"])
     val activity = HistoryQuality.string(summary["activity"])
     val day = HistoryQuality.string(summary["day"]) ?: HistoryQuality.string(row.value["day"])
@@ -70,7 +87,8 @@ internal class HistoryWorkoutProjection(row: HistoryBundleRow) {
     init {
         if (athlete == null) add(HistoryQuality.UNKNOWN_ATHLETE)
         if (active == null) add(HistoryQuality.UNKNOWN_ACTIVE_TIME)
-        if (wall == null || (active != null && active > wall)) add(HistoryQuality.INVALID_TIMING)
+        if (wall == null || (active != null && active > wall) ||
+            activeCandidates.size > 1 || pausedCandidates.size > 1) add(HistoryQuality.INVALID_TIMING)
         if ((duration ?: 0.0) >= 180 || (wall ?: 0L) >= 10_800_000) add(HistoryQuality.LONG_SESSION)
         if (summary["evidence_incomplete"] == true) add(HistoryQuality.INCOMPLETE_EVIDENCE)
         val samples = (summary["hr_trace"] as? Map<*, *>)?.get("samples") as? List<*>
