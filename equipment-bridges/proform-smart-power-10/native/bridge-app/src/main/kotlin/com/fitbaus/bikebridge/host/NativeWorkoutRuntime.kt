@@ -90,6 +90,16 @@ internal class NativeWorkoutRuntime(
 
     fun stagingView(): LocalActuationView? = stagingControl?.view()
 
+    fun automaticResistanceEnabled(): Boolean = stagingControl?.automaticEnabled() == true
+
+    fun automaticResistanceReason(): String? = stagingControl?.automaticReason()
+
+    fun canEnableAutomaticResistance(): Boolean = stagingControl?.canEnableAutomatic() == true
+
+    fun enableAutomaticResistance(): Boolean = stagingControl?.enableAutomatic() == true
+
+    fun stagingMutationInProgress(): Boolean = stagingMutations.get() != 0
+
     fun stagingOffer(): StagingResistanceOffer? = stagingControl?.offer()
 
     fun queueStagingTest(offer: StagingResistanceOffer): Boolean =
@@ -114,8 +124,10 @@ internal class NativeWorkoutRuntime(
         val hr = readHeartRate() ?: return null
         val generation = hr.sourceSampleId.substringBeforeLast('-', "")
         if (generation.isBlank() || latest !== current || stagingMutations.get() != 0 || closed) return null
+        val reference = advisory()?.takeIf { it.visibleFor(phase, now) }
         return StagingWorkoutContext(session.id, phase.phaseId, phase.startMs, controller, generation,
-            LocalActuationReading(hr.bpm, hr.sourceSampleId, hr.receivedElapsedMs))
+            LocalActuationReading(hr.bpm, hr.sourceSampleId, hr.receivedElapsedMs),
+            reference?.referenceResistance, reference?.observedResistance, reference?.issuedElapsedMs)
     }
 
     fun isControllerPaused(id: String?): Boolean = recordingPolicy.isAutomaticPause(id)
@@ -151,7 +163,7 @@ internal class NativeWorkoutRuntime(
         val hr = readHeartRate()
         val value = advisoryEngine.update(coordinator.view(),
             AdvisoryBikeEvidence(bikeReady(), observations.continuity, observations.resistance, observations.rpm),
-            hr, SystemClock.elapsedRealtime())
+            hr, SystemClock.elapsedRealtime(), allowZeroBootstrap = stagingControl != null)
         latestAdvisory = AdvisoryPublication(value, observations.continuity, hr?.sourceSampleId?.substringBeforeLast('-'))
         val key = value.key
         if (key == null) {
@@ -218,7 +230,7 @@ internal class NativeWorkoutRuntime(
         startControllerWorkout(plan)
     }
 
-    fun earlyCooldown(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) {
+    fun earlyCooldown(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult, preserveAutomatic = true) {
         if (controllerWorkout != null && (view().session?.status != WorkoutStatus.RUNNING ||
             !controllerWorkout.view().canResumeRecording || controllerWorkout.view().mode != WorkoutMode.RUNNING))
             WorkoutResult.REJECTED else this.earlyCooldown(id)
@@ -289,14 +301,15 @@ internal class NativeWorkoutRuntime(
         return result
     }
 
-    private fun submit(onResult: (WorkoutResult) -> Unit = {}, action: WorkoutCoordinator.() -> WorkoutResult) {
+    private fun submit(onResult: (WorkoutResult) -> Unit = {}, preserveAutomatic: Boolean = false,
+        action: WorkoutCoordinator.() -> WorkoutResult) {
         if (closed) {
             onResult(WorkoutResult.STORAGE_FAILED)
             return
         }
         if (stagingControl != null) {
             stagingMutations.incrementAndGet()
-            cancelStagingTest()
+            if (preserveAutomatic) stagingControl.phaseChange() else cancelStagingTest()
         }
         worker.execute {
             try {
