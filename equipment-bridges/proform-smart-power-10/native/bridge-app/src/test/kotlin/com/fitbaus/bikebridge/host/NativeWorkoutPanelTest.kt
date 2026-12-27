@@ -59,7 +59,12 @@ class NativeWorkoutPanelTest {
         assertTrue(runtime.contains("AdvisoryBikeEvidence(bikeReady(), observations.continuity"))
         assertTrue(service.contains("controllerWorkout?.view()?.canResumeRecording == true"))
         assertTrue(panel.contains("Target R"))
-        assertTrue(panel.contains("Automatic resistance"))
+        assertTrue(panel.contains("Automatic resistance unavailable"))
+        assertFalse(panel.contains("resistanceMode"))
+        assertFalse(panel.contains("enableAutomaticResistance()"))
+        assertFalse(panel.contains("cancelStagingTest()"))
+        assertFalse(source("NativeBridgeActivity").contains("cancelStagingControl()"))
+        assertTrue(runtime.contains("stagingControl?.pauseAutomatic()"))
         assertTrue(runtime.contains("else if (plan != null) view().session?.let { stagingControl?.startAutomatic(it.id) }"))
         for (diagnostic in listOf("Advisory only", "STAGING ONLY", "Test once", "fixed legacy HR targets", "field 2 R")) {
             assertFalse(panel.contains(diagnostic), diagnostic)
