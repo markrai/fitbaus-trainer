@@ -31,10 +31,16 @@ internal sealed class SessionTransmitAuthorization {
         val allowResistanceWrite: Boolean = false,
         val allowIdleModeLockout: Boolean = false,
         val workoutModeWrite: WorkoutMode? = null,
+        val localResistanceWrite: LocalResistancePermit? = null,
     ) : SessionTransmitAuthorization() {
         override fun toString(): String =
             "CONFIRMED(primary=$primaryDeviceId,verify=${if (allowVerifySecurity) 1 else 0}," +
                 "resist=${if (allowResistanceWrite) 1 else 0}," +
-                "lockout=${if (allowIdleModeLockout) 1 else 0},mode=${workoutModeWrite ?: "-"})"
+                "lockout=${if (allowIdleModeLockout) 1 else 0},mode=${workoutModeWrite ?: "-"},local=${localResistanceWrite?.level ?: "-"})"
     }
 }
+
+internal class LocalResistancePermit(
+    val level: Int,
+    val authorize: (ByteArray) -> Boolean,
+)

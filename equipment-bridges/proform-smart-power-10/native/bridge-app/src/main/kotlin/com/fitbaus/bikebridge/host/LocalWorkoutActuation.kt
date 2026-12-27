@@ -56,7 +56,7 @@ internal data class LocalActuationEvidence(
             mode == WorkoutMode.RUNNING && !busy && authenticated && firmware == 83 &&
             maxResistance == 22 && auth.primaryDeviceId == EquipmentDevice.FITNESS_BIKE.id &&
             !auth.allowVerifySecurity && !auth.allowResistanceWrite && !auth.allowIdleModeLockout &&
-            auth.workoutModeWrite == null &&
+            auth.workoutModeWrite == null && auth.localResistanceWrite == null &&
             requestedLevel?.let { it.fresh(now) && it.value in 0..15 } == true &&
             cadence?.let { it.fresh(now) && it.value in 5..250 } == true &&
             heartRate?.let { it.fresh(now) && it.value in 30..250 } == true

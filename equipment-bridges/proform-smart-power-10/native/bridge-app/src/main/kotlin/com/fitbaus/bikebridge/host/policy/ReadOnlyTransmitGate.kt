@@ -3,6 +3,8 @@
 package com.fitbaus.bikebridge.host.policy
 
 import com.fitbaus.bikebridge.protocol.EquipmentCommand
+import com.fitbaus.bikebridge.protocol.EquipmentDevice
+import com.fitbaus.bikebridge.protocol.EquipmentRequests
 import com.fitbaus.bikebridge.protocol.EquipmentDeviceIds
 import com.fitbaus.bikebridge.protocol.EquipmentFrameCodec
 import com.fitbaus.bikebridge.protocol.EquipmentSecurity
@@ -74,6 +76,16 @@ internal object ReadOnlyTransmitGate {
                 return validateIdentityContent(content, expectedEmpty = true, label = "DeviceInfo")
             }
             is SessionTransmitAuthorization.Confirmed -> {
+                val local = auth.localResistanceWrite
+                if (local != null) {
+                    if (auth.primaryDeviceId != EquipmentDeviceIds.FITNESS_BIKE ||
+                        auth.allowVerifySecurity || auth.allowResistanceWrite || auth.allowIdleModeLockout ||
+                        auth.workoutModeWrite != null || local.level !in 1..15 ||
+                        !packet.contentEquals(EquipmentRequests.writeResistance(
+                            EquipmentDevice.FITNESS_BIKE, local.level, 22).encode())
+                    ) return TransmitDecision.Reject("local resistance permit requires one exact bike frame")
+                    return TransmitDecision.Allow
+                }
                 if (deviceId == EquipmentDeviceIds.MAIN && auth.primaryDeviceId != EquipmentDeviceIds.MAIN) {
                     return validateMainIdentityWhilePrimaryConfirmed(commandId, content)
                 }
