@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
 
 class LocalWorkoutActuationTest {
     private val bike = EquipmentDevice.FITNESS_BIKE
@@ -42,6 +43,18 @@ class LocalWorkoutActuationTest {
             assertFalse(permit(packet))
             LocalExchangeResult.ACCEPTED
         })
+
+    @Test
+    fun offlineAuthorityHasNoProductionOrStagingCaller() {
+        val root = File("src/main/kotlin")
+        assertTrue(root.isDirectory)
+        val callers = root.walkTopDown().filter { it.isFile && it.extension == "kt" &&
+            it.name != "LocalWorkoutActuation.kt" }.filter {
+            val source = it.readText()
+            source.contains("LocalWorkoutActuation") || source.contains("OfflineLocalResistanceTransport")
+        }.toList()
+        assertTrue(callers.isEmpty(), callers.joinToString())
+    }
 
     @Test
     fun productionAndRealStagingAreInert() {
