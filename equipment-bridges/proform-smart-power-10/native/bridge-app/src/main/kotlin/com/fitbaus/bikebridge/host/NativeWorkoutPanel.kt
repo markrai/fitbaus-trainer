@@ -206,8 +206,9 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val sessionStatus = session?.status
         val controller = runtime?.controllerWorkoutView()
         val pauseNotice = WorkoutPausePresentation.notice(
-            sessionStatus, runtime?.isControllerPaused(session?.id) == true,
-            controller == null || controller.canResumeRecording,
+            sessionStatus, runtime?.isControllerPaused(session?.id) == true &&
+                (controller == null || controller.canResumeRecording),
+            controller == null || controller.canResumeWorkout,
         )
         val pausedColor = Color.rgb(255, 199, 87)
         val timerColor = if (pauseNotice == null) Color.WHITE else pausedColor
@@ -281,7 +282,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             else -> "Workout ended · save pending"
         })
         val controllerText = controller?.takeIf { it.busy || it.mode == null ||
-            (live && !it.owned) || (!live && !it.canStart) }?.detail.orEmpty()
+            (live && !it.owned && !it.canStart) || (!live && !it.canStart) }?.detail.orEmpty()
         setText(controllerStatus, controllerText)
         controllerStatus.visibility = if (controllerText.isEmpty()) View.GONE else View.VISIBLE
         val canEndBike = controller?.canEnd == true && (!live || !controller.owned)
@@ -294,13 +295,13 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             !live -> if (busy) "Starting…" else "Start"
             sessionStatus == WorkoutStatus.RUNNING -> "Pause"
             runtime?.isControllerPaused(session?.id) == true -> "Keep paused"
-            sessionStatus == WorkoutStatus.PAUSED || sessionStatus == WorkoutStatus.INTERRUPTED -> "Resume"
+            sessionStatus == WorkoutStatus.PAUSED || sessionStatus == WorkoutStatus.INTERRUPTED -> if (busy) "Resuming…" else "Resume"
             else -> "Retry save"
         })
         primary.isEnabled = !busy && (ready || view?.storageError == true) && when {
             controller == null || view?.storageError == true -> true
             !live -> controller.canStart
-            sessionStatus in setOf(WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED) -> controller.canResumeRecording
+            sessionStatus in setOf(WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED) -> controller.canResumeWorkout
             else -> true
         }
         setText(secondary, "Finish")
