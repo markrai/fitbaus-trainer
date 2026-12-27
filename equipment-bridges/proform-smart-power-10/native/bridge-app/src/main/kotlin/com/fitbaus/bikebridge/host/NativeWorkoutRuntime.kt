@@ -245,7 +245,7 @@ internal class NativeWorkoutRuntime(
             WorkoutResult.REJECTED else this.earlyCooldown(id)
     }
 
-    fun pause(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) {
+    fun pause(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult, preservePause = true) {
         val current = view().session
         if (current?.id == id && current.status == WorkoutStatus.PAUSED && recordingPolicy.isAutomaticPause(id)) {
             recordingPolicy.clear()
@@ -256,7 +256,7 @@ internal class NativeWorkoutRuntime(
         }
     }
 
-    fun resume(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) {
+    fun resume(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult, preservePause = true) {
         val controller = controllerWorkout
         if (controller == null) this.resume(id)
         else recordingPolicy.resume(this, id, controller.view(), controller::start,
@@ -301,7 +301,7 @@ internal class NativeWorkoutRuntime(
     }
 
     private fun submit(onResult: (WorkoutResult) -> Unit = {}, preserveAutomatic: Boolean = false,
-        action: WorkoutCoordinator.() -> WorkoutResult) {
+        preservePause: Boolean = false, action: WorkoutCoordinator.() -> WorkoutResult) {
         if (closed) {
             onResult(WorkoutResult.STORAGE_FAILED)
             return
@@ -309,6 +309,7 @@ internal class NativeWorkoutRuntime(
         if (stagingControl != null) {
             stagingMutations.incrementAndGet()
             if (preserveAutomatic) stagingControl.phaseChange()
+            else if (!preservePause) cancelStagingTest()
         }
         worker.execute {
             try {
