@@ -50,6 +50,10 @@ Planned patch release: Full 2.6.1 (`versionCode 20601`).
 
 ### Fixed
 
+- **Native workout dashboard.** Treat disabled remote resistance actuation as
+  normal rather than a diagnostic fault. Highlight paused recording and
+  distinguish automatic bike pause from a pause that requires explicit Resume.
+
 - **Fullscreen reading entry.** Always select narration when entering or
   re-entering fullscreen. Preserve the selected summary or concepts mode
   across section changes and seeks within the same fullscreen session.

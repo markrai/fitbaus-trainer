@@ -189,6 +189,16 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val ready = view?.ready == true
         val live = session != null && !session.terminal
         val sessionStatus = session?.status
+        val controller = runtime?.controllerWorkoutView()
+        val pauseNotice = WorkoutPausePresentation.notice(
+            sessionStatus, runtime?.isControllerPaused(session?.id) == true,
+            controller == null || controller.canResumeRecording,
+        )
+        val pausedColor = Color.rgb(255, 199, 87)
+        val timerColor = if (pauseNotice == null) Color.WHITE else pausedColor
+        if (timer.currentTextColor != timerColor) timer.setTextColor(timerColor)
+        val statusColor = if (pauseNotice == null) Color.LTGRAY else pausedColor
+        if (status.currentTextColor != statusColor) status.setTextColor(statusColor)
         val now = SystemClock.elapsedRealtime()
         val active = if (ready) session?.activeAt(now) ?: 0L else session?.activeMs ?: 0L
         val selected = runtime?.plans()?.firstOrNull { it.id == selectedPlanId }
@@ -253,15 +263,10 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                 null -> "Ride at your own pace"
             }
             session.status == WorkoutStatus.RUNNING -> "Recording · manual resistance"
-            session.status == WorkoutStatus.PAUSED -> when {
-                runtime?.isControllerPaused(session.id) == true -> "Bike paused · pedal to resume recording"
-                runtime?.controllerWorkoutView() != null -> "Recording paused · bike session may remain active"
-                else -> "Paused"
-            }
+            session.status == WorkoutStatus.PAUSED -> requireNotNull(pauseNotice)
             session.status == WorkoutStatus.INTERRUPTED -> "Interrupted · saved time only"
             else -> "Workout ended · save pending"
         })
-        val controller = runtime?.controllerWorkoutView()
         val controllerText = controller?.let {
             "Bike: ${it.mode ?: "UNKNOWN"} · ${it.detail}. Lower resistance and stop pedaling before dismounting."
         } ?: ""
