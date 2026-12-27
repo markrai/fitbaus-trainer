@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 package com.fitbaus.bikebridge.host
 
 import com.fitbaus.bikebridge.host.policy.SessionTransmitAuthorization
@@ -106,7 +108,7 @@ internal class LocalWorkoutActuation(
 
     @Synchronized
     fun arm(evidence: LocalActuationEvidence, now: Long): Boolean {
-        if (!enabled || exchanging || pending != null) return false
+        if (!enabled || exchanging || pending != null || state.status == LocalActuationStatus.ARMED) return false
         if (!evidence.ready(now) || evidence.scope.usbGeneration == securityBlockedGeneration) {
             unavailable("Fresh qualified manual baseline required")
             return false
@@ -135,7 +137,7 @@ internal class LocalWorkoutActuation(
     fun request(target: Int, kind: LocalTargetKind, evidence: LocalActuationEvidence, now: Long): LocalActuationTicket? {
         val baseline = armed ?: return null
         if (!enabled || exchanging || pending != null || state.status != LocalActuationStatus.ARMED) return null
-        if (!consistent(baseline, evidence, now)) {
+        if (!baseline.ready(now) || !consistent(baseline, evidence, now)) {
             unavailable("Authority or observed load changed")
             return null
         }
@@ -199,12 +201,13 @@ internal class LocalWorkoutActuation(
             }
         } else if (state.status in setOf(LocalActuationStatus.ARMED, LocalActuationStatus.QUEUED)) {
             val baseline = armed
-            if (baseline == null || !consistent(baseline, evidence, now) ||
+            if (baseline == null || !baseline.ready(now) || !consistent(baseline, evidence, now) ||
                 (ticket != null && !dispatchReady(ticket, evidence, now))) {
                 unavailable("Authority or observed load changed")
             }
         } else if (state.status == LocalActuationStatus.TRANSMITTING && ticket != null &&
-            (!evidence.ready(now) || evidence.scope != ticket.evidence.scope)) {
+            (!evidence.ready(now) || evidence.scope != ticket.evidence.scope ||
+                evidence.requestedLevel?.value !in setOf(ticket.target, lastSend?.before?.value))) {
             unavailable("Authority lost during exchange", ticket.target, LocalExchangeResult.UNCERTAIN)
         }
         return state
@@ -240,7 +243,14 @@ internal class LocalWorkoutActuation(
         if (sent && result == LocalExchangeResult.SECURITY_BLOCKED) {
             securityBlockedGeneration = ticket.evidence.scope.usbGeneration
         }
-        if (pending !== ticket) return state
+        if (pending !== ticket) {
+            if (sent) {
+                state = LocalActuationView(LocalActuationStatus.UNAVAILABLE,
+                    "Released during exchange; reconcile independently before re-arm",
+                    ticket.target, if (result == LocalExchangeResult.NOT_SENT) LocalExchangeResult.UNCERTAIN else result)
+            }
+            return state
+        }
         if (sent && result == LocalExchangeResult.ACCEPTED && state.status == LocalActuationStatus.TRANSMITTING) {
             state = LocalActuationView(LocalActuationStatus.AWAITING_READBACK,
                 "Accepted; independent requested-level readback required", ticket.target, result)
