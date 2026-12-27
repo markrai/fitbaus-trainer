@@ -39,6 +39,7 @@ internal class StagingWorkoutControl(
     private val context: () -> StagingWorkoutContext?,
     private val clock: () -> Long,
     private val authority: LocalWorkoutActuation = LocalWorkoutActuation(LocalActuationEnvironment.STAGING_QUALIFICATION),
+    private val suspended: () -> Boolean = { false },
 ) {
     private data class UsbEvidence(
         val generation: Long,
@@ -69,7 +70,7 @@ internal class StagingWorkoutControl(
 
     fun automaticReason(): String? = automaticStopReason
 
-    fun canEnableAutomatic(): Boolean = !automaticEnabled() && queued.get() == null &&
+    fun canEnableAutomatic(): Boolean = !suspended() && !automaticEnabled() && queued.get() == null &&
         view().status in setOf(LocalActuationStatus.MANUAL, LocalActuationStatus.CONFIRMED, LocalActuationStatus.UNAVAILABLE) &&
         evidence()?.ready(clock()) == true
 
@@ -111,6 +112,7 @@ internal class StagingWorkoutControl(
     }
 
     private fun evidence(): LocalActuationEvidence? {
+        if (suspended()) return null
         val bike = usb.get() ?: return null
         val workout = try { context() } catch (_: Exception) { null } ?: return null
         val controller = workout.controller
@@ -195,6 +197,12 @@ internal class StagingWorkoutControl(
         }
     }
 
+    @Synchronized
+    fun phaseChange() {
+        if (automatic == null || queued.get() != null ||
+            view().status !in setOf(LocalActuationStatus.MANUAL, LocalActuationStatus.CONFIRMED)) cancel()
+    }
+
     private fun sameRide(a: LocalActuationScope, b: LocalActuationScope): Boolean =
         a.sessionId == b.sessionId && a.usbGeneration == b.usbGeneration &&
             a.ownershipGeneration == b.ownershipGeneration && a.strapGeneration == b.strapGeneration
@@ -240,11 +248,12 @@ internal class StagingWorkoutControl(
         beforeExchange: () -> Unit,
         afterExchange: () -> Unit,
     ): LocalExchangeResult? {
-        if (!onUsbWorker()) return null
+        if (!onUsbWorker() || suspended()) return null
         fun current(): LocalActuationEvidence? =
-            if (valid()) evidence()?.takeIf { it.scope.usbGeneration == generation } else null
+            if (valid() && !suspended()) evidence()?.takeIf { it.scope.usbGeneration == generation } else null
         val observation = current()
         if (observation == null) {
+            if (suspended()) return null
             cancel("Automatic resistance stopped; workout or bike not ready")
             return null
         }
