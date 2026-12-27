@@ -8,13 +8,13 @@ import com.fitbaus.bikebridge.protocol.WorkoutMode
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
-internal object StagingLocalResistancePolicy {
+internal object NativeLocalResistancePolicy {
     fun enabled(
         production: Boolean = BuildConfig.PRODUCTION_IDENTITY,
         lifecycle: Boolean = BuildConfig.WORKOUT_LIFECYCLE_QUALIFICATION,
         unlock: String = BuildConfig.UNLOCK_QUALIFICATION,
         local: Boolean = BuildConfig.LOCAL_RESISTANCE_QUALIFICATION,
-    ): Boolean = !production && lifecycle && unlock == "auth" && local
+    ): Boolean = production || (lifecycle && unlock == "auth" && local)
 }
 
 internal data class StagingWorkoutContext(
