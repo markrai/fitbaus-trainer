@@ -429,7 +429,7 @@ without using it.
 | NW.6 | Persistent workout HUD across Books/YouTube/compatible games | one session/clock, no lost history, media and game lifecycle regressions, resource limits on API 22 |
 | NW.7 | Profile, workout response, selected passive fitness and machine-model learning | each algorithm separately qualified; durable derived evidence; no new live scientific authority |
 | NW.8 | Formal VO2 protocol and estimator/calibration | protocol pair/version parity, safety and evidence admission/promotion separately physically qualified; no fabricated calibration |
-| NW.9 | Offline history export/import and optional interoperability | versioned validation, stable athlete/session identity, deduplication, no implicit control or sync dependency |
+| NW.9 | [Offline history portability and full-screen History](NATIVE-WORKOUTS-HISTORY.md) | versioned validation, stable athlete/session identity, deduplication, no implicit control or sync dependency |
 
 Keep each phase to small independently reviewed PRs. NW.1 is intentionally
 foundation-only; first user-facing complete workout is NW.3. Defer
