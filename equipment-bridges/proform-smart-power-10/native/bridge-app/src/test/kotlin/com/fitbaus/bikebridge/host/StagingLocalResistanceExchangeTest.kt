@@ -211,6 +211,54 @@ class StagingLocalResistanceExchangeTest {
     }
 
     @Test
+    fun offlineAuthorityComposesWithExactTransportAndIndependentReadback() {
+        val raw = FakeBoundary()
+        val adapter = StagingLocalResistanceExchange(ValidatedProbeTransport(raw), { true })
+        val scope = LocalActuationScope("ride", "warmup", 0, 1, 1, "strap")
+        val authority = LocalWorkoutActuation(LocalActuationEnvironment.OFFLINE_FIXTURE)
+        val now = 10_000L
+        fun evidence(level: Int, at: Long) = LocalActuationEvidence(
+            scope, true, true, true, WorkoutMode.RUNNING, false, true, 83, 22,
+            raw.transmitAllowlist().state(),
+            LocalActuationReading(level, "r-$at", at),
+            LocalActuationReading(65, "c-$at", at),
+            LocalActuationReading(120, "h-$at", at),
+        )
+        assertTrue(authority.arm(evidence(0, now), now))
+        val ticket = requireNotNull(authority.request(3, LocalTargetKind.BASELINE, evidence(0, now), now))
+        val result = authority.dispatch(ticket, { evidence(0, now) }, { now },
+            OfflineLocalResistanceTransport { packet, permit -> adapter.exchange(ticket.target, packet, permit) })
+        assertEquals(LocalActuationStatus.AWAITING_READBACK, result.status)
+        assertEquals(1, raw.out)
+        assertEquals(LocalActuationStatus.AWAITING_READBACK, authority.observe(evidence(0, now), now).status)
+        assertEquals(LocalActuationStatus.CONFIRMED, authority.observe(evidence(3, now + 200), now + 200).status)
+    }
+
+    @Test
+    fun phaseChangeAtFinalBoundaryCancelsAuthorityAndUsbOut() {
+        val raw = FakeBoundary()
+        val adapter = StagingLocalResistanceExchange(ValidatedProbeTransport(raw), { true })
+        val scope = LocalActuationScope("ride", "warmup", 0, 1, 1, "strap")
+        val authority = LocalWorkoutActuation(LocalActuationEnvironment.OFFLINE_FIXTURE)
+        val now = 10_000L
+        var currentScope = scope
+        fun evidence() = LocalActuationEvidence(
+            currentScope, true, true, true, WorkoutMode.RUNNING, false, true, 83, 22,
+            raw.transmitAllowlist().state(),
+            LocalActuationReading(0, "r", now),
+            LocalActuationReading(65, "c", now),
+            LocalActuationReading(120, "h", now),
+        )
+        assertTrue(authority.arm(evidence(), now))
+        val ticket = requireNotNull(authority.request(3, LocalTargetKind.BASELINE, evidence(), now))
+        raw.beforeOut = { currentScope = scope.copy(phaseId = "work", phaseStartMs = 1) }
+        val result = authority.dispatch(ticket, ::evidence, { now },
+            OfflineLocalResistanceTransport { packet, permit -> adapter.exchange(ticket.target, packet, permit) })
+        assertEquals(LocalActuationStatus.UNAVAILABLE, result.status)
+        assertEquals(0, raw.out)
+    }
+
+    @Test
     fun forgedAcceptanceWithoutFinalPermitIsUncertain() {
         val allowlist = confirmed()
         val raw = object : ProbeTransport {
