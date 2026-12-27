@@ -7,7 +7,7 @@ import com.fitbaus.bikebridge.protocol.EquipmentDevice
 import com.fitbaus.bikebridge.protocol.EquipmentRequests
 import com.fitbaus.bikebridge.protocol.WorkoutMode
 
-internal enum class LocalActuationEnvironment { PRODUCTION, STAGING, OFFLINE_FIXTURE }
+internal enum class LocalActuationEnvironment { PRODUCTION, STAGING, OFFLINE_FIXTURE, STAGING_QUALIFICATION }
 internal enum class LocalActuationStatus {
     DISABLED, MANUAL, ARMED, QUEUED, TRANSMITTING, AWAITING_READBACK, CONFIRMED, UNAVAILABLE
 }
@@ -86,10 +86,11 @@ internal fun interface OfflineLocalResistanceTransport {
 internal class LocalWorkoutActuation(
     environment: LocalActuationEnvironment = LocalActuationEnvironment.PRODUCTION,
 ) {
-    private val enabled = environment == LocalActuationEnvironment.OFFLINE_FIXTURE
+    private val enabled = environment == LocalActuationEnvironment.OFFLINE_FIXTURE ||
+        (environment == LocalActuationEnvironment.STAGING_QUALIFICATION && StagingLocalResistancePolicy.enabled())
     private var state = LocalActuationView(
         if (enabled) LocalActuationStatus.MANUAL else LocalActuationStatus.DISABLED,
-        if (enabled) "Explicit arm required" else "Offline fixture only",
+        if (enabled) "Explicit arm required" else "Local qualification disabled",
     )
     private var armed: LocalActuationEvidence? = null
     private var pending: LocalActuationTicket? = null
