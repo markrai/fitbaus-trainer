@@ -38,8 +38,11 @@ internal class HistoricalChartView(context: Context, marks: List<HistoricalChart
         val top = dp(13f)
         val bottom = height - dp(26f)
         if (right <= left || bottom <= top) return
-        val min = if (bars) 0.0 else minOf(0.0, data.minOf { it.value })
-        val maximum = max(min + 1, data.maxOf { it.value + if (bars) it.secondary else 0.0 })
+        val low = data.minOf { it.value }
+        val high = data.maxOf { it.value + if (bars) it.secondary else 0.0 }
+        val padding = max(2.0, (high - low) * 0.1)
+        val min = if (bars) 0.0 else low - padding
+        val maximum = if (bars) max(1.0, high) else high + padding
         val first = data.first().date.toEpochDay()
         val last = data.last().date.toEpochDay()
         val span = max(1L, last - first)
