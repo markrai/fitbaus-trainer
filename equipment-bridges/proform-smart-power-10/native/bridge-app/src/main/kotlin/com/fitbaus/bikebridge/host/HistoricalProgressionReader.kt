@@ -124,11 +124,13 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                     val key = "${reading.targetSecond / 60} min · $source · $kind · $timing"
                     recovery.getOrPut(key) { mutableListOf() }.add(HistoricalPoint(volume.date, reading.drop))
                 }
-                if (machine == null || owner == null || timingCaution) {
+                val uninterrupted = (ride.paused == null || ride.paused == 0L) && end - start - ride.active <= 5000
+                if (machine == null || owner == null || !uninterrupted) {
                     reject("Matched workload lacks original owner, comparable machine selection or uninterrupted timing")
                     continue
                 }
-                val observations = HistoricalProgressionPolicy.windows(volume.date, machine, duration, hr, load)
+                val context = if (ride.paused == null) "$machine · pause metadata absent" else machine
+                val observations = HistoricalProgressionPolicy.windows(volume.date, context, duration, hr, load)
                 if (observations.isEmpty()) reject("No settled paired HR and reported workload window")
                 windows.addAll(observations)
             } catch (_: HistoryFormatException) {
