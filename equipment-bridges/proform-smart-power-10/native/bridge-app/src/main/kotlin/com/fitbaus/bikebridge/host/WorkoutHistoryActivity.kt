@@ -25,6 +25,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import com.fitbaus.workout.WorkoutMetric
+import com.fitbaus.workout.WorkoutResult
 import java.util.concurrent.Executors
 
 class WorkoutHistoryActivity : Activity() {
@@ -38,6 +39,7 @@ class WorkoutHistoryActivity : Activity() {
     private lateinit var importMessage: TextView
     private var lastImportStatus: HistoryImportStatus? = null
     private var preparingImport = false
+    private var deleting = false
     private var resumed = false
     private val importPoll = object : Runnable {
         override fun run() {
@@ -125,7 +127,7 @@ class WorkoutHistoryActivity : Activity() {
         val previous = lastImportStatus
         lastImportStatus = status
         importButton.isEnabled = runtime?.view()?.ready == true && !status.running &&
-            !preparingImport && !showingDetail && !showingJson
+            !preparingImport && !deleting && !showingDetail && !showingJson
         importMessage.visibility = if (status.message.isEmpty()) View.GONE else View.VISIBLE
         importMessage.text = status.message + if (status.running && status.total > 0)
             "  ·  ${status.processed} / ${status.total} records" else ""
@@ -150,7 +152,7 @@ class WorkoutHistoryActivity : Activity() {
 
     private fun prepareImport() {
         val target = runtime() ?: return
-        if (preparingImport || target.historyImportStatus().running || showingDetail) return
+        if (preparingImport || deleting || target.historyImportStatus().running || showingDetail) return
         if (target.view().session?.terminal == false) {
             AlertDialog.Builder(this).setMessage("Finish or discard the current workout before importing.")
                 .setPositiveButton("OK", null).show()
@@ -193,6 +195,7 @@ class WorkoutHistoryActivity : Activity() {
     }
 
     private fun goBack() {
+        if (deleting) return
         generation++
         when {
             showingJson -> {
@@ -221,7 +224,7 @@ class WorkoutHistoryActivity : Activity() {
         }
     }
 
-    private fun loadPage(pageOffset: Int) {
+    private fun loadPage(pageOffset: Int, afterDeletion: Boolean = false) {
         if (runtime()?.historyImportStatus()?.running == true) {
             refreshImport()
             return
@@ -233,6 +236,10 @@ class WorkoutHistoryActivity : Activity() {
         body.addView(label("Loading workouts…", 16f, Color.LTGRAY))
         query({ it.list(pageOffset, PAGE_SIZE + 1) }) { result ->
             result.onSuccess {
+                if (afterDeletion && it.isEmpty() && pageOffset > 0) {
+                    loadPage((pageOffset - PAGE_SIZE).coerceAtLeast(0), afterDeletion = true)
+                    return@onSuccess
+                }
                 offset = pageOffset
                 hasMore = it.size > PAGE_SIZE
                 rows = it.take(PAGE_SIZE)
@@ -280,28 +287,96 @@ class WorkoutHistoryActivity : Activity() {
         override fun getItemId(position: Int): Long = position.toLong()
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val card = convertView as? LinearLayout ?: LinearLayout(this@WorkoutHistoryActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(14), dp(10), dp(14), dp(10))
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(10), dp(6), dp(10))
                 background = GradientDrawable().apply {
                     setColor(Color.rgb(31, 31, 31))
                     cornerRadius = dp(6).toFloat()
                 }
-                addView(label("", 18f, Color.WHITE, true))
-                addView(label("", 14f, Color.LTGRAY))
-                addView(label("", 13f, Color.LTGRAY))
+                val details = LinearLayout(this@WorkoutHistoryActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(label("", 18f, Color.WHITE, true))
+                    addView(label("", 14f, Color.LTGRAY))
+                    addView(label("", 13f, Color.LTGRAY))
+                }
+                addView(details, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(TextView(this@WorkoutHistoryActivity).apply {
+                    text = "×"
+                    textSize = 24f
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.rgb(140, 140, 140))
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    val attributes = context.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
+                    try {
+                        background = attributes.getDrawable(0)
+                    } finally {
+                        attributes.recycle()
+                    }
+                }, LinearLayout.LayoutParams(dp(48), dp(48)))
             }
             val item = getItem(position)
             val row = item.listing
+            val details = card.getChildAt(0) as LinearLayout
             val time = if (row.activeMs != null) HistoryPresentation.duration(row.activeMs) + " active"
                 else row.durationMinutes?.let { HistoryPresentation.number(it) + " min reported" } ?: "Unknown duration"
-            (card.getChildAt(0) as TextView).text = (row.title ?: "Workout") + "    ·    " + time
-            (card.getChildAt(1) as TextView).text = HistoryPresentation.date(row.startedMs) +
+            (details.getChildAt(0) as TextView).text = (row.title ?: "Workout") + "    ·    " + time
+            (details.getChildAt(1) as TextView).text = HistoryPresentation.date(row.startedMs) +
                 "    ·    " + if (row.key.origin == HistoryOrigin.IMPORTED) "Imported" else "Bike"
-            (card.getChildAt(2) as TextView).apply {
+            (details.getChildAt(2) as TextView).apply {
                 text = item.subtitle
                 visibility = if (item.subtitle.isEmpty()) View.GONE else View.VISIBLE
             }
+            (card.getChildAt(1) as TextView).apply {
+                contentDescription = "Delete ${row.title ?: "workout"} · ${HistoryPresentation.date(row.startedMs)}"
+                setOnClickListener { confirmDelete(row) }
+            }
             return card
+        }
+    }
+
+    private fun confirmDelete(entry: UnifiedHistoryListing) {
+        val target = runtime() ?: return
+        if (deleting || target.historyImportStatus().running) return
+        if (target.view().session?.terminal == false) {
+            AlertDialog.Builder(this).setMessage("Finish or discard the current workout before deleting history.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        val source = if (entry.key.origin == HistoryOrigin.IMPORTED) "Imported" else "Bike"
+        AlertDialog.Builder(this)
+            .setTitle("Delete workout?")
+            .setMessage((entry.title ?: "Workout") + "\n" + HistoryPresentation.date(entry.startedMs) +
+                " · $source\n\nPermanently delete this workout and its recorded samples from the bike? " +
+                "This cannot be undone here.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Delete") { _, _ -> deleteWorkout(entry.key) }
+            .show()
+    }
+
+    private fun deleteWorkout(key: HistoryKey) {
+        val target = runtime() ?: return
+        if (deleting) return
+        deleting = true
+        val page = offset
+        val token = ++generation
+        body.removeAllViews()
+        body.addView(label("Deleting workout…", 16f, Color.LTGRAY))
+        refreshImport()
+        target.deleteHistory(key) { result ->
+            main.post {
+                deleting = false
+                if (isFinishing || isDestroyed || generation != token) return@post
+                refreshImport()
+                loadPage(page, afterDeletion = true)
+                if (result != WorkoutResult.APPLIED && result != WorkoutResult.NO_OP) {
+                    val message = if (result == WorkoutResult.REJECTED)
+                        "Finish the current workout or wait for the import to finish before deleting."
+                    else "Unable to delete workout. Check workout storage."
+                    AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK", null).show()
+                }
+            }
         }
     }
 
