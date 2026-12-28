@@ -1,0 +1,12 @@
+name	protocol	age	mass	watts	hr	source	status	estimate	fit	reason
+linear	2	40	80	100,125,150	120,130,140	measured_watts	estimated	40.75	high	-
+adaptive	3	40	80	100,125,150	120,130,140	measured_watts	estimated	40.75	high	-
+verified-cadence	2	40	80	100,125,150	120,130,140	calibrated_at_verified_cadence	estimated	40.75	high	-
+too-few	2	40	80	100,125	120,130	measured_watts	insufficient_evidence	-	-	too_few_accepted_stages
+prescribed	2	40	80	100,125,150	120,130,140	prescribed_only	insufficient_evidence	-	-	too_few_eligible_stages
+above-ceiling	3	40	80	100,125,150	120,140,153	measured_watts	insufficient_evidence	-	-	hr_above_submax_ceiling
+reverse-workload	2	40	80	100,150,125	120,130,140	measured_watts	insufficient_evidence	-	-	invalid_workload_progression
+reverse-hr	2	40	80	100,125,150	120,140,130	measured_watts	insufficient_evidence	-	-	invalid_hr_progression
+bad-profile	2	40	10	100,125,150	120,130,140	measured_watts	insufficient_evidence	-	-	invalid_profile_weight
+wrong-version	1	40	80	100,125,150	120,130,140	measured_watts	insufficient_evidence	-	-	unsupported_protocol_version
+extrapolation	2	40	80	100,125,150	120,121,122	measured_watts	insufficient_evidence	-	-	invalid_extrapolation
