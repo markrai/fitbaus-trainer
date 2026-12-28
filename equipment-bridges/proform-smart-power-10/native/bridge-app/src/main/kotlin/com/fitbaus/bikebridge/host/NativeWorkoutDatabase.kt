@@ -21,7 +21,7 @@ import com.fitbaus.workout.WorkoutSummary
 import java.util.UUID
 
 internal class NativeWorkoutDatabase(context: Context, databaseName: String = "fitbaus-workouts.db") :
-    SQLiteOpenHelper(context.applicationContext, databaseName, null, 4), WorkoutRepository {
+    SQLiteOpenHelper(context.applicationContext, databaseName, null, 5), WorkoutRepository {
     private val filesDir = context.applicationContext.filesDir
     private val evidence = WorkoutEvidenceBuffer()
 
@@ -43,10 +43,28 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         createEvidence(db)
         addStructuredColumns(db)
         createImportedHistory(db)
+        createHistoryPreviews(db)
     }
 
     private fun createImportedHistory(db: SQLiteDatabase) {
         ImportedHistorySchema.statements.forEach { db.execSQL(it) }
+    }
+
+    private fun createHistoryPreviews(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE imported_workout_preview (session_id TEXT PRIMARY KEY NOT NULL " +
+            "REFERENCES imported_workout(session_id), subtitle TEXT NOT NULL)")
+    }
+
+    private fun backfillHistoryPreviews(db: SQLiteDatabase) {
+        db.rawQuery("SELECT session_id, original_row_json FROM imported_workout ORDER BY session_id", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val summary = HistoryJson.parse(cursor.getBlob(1)).historyObject()["summary"].historyObject()
+                db.insertOrThrow("imported_workout_preview", null, ContentValues().apply {
+                    put("session_id", cursor.getString(0))
+                    put("subtitle", HistoryPresentation.importedSummarySubtitle(summary))
+                })
+            }
+        }
     }
 
     private fun addStructuredColumns(db: SQLiteDatabase) {
@@ -63,10 +81,12 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..3 && newVersion == 4) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
+        check(oldVersion in 1..4 && newVersion == 5) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
         if (oldVersion < 2) createEvidence(db)
         if (oldVersion < 3) addStructuredColumns(db)
-        createImportedHistory(db)
+        if (oldVersion < 4) createImportedHistory(db)
+        createHistoryPreviews(db)
+        backfillHistoryPreviews(db)
     }
 
     fun clearPending() = evidence.clear()
