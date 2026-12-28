@@ -25,11 +25,16 @@ import com.fitbaus.workout.WorkoutSummary
 import java.util.UUID
 
 internal class NativeWorkoutDatabase(context: Context, databaseName: String = "fitbaus-workouts.db") :
-    SQLiteOpenHelper(context.applicationContext, databaseName, null, 9), WorkoutRepository {
+    SQLiteOpenHelper(context.applicationContext, databaseName, null, 10), WorkoutRepository {
     private val filesDir = context.applicationContext.filesDir
     private val evidence = WorkoutEvidenceBuffer()
 
     override fun onConfigure(db: SQLiteDatabase) {
+        db.setForeignKeyConstraintsEnabled(db.version >= 10)
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
         db.setForeignKeyConstraintsEnabled(true)
     }
 
@@ -52,6 +57,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         addEvidenceProvenance(db)
         createSameBikeEpoch(db)
         createHistoryClaims(db)
+        expandAthleteIdentity(db)
     }
 
     private fun createImportedHistory(db: SQLiteDatabase) {
@@ -89,7 +95,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..8 && newVersion == 9) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
+        check(oldVersion in 1..9 && newVersion == 10) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
         if (oldVersion < 2) createEvidence(db)
         if (oldVersion < 3) addStructuredColumns(db)
         if (oldVersion < 4) createImportedHistory(db)
@@ -100,7 +106,8 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         if (oldVersion < 6) createAthleteProfile(db)
         if (oldVersion < 7) addEvidenceProvenance(db)
         if (oldVersion < 8) createSameBikeEpoch(db)
-        createHistoryClaims(db)
+        if (oldVersion < 9) createHistoryClaims(db)
+        expandAthleteIdentity(db)
     }
 
     private fun createAthleteProfile(db: SQLiteDatabase) {
@@ -135,7 +142,96 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
             "LEFT JOIN imported_workout_claim c ON c.session_id=w.session_id")
     }
 
-    fun claimUnassignedHistory(expectedCount: Int): Int {
+    private fun expandAthleteIdentity(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE athlete_identity_new (slot INTEGER PRIMARY KEY CHECK(slot>=1), athlete_id TEXT NOT NULL UNIQUE)")
+        db.execSQL("INSERT INTO athlete_identity_new(slot,athlete_id) SELECT slot,athlete_id FROM athlete_identity")
+        db.execSQL("DROP TABLE athlete_identity")
+        db.execSQL("ALTER TABLE athlete_identity_new RENAME TO athlete_identity")
+        db.execSQL("CREATE TABLE athlete_display_name (athlete_id TEXT PRIMARY KEY NOT NULL " +
+            "REFERENCES athlete_identity(athlete_id), display_name TEXT NOT NULL CHECK(length(display_name) BETWEEN 1 AND 40))")
+        check(db.rawQuery("PRAGMA foreign_key_check", null).use { !it.moveToFirst() }) { "Athlete migration broke a reference" }
+    }
+
+    private fun activeId(db: SQLiteDatabase): String? =
+        db.rawQuery("SELECT athlete_id FROM athlete_identity WHERE slot=1", null).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+
+    fun localAthletes(): List<LocalAthlete> {
+        athleteId()
+        return readAthletes(readableDatabase)
+    }
+
+    private fun readAthletes(db: SQLiteDatabase): List<LocalAthlete> =
+        db.rawQuery("SELECT a.athlete_id,COALESCE(n.display_name,'Athlete 1'),a.slot FROM athlete_identity a " +
+            "LEFT JOIN athlete_display_name n ON n.athlete_id=a.athlete_id ORDER BY a.slot", null).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(LocalAthlete(cursor.getString(0), cursor.getString(1), cursor.getInt(2) == 1))
+            }
+        }
+
+    fun changeAthlete(expectedId: String, change: LocalAthleteChange): LocalAthlete {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            check(readCurrent(db)?.terminal != false) { "Finish the current workout before changing athlete" }
+            check(activeId(db) == expectedId) { "Selected athlete changed; reopen Profile" }
+            val athletes = readAthletes(db)
+            val active = athletes.single { it.active }
+            fun name(value: String, except: String? = null): String {
+                val normalized = LocalAthleteName.validate(value)
+                require(athletes.none { it.id != except && it.name.equals(normalized, ignoreCase = true) }) {
+                    "That athlete name is already in use"
+                }
+                return normalized
+            }
+            fun writeName(id: String, value: String) {
+                check(db.insertWithOnConflict("athlete_display_name", null, ContentValues().apply {
+                    put("athlete_id", id)
+                    put("display_name", value)
+                }, SQLiteDatabase.CONFLICT_REPLACE) != -1L)
+            }
+            fun freeSlot(): Long = db.rawQuery("SELECT COALESCE(MAX(slot),0)+1 FROM athlete_identity", null).use {
+                check(it.moveToFirst())
+                it.getLong(0)
+            }
+            val target = when (change) {
+                is LocalAthleteChange.Rename -> {
+                    writeName(active.id, name(change.name, active.id))
+                    active.id
+                }
+                is LocalAthleteChange.Create -> {
+                    require(athletes.size < 32) { "Maximum 32 local athletes" }
+                    val display = name(change.name)
+                    val id = UUID.randomUUID().toString()
+                    db.insertOrThrow("athlete_identity", null, ContentValues().apply {
+                        put("slot", freeSlot())
+                        put("athlete_id", id)
+                    })
+                    writeName(id, display)
+                    id
+                }
+                is LocalAthleteChange.Select -> {
+                    require(athletes.any { it.id == change.id }) { "Unknown athlete" }
+                    change.id
+                }
+            }
+            if (target != active.id) {
+                check(db.update("athlete_identity", ContentValues().apply { put("slot", freeSlot()) },
+                    "athlete_id=? AND slot=1", arrayOf(active.id)) == 1)
+                check(db.update("athlete_identity", ContentValues().apply { put("slot", 1) },
+                    "athlete_id=?", arrayOf(target)) == 1)
+            }
+            val selected = readAthletes(db).single { it.active }
+            check(selected.id == target)
+            db.setTransactionSuccessful()
+            return selected
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun claimUnassignedHistory(expectedCount: Int, expectedAthleteId: String? = null): Int {
         require(expectedCount > 0)
         val db = writableDatabase
         db.beginTransaction()
@@ -145,6 +241,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
                 check(it.moveToFirst()) { "No current athlete" }
                 it.getString(0)
             }
+            check(expectedAthleteId == null || expectedAthleteId == owner) { "Selected athlete changed; confirm again" }
             val count = db.rawQuery("SELECT COUNT(*) FROM imported_workout_ownership WHERE native_athlete_id IS NULL", null).use {
                 check(it.moveToFirst())
                 it.getInt(0)
@@ -215,11 +312,12 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         return readProfile(db, id)
     }
 
-    fun saveAthleteProfile(values: AthleteDemographics): NativeAthleteProfile {
+    fun saveAthleteProfile(values: AthleteDemographics, expectedAthleteId: String? = null): NativeAthleteProfile {
         val id = athleteId()
         val db = writableDatabase
         db.beginTransaction()
         try {
+            check(activeId(db) == id && (expectedAthleteId == null || id == expectedAthleteId)) { "Selected athlete changed; reopen Profile" }
             val existing = readProfile(db, id)
             val now = System.currentTimeMillis().coerceAtLeast(1)
             val profile = existing?.edited(values, now)
@@ -437,6 +535,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
             if (replacing) {
                 check(expected == null || expected.terminal)
                 check(next.revision == 0L && next.status == WorkoutStatus.RUNNING)
+                check(activeId(db) == next.athleteId) { "Selected athlete changed before workout start" }
                 if (expected != null) {
                     check(db.update("workout_session", ContentValues().apply { putNull("slot") },
                         "id=? AND slot=1", arrayOf(expected.id)) == 1)
