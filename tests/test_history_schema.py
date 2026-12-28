@@ -28,7 +28,8 @@ HISTORY = re.findall(r'"""(.*?)"""\.trimIndent\(\)', IMPORTED, re.S)
 PREVIEWS = native_statements("private fun createHistoryPreviews(", "private fun backfillHistoryPreviews(")
 PROFILE = native_statements("private fun createAthleteProfile(", "private fun addEvidenceProvenance(")
 PROVENANCE = native_statements("private fun addEvidenceProvenance(", "private fun createSameBikeEpoch(")
-SAME_BIKE = native_statements("private fun createSameBikeEpoch(", "fun confirmSameBikeConfiguration(")
+SAME_BIKE = native_statements("private fun createSameBikeEpoch(", "private fun createHistoryClaims(")
+CLAIMS = native_statements("private fun createHistoryClaims(", "fun claimUnassignedHistory(")
 
 
 def execute(db, statements):
@@ -52,6 +53,8 @@ def initialize(db, version):
         execute(db, PROVENANCE)
     if version >= 8:
         execute(db, SAME_BIKE)
+    if version >= 9:
+        execute(db, CLAIMS)
 
 
 def upgrade(db, version):
@@ -67,7 +70,9 @@ def upgrade(db, version):
         execute(db, PROFILE)
     if version < 7:
         execute(db, PROVENANCE)
-    execute(db, SAME_BIKE)
+    if version < 8:
+        execute(db, SAME_BIKE)
+    execute(db, CLAIMS)
 
 
 def receipt(db, archive=ARCHIVE):
@@ -125,13 +130,14 @@ class HistorySchemaTest(unittest.TestCase):
         self.assertEqual(1, len(PROFILE))
         self.assertEqual(1, len(PROVENANCE))
         self.assertEqual(2, len(SAME_BIKE))
+        self.assertEqual(2, len(CLAIMS))
         self.assertIn('databaseName: String = "fitbaus-workouts.db"', NATIVE)
-        self.assertIn('databaseName, null, 8', NATIVE)
+        self.assertIn('databaseName, null, 9', NATIVE)
         create = NATIVE.split("override fun onCreate(", 1)[1].split("private fun createImportedHistory(", 1)[0]
         self.assertIn("createImportedHistory(db)", create)
         self.assertIn("ImportedHistorySchema.statements.forEach { db.execSQL(it) }", NATIVE)
         migration = NATIVE.split("override fun onUpgrade(", 1)[1].split("fun clearPending(", 1)[0]
-        self.assertIn("oldVersion in 1..7 && newVersion == 8", migration)
+        self.assertIn("oldVersion in 1..8 && newVersion == 9", migration)
         self.assertIn("if (oldVersion < 2) createEvidence(db)", migration)
         self.assertIn("if (oldVersion < 3) addStructuredColumns(db)", migration)
         self.assertIn("if (oldVersion < 4) createImportedHistory(db)", migration)
@@ -143,15 +149,17 @@ class HistorySchemaTest(unittest.TestCase):
         self.assertIn("if (oldVersion < 6) createAthleteProfile(db)", migration)
         self.assertIn("if (oldVersion < 7) addEvidenceProvenance(db)", migration)
         self.assertIn("createSameBikeEpoch(db)", create)
-        self.assertIn("createSameBikeEpoch(db)", migration)
+        self.assertIn("if (oldVersion < 8) createSameBikeEpoch(db)", migration)
+        self.assertIn("createHistoryClaims(db)", create)
+        self.assertIn("createHistoryClaims(db)", migration)
         self.assertNotIn("DROP TABLE", NATIVE + IMPORTED)
 
     def test_upgrade_preserves_all_native_rows_and_matches_fresh_schema(self):
         fresh = self.database()
-        initialize(fresh, 8)
+        initialize(fresh, 9)
         expected_schema = fresh.execute(
             "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall()
-        for version in (1, 2, 3, 4, 5, 6, 7):
+        for version in (1, 2, 3, 4, 5, 6, 7, 8):
             with self.subTest(version=version):
                 db = self.database()
                 initialize(db, version)
@@ -174,6 +182,64 @@ class HistorySchemaTest(unittest.TestCase):
                     "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall())
                 self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
                 self.assertEqual((0,), db.execute("SELECT COUNT(*) FROM imported_workout").fetchone())
+
+    def test_v9_claims_assign_only_unassigned_workouts_and_preserve_source_evidence(self):
+        db = self.database()
+        initialize(db, 8)
+        self.seed_native(db, 8)
+        receipt(db)
+        insert_workout(db, sid="unknown")
+        insert_workout(db, sid="unlinked", athlete="unlinked-phone")
+        insert_workout(db, sid="linked", athlete="phone-athlete")
+        db.execute("UPDATE imported_workout SET quality_flags=32 WHERE session_id='unknown'")
+        db.execute("INSERT INTO history_athlete_link VALUES (?,?,?,?)",
+                   ("com.markrai.fitbaus.trainer", "phone-athlete", "native-athlete", 1000))
+        db.execute("INSERT INTO imported_hr_sample VALUES (?,?,?,?,?,?,?)",
+                   ("unknown", 0, ARCHIVE, 120, 0, "b" * 64, b'{}'))
+        db.execute("INSERT INTO same_bike_epoch VALUES (1,'existing-epoch',1000)")
+        db.commit()
+        tables = ("imported_workout", "imported_hr_sample", "history_import_receipt",
+                  "history_athlete_link", "athlete_identity", "workout_session", "same_bike_epoch")
+        before = {table: db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in tables}
+        with db:
+            upgrade(db, 8)
+        self.assertEqual(0, db.execute("SELECT COUNT(*) FROM imported_workout_claim").fetchone()[0])
+        self.assertEqual([("linked", "native-athlete", 0), ("unknown", None, 0), ("unlinked", None, 0)],
+                         db.execute("SELECT * FROM imported_workout_ownership ORDER BY session_id").fetchall())
+        method = NATIVE.split("fun claimUnassignedHistory(", 1)[1].split("fun importedOwnershipLabel(", 1)[0]
+        self.assertIn("readCurrent(db)?.terminal != false", method)
+        self.assertIn("count == expectedCount", method)
+        self.assertIn("db.beginTransaction()", method)
+        self.assertIn("db.setTransactionSuccessful()", method)
+        self.assertIn("db.endTransaction()", method)
+        expression = re.search(r'db\.execSQL\(\s*((?:"(?:[^"\\]|\\.)*"\s*(?:\+\s*)?)+),', method).group(1)
+        sql = "".join(json.loads(token) for token in re.findall(r'"(?:[^"\\]|\\.)*"', expression))
+        with db:
+            db.execute(sql, ("native-athlete", 4000))
+            self.assertEqual(2, db.execute("SELECT changes()").fetchone()[0])
+            db.execute(sql, ("native-athlete", 5000))
+            self.assertEqual(0, db.execute("SELECT changes()").fetchone()[0])
+        self.assertEqual([("linked", "native-athlete", 0), ("unknown", "native-athlete", 1),
+                          ("unlinked", "native-athlete", 1)],
+                         db.execute("SELECT * FROM imported_workout_ownership ORDER BY session_id").fetchall())
+        self.assertEqual([("unknown", "native-athlete", 4000), ("unlinked", "native-athlete", 4000)],
+                         db.execute("SELECT * FROM imported_workout_claim ORDER BY session_id").fetchall())
+        for table, rows in before.items():
+            self.assertEqual(rows, db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall())
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO imported_workout_claim VALUES ('missing','native-athlete',5000)")
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO imported_workout_claim VALUES ('linked','unknown-athlete',5000)")
+        with db:
+            insert_workout(db, sid="later-import")
+        self.assertEqual((None, 0), db.execute(
+            "SELECT native_athlete_id,claimed FROM imported_workout_ownership WHERE session_id='later-import'").fetchone())
+        with db:
+            db.execute("DELETE FROM imported_hr_sample WHERE session_id='unknown'")
+            db.execute("DELETE FROM imported_workout WHERE session_id='unknown'")
+        self.assertEqual([("unlinked", "native-athlete", 4000)],
+                         db.execute("SELECT * FROM imported_workout_claim").fetchall())
+        self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
 
     def test_v8_configuration_epochs_do_not_retroactively_bind_history(self):
         db = self.database()
