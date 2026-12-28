@@ -36,6 +36,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val profile = Button(activity)
     private val switchAthlete = Button(activity)
     private val choose = Button(activity)
+    private val recommendationLine = label("", 13f, Color.rgb(180, 210, 255))
+    private val useRecommendation = Button(activity)
     private val cooldown = Button(activity)
     private val phase = label("", 16f, Color.rgb(250, 204, 21))
     private val nextPhase = label("", 13f, Color.LTGRAY)
@@ -65,6 +67,20 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         addView(nextPhase)
         addView(advisoryLine)
         addView(message)
+        addView(recommendationLine)
+        useRecommendation.text = "Use recommended workout"
+        useRecommendation.visibility = View.GONE
+        useRecommendation.setOnClickListener {
+            val target = runtime ?: return@setOnClickListener
+            val publication = target.recommendation() ?: return@setOnClickListener
+            val recommendation = publication.recommendation ?: return@setOnClickListener
+            if (!hostResumed || target.athleteScope() != publication.scope ||
+                selectedAthleteId != publication.scope.athleteId) return@setOnClickListener
+            runAction(target) { callback ->
+                target.choosePreferredWorkout(publication.scope.athleteId, recommendation.planId, callback, publication.scope)
+            }
+        }
+        addView(useRecommendation, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val row = LinearLayout(activity)
         row.orientation = HORIZONTAL
         for (button in listOf(choose, primary, secondary, cooldown, discard, history)) {
@@ -149,6 +165,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
 
     fun onHostResume() {
         hostResumed = true
+        runtime?.invalidateRecommendation()
     }
 
     fun onHostPause() {
@@ -330,6 +347,29 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         profile.isEnabled = ready && !busy && !importing
         switchAthlete.visibility = profile.visibility
         switchAthlete.isEnabled = profile.isEnabled
+        val showRecommendation = hostResumed && ready && !live && !importing && athlete != null &&
+            view?.storageError != true && runtime?.plans()?.isNotEmpty() == true
+        if (showRecommendation) runtime?.requestRecommendation()
+        val publication = if (showRecommendation) runtime?.recommendation() else null
+        val recommendation = publication?.recommendation
+        val recommendedPlan = recommendation?.let { value -> runtime?.plans()?.firstOrNull { it.id == value.planId } }
+        val recommendationText = when {
+            !showRecommendation -> ""
+            publication == null -> "Finding your next workout…"
+            publication.failed -> "Recommendation unavailable. Choose any workout."
+            recommendation == null || recommendedPlan == null -> "No recommendation available. Choose any workout."
+            else -> "Recommended: ${recommendedPlan.name} · ${recommendedPlan.totalSec / 60} min\n" +
+                recommendation.reason + "\n" +
+                "Last 7 days: ${recommendation.recentRides} rides · ${recommendation.recentMinutes} min" +
+                (if (recommendation.reportedMinutes > 0) " (${recommendation.reportedMinutes} legacy reported)" else "")
+        }
+        setText(recommendationLine, recommendationText)
+        recommendationLine.visibility = if (recommendationText.isEmpty()) View.GONE else View.VISIBLE
+        val alreadySelected = recommendedPlan != null && selectedPlanId == recommendedPlan.id
+        useRecommendation.visibility = if (recommendedPlan != null) View.VISIBLE else View.GONE
+        setText(useRecommendation, if (alreadySelected) "Recommended workout selected" else "Use recommended workout")
+        useRecommendation.isEnabled = showRecommendation && !busy && selectionDialog == null &&
+            recommendedPlan != null && !alreadySelected
     }
 
     private fun runAction(target: NativeWorkoutRuntime, action: ((WorkoutResult) -> Unit) -> Unit) {
