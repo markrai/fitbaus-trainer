@@ -76,7 +76,7 @@ internal class RecoveryCollector(
             WorkoutMetric.HR -> if (value in 30.0..250.0) (if (trace) traceHr else rawHr) else null
             WorkoutMetric.WATTS -> watts.takeIf { inferFreestyle && value in 0.0..5000.0 }
             WorkoutMetric.RESISTANCE -> resistance.takeIf { inferFreestyle && value in 0.0..255.0 }
-            WorkoutMetric.RPM -> null
+            WorkoutMetric.RPM, WorkoutMetric.ACTUAL_RESISTANCE -> null
         } ?: return
         if (!target.containsKey(second)) target[second] = value
     }
