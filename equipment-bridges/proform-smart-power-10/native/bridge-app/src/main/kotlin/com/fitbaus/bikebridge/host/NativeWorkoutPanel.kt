@@ -360,12 +360,13 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val publication = if (showRecommendation) runtime?.recommendation() else null
         val recommendation = publication?.recommendation
         val recommendedPlan = recommendation?.let { value -> runtime?.plans()?.firstOrNull { it.id == value.planId } }
+        val recommendedDuration = recommendedPlan?.let { runtime?.adaptivePreview(it.id)?.plan?.totalSec ?: it.totalSec }
         val recommendationText = when {
             !showRecommendation -> ""
             publication == null -> "Finding your next workout…"
             publication.failed -> "Recommendation unavailable. Choose any workout."
             recommendation == null || recommendedPlan == null -> "No recommendation available. Choose any workout."
-            else -> "Recommended: ${recommendedPlan.name} · ${recommendedPlan.totalSec / 60} min\n" +
+            else -> "Recommended: ${recommendedPlan.name} · ${requireNotNull(recommendedDuration) / 60} min\n" +
                 recommendation.reason + "\n" +
                 "Last 7 days: ${recommendation.recentRides} rides · ${recommendation.recentMinutes} min" +
                 (if (recommendation.reportedMinutes > 0) " (${recommendation.reportedMinutes} legacy reported)" else "")
