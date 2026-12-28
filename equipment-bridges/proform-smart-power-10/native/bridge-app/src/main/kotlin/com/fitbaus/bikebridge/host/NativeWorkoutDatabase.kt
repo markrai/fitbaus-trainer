@@ -157,6 +157,13 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
             if (it.moveToFirst()) it.getString(0) else null
         }
 
+    fun <T> readForAthlete(expectedId: String, read: () -> T): T {
+        check(activeId(readableDatabase) == expectedId) { "Selected athlete changed; reopen screen" }
+        val result = read()
+        check(activeId(readableDatabase) == expectedId) { "Selected athlete changed; reopen screen" }
+        return result
+    }
+
     fun localAthletes(): List<LocalAthlete> {
         athleteId()
         return readAthletes(readableDatabase)
@@ -270,11 +277,12 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         }
     }
 
-    fun confirmSameBikeConfiguration(): SameBikeEpoch {
+    fun confirmSameBikeConfiguration(expectedAthleteId: String? = null): SameBikeEpoch {
         val db = writableDatabase
         db.beginTransaction()
         try {
             check(readCurrent(db)?.terminal != false) { "Finish the current workout before changing equipment configuration" }
+            check(expectedAthleteId == null || activeId(db) == expectedAthleteId) { "Selected athlete changed; confirm again" }
             val previous = SameBikeReader(db).epoch()
             val now = System.currentTimeMillis().coerceAtLeast(1)
             check(previous == null || now >= previous.confirmedMs) { "Clock moved backwards" }
