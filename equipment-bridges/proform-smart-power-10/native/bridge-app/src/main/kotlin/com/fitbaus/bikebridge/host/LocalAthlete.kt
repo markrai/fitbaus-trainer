@@ -23,3 +23,12 @@ internal object LocalAthleteName {
         return normalized
     }
 }
+
+internal object AthletePreferenceKeys {
+    fun plan(athleteId: String): String = "plan:$athleteId"
+    fun strapAddress(athleteId: String): String = "address:$athleteId"
+    fun strapName(athleteId: String): String = "name:$athleteId"
+
+    fun adoptLegacyStrap(initialized: Boolean, onlyAthlete: Boolean): Boolean =
+        !initialized && onlyAthlete
+}
