@@ -39,6 +39,7 @@ internal object HistoricalPersonalization {
 
     fun evaluation(summary: Map<*, *>, owner: String, session: String): ReportedEvaluation {
         if (!summary.containsKey("shadow_prescription_characterization")) return ReportedEvaluation.MISSING
+        if (summary["athlete_id"] != owner || summary["external_session_id"] != session) return ReportedEvaluation.UNSUPPORTED
         val e2 = map(summary["shadow_prescription_characterization"]) ?: return ReportedEvaluation.UNSUPPORTED
         val e1 = shadow(summary, owner) ?: return ReportedEvaluation.UNSUPPORTED
         val characterizer = map(e2["characterizer"]) ?: return ReportedEvaluation.UNSUPPORTED
@@ -106,7 +107,7 @@ internal class HistoricalProfileOverviewReader(private val db: SQLiteDatabase) {
                 val assessment = summary["vo2_assessment"] as? Map<*, *>
                 val estimate = (assessment?.get("estimate_ml_kg_min") as? Number)?.toDouble()
                 val reported = if (result.latestVo2 == null && !cursor.isNull(2) &&
-                    assessment?.get("status") == "estimated" && estimate != null && estimate in 10.0..100.0)
+                    assessment != null && assessment["status"] == "estimated" && estimate != null && estimate in 10.0..100.0)
                     ReportedVo2(estimate, cursor.getLong(2), (assessment["fit_quality"] as? String)?.take(40))
                 else result.latestVo2
                 result = result.copy(linkedWorkouts = result.linkedWorkouts + 1,
