@@ -93,6 +93,15 @@ internal class HistoryDetailLoader(private val database: NativeWorkoutDatabase) 
             }
         }
         HistoricalVo2Reader.replay(summary)?.let { lines.add(it.message) }
+        val historicalOwner = HistoryQuality.string(summary["athlete_id"])
+        if (historicalOwner != null && summary["external_session_id"] == entry.key.sessionId) {
+            when (HistoricalPersonalization.evaluation(summary, historicalOwner, entry.key.sessionId)) {
+                ReportedEvaluation.CHARACTERIZED -> lines.add("Reported personalization evaluation: characterized workload candidate (historical, diagnostic only).")
+                ReportedEvaluation.RECORDED -> lines.add("Reported personalization evaluation: no characterized workload candidate.")
+                ReportedEvaluation.UNSUPPORTED -> lines.add("Reported personalization record: unsupported or mismatched.")
+                ReportedEvaluation.MISSING -> Unit
+            }
+        }
         val freestyle = summary["freestyle_ride_response"] as? Map<*, *>
         val workload = freestyle?.get("workload") as? Map<*, *>
         if (workload != null) {
