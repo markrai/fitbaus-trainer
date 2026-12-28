@@ -13,6 +13,7 @@ internal class ProfileEvidenceReader(private val db: SQLiteDatabase) {
                 "(SELECT COUNT(*) FROM imported_hr_sample h WHERE h.session_id=w.session_id AND h.archive_sha256=w.archive_sha256 AND h.quality_flags=0)," +
                 "(SELECT COUNT(*) FROM imported_bike_telemetry b WHERE b.session_id=w.session_id AND b.archive_sha256=w.archive_sha256 AND b.quality_flags=0),o.claimed " +
                 "FROM imported_workout w JOIN imported_workout_ownership o ON o.session_id=w.session_id " +
+                "WHERE o.native_athlete_id IS NULL OR o.native_athlete_id=(SELECT athlete_id FROM athlete_identity WHERE slot=1) " +
                 "ORDER BY w.ended_ms,w.session_id", null).use { cursor ->
             while (cursor.moveToNext()) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
