@@ -145,7 +145,8 @@ class NativeWorkoutPanelTest {
         assertTrue(store.contains("evidence.completed(next)"))
         assertTrue(store.indexOf("evidence.committed(next)") > store.lastIndexOf("db.endTransaction()"))
         assertTrue(store.contains("LIMIT 20 OFFSET ?"))
-        assertFalse(store.contains("DROP TABLE"))
+        assertEquals(listOf("DROP TABLE athlete_identity"), Regex("DROP TABLE [A-Za-z_]+").findAll(store).map { it.value }.toList())
+        assertTrue(store.contains("PRAGMA foreign_key_check"))
         assertFalse(store.contains("fitbaus-cycling-analytics.db"))
     }
 }
