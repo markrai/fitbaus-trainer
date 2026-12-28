@@ -64,6 +64,7 @@ class AthleteProfileActivity : Activity() {
     private lateinit var save: Button
     private lateinit var refresh: Button
     private lateinit var equipment: Button
+    private lateinit var adaptiveToggle: Button
     private lateinit var sameBike: TextView
     private lateinit var status: TextView
     private lateinit var fitness: TextView
@@ -121,6 +122,10 @@ class AthleteProfileActivity : Activity() {
         editor.addView(label("All fields optional. User-entered values are unverified and do not change workout targets.", 13f))
         status = label("", 14f)
         content.addView(status)
+        val adaptiveCard = card(content, "Workout personalization")
+        adaptiveToggle = Button(this).apply { text = "Adaptive personalization"; setOnClickListener { toggleAdaptive() } }
+        adaptiveCard.addView(adaptiveToggle)
+        adaptiveCard.addView(label("Adjust sustained aerobic and threshold targets from previous responses. Switch off to restore standard workouts.", 13f))
         val fitnessRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         content.addView(fitnessRow)
         val fitnessCard = card(fitnessRow, "Fitness", horizontal = true)
@@ -253,6 +258,7 @@ class AthleteProfileActivity : Activity() {
         for (view in listOf(age, mass, height, sex, vo2, save, equipment)) view.isEnabled = enabled
         athleteSelector.isEnabled = enabled && !editing
         edit.isEnabled = enabled
+        adaptiveToggle.isEnabled = enabled && !editing
         claimHistory.isEnabled = enabled && !evidenceBusy && (historicalOverview?.unassigned ?: 0) > 0
         refresh.isEnabled = enabled && !evidenceBusy
         progressionAction.isEnabled = enabled && !evidenceBusy
@@ -297,6 +303,7 @@ class AthleteProfileActivity : Activity() {
                 loaded = true
                 controls()
                 status.text = ""
+                showAdaptiveSetting()
                 renderFitness()
                 if (intent.getBooleanExtra(EXTRA_SELECT_ATHLETE, false)) {
                     intent.removeExtra(EXTRA_SELECT_ATHLETE)
@@ -304,6 +311,30 @@ class AthleteProfileActivity : Activity() {
                 }
                 loadEvidence(includeHistory = false)
             }.onFailure { status.text = "Unable to load profile. Reopen Profile to retry." }
+        }
+    }
+
+    private fun showAdaptiveSetting() {
+        val enabled = NativeBridgeService.instance?.workoutRuntime()?.adaptiveEnabled() == true
+        adaptiveToggle.text = if (enabled) "Adaptive personalization: On" else "Adaptive personalization: Off"
+    }
+
+    private fun toggleAdaptive() {
+        val scope = openedScope ?: return
+        val runtime = NativeBridgeService.instance?.workoutRuntime() ?: return
+        if (!loaded || busy || editing || !scopeCurrent()) return
+        busy = true
+        controls()
+        runtime.setAdaptiveEnabled(scope, !runtime.adaptiveEnabled()) { result ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (!scopeCurrent()) { finish(); return@runOnUiThread }
+                busy = false
+                controls()
+                showAdaptiveSetting()
+                status.text = if (result == com.fitbaus.workout.WorkoutResult.APPLIED) "Workout preference saved"
+                    else "Unable to change personalization. Finish any workout first."
+            }
         }
     }
 
