@@ -3,9 +3,9 @@
 package com.fitbaus.workout
 
 public data class FrozenWorkoutPlan(public val payload: String) {
-    private val rows = payload.trimEnd('\n').split('\n')
+    private val rows = payload.also { require(it.length in 1..262_144) }.trimEnd('\n').split('\n')
     public val adaptiveReceipt: AdaptivePrescriptionReceipt? = rows.last().takeIf { it.startsWith("A\t") }
-        ?.let(AdaptivePrescriptionReceipt::parse)
+        ?.let { AdaptivePrescriptionReceipt.parse(it) }
     private val catalog = NativeWorkoutCatalog.parse(if (adaptiveReceipt == null) payload else
         rows.dropLast(1).joinToString("\n", postfix = "\n"))
     public val plan: NativeWorkoutPlan = catalog.plans.single()
