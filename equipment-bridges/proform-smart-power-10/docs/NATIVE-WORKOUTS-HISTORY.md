@@ -296,3 +296,17 @@ not changed, confirm the expected counts and athlete association after
 import, check existing native workouts remain intact, and remove the
 external staging files. This does not activate historical physiology for
 live control or change the recorded source metadata.
+
+## History page performance and storage diagnostics
+
+Schema v5 adds imported_workout_preview, containing only the display
+subtitle derived from each original imported workout summary. Upgrading
+from v4 populates the new table once inside the database upgrade
+transaction; new imports populate it in their existing transaction.
+Original imported and native rows, hashes, samples, receipts and athlete
+links are unchanged. The unified history page query joins the compact
+preview and no longer fetches or parses original imported JSON per card.
+Original metadata and sample decoding remain on-demand in workout detail.
+Pagination controls and ordering are unchanged. Diagnostics measures the
+workout database and its SQLite sidecars as a separate allocated-storage
+segment, subtracting those bytes from other FitBaus data.
