@@ -25,6 +25,7 @@ BASE = native_statements("override fun onCreate(", "private fun createImportedHi
 EVIDENCE = native_statements("private fun createEvidence(", "override fun onUpgrade(")
 STRUCTURED = native_statements("private fun addStructuredColumns(", "private fun createEvidence(")
 HISTORY = re.findall(r'"""(.*?)"""\.trimIndent\(\)', IMPORTED, re.S)
+PREVIEWS = native_statements("private fun createHistoryPreviews(", "private fun backfillHistoryPreviews(")
 
 
 def execute(db, statements):
@@ -40,6 +41,8 @@ def initialize(db, version):
         execute(db, STRUCTURED)
     if version >= 4:
         execute(db, HISTORY)
+    if version >= 5:
+        execute(db, PREVIEWS)
 
 
 def upgrade(db, version):
@@ -47,7 +50,9 @@ def upgrade(db, version):
         execute(db, EVIDENCE)
     if version < 3:
         execute(db, STRUCTURED)
-    execute(db, HISTORY)
+    if version < 4:
+        execute(db, HISTORY)
+    execute(db, PREVIEWS)
 
 
 def receipt(db, archive=ARCHIVE):
@@ -101,24 +106,28 @@ class HistorySchemaTest(unittest.TestCase):
         self.assertEqual(2, len(EVIDENCE))
         self.assertEqual(2, len(STRUCTURED))
         self.assertEqual(9, len(HISTORY))
+        self.assertEqual(1, len(PREVIEWS))
         self.assertIn('databaseName: String = "fitbaus-workouts.db"', NATIVE)
-        self.assertIn('databaseName, null, 4', NATIVE)
+        self.assertIn('databaseName, null, 5', NATIVE)
         create = NATIVE.split("override fun onCreate(", 1)[1].split("private fun createImportedHistory(", 1)[0]
         self.assertIn("createImportedHistory(db)", create)
         self.assertIn("ImportedHistorySchema.statements.forEach { db.execSQL(it) }", NATIVE)
         migration = NATIVE.split("override fun onUpgrade(", 1)[1].split("fun clearPending(", 1)[0]
-        self.assertIn("oldVersion in 1..3 && newVersion == 4", migration)
+        self.assertIn("oldVersion in 1..4 && newVersion == 5", migration)
         self.assertIn("if (oldVersion < 2) createEvidence(db)", migration)
         self.assertIn("if (oldVersion < 3) addStructuredColumns(db)", migration)
-        self.assertIn("createImportedHistory(db)", migration)
+        self.assertIn("if (oldVersion < 4) createImportedHistory(db)", migration)
+        self.assertIn("createHistoryPreviews(db)", create)
+        self.assertIn("createHistoryPreviews(db)", migration)
+        self.assertIn("backfillHistoryPreviews(db)", migration)
         self.assertNotIn("DROP TABLE", NATIVE + IMPORTED)
 
     def test_upgrade_preserves_all_native_rows_and_matches_fresh_schema(self):
         fresh = self.database()
-        initialize(fresh, 4)
+        initialize(fresh, 5)
         expected_schema = fresh.execute(
             "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall()
-        for version in (1, 2, 3):
+        for version in (1, 2, 3, 4):
             with self.subTest(version=version):
                 db = self.database()
                 initialize(db, version)
@@ -141,6 +150,34 @@ class HistorySchemaTest(unittest.TestCase):
                     "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall())
                 self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
                 self.assertEqual((0,), db.execute("SELECT COUNT(*) FROM imported_workout").fetchone())
+
+    def test_preview_table_can_be_added_without_rewriting_v4_records(self):
+        db = self.database()
+        initialize(db, 4)
+        self.seed_native(db, 4)
+        receipt(db)
+        raw = insert_workout(db)
+        db.execute("INSERT INTO history_athlete_link VALUES (?,?,?,?)",
+                   ("phone-package", "phone-athlete", "native-athlete", 1000))
+        db.execute("INSERT INTO imported_hr_sample VALUES (?,?,?,?,?,?,?)",
+                   ("orphan", 1, ARCHIVE, 0, 3, "b" * 64, b'{}'))
+        db.commit()
+        tables = ("imported_workout", "imported_hr_sample", "history_import_receipt",
+                  "history_athlete_link", "workout_session", "workout_summary", "workout_sample")
+        before = {table: db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+                  for table in tables}
+        with db:
+            upgrade(db, 4)
+            db.execute("INSERT INTO imported_workout_preview VALUES (?,?)",
+                       ("phone-ride", "Reported zone Unknown"))
+        for table, rows in before.items():
+            self.assertEqual(rows, db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall())
+        self.assertEqual((raw,), db.execute("SELECT original_row_json FROM imported_workout").fetchone())
+        self.assertEqual(("Reported zone Unknown",), db.execute(
+            "SELECT subtitle FROM imported_workout_preview").fetchone())
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO imported_workout_preview VALUES ('missing','test')")
+        self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
 
     def test_import_storage_preserves_unknowns_original_bytes_and_orphans(self):
         db = self.database()
