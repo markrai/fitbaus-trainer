@@ -71,9 +71,15 @@ class AthleteProfileActivity : Activity() {
     private var loaded = false
     private var busy = false
     private var profile: NativeAthleteProfile? = null
+    private var openedScope: AthleteScope? = null
+
+    private fun scopeCurrent(): Boolean = openedScope != null &&
+        NativeBridgeService.instance?.workoutRuntime()?.athleteScope() == openedScope
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openedScope = NativeBridgeService.instance?.workoutRuntime()?.athleteScope()
+        if (!scopeCurrent()) { finish(); return }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             isFocusableInTouchMode = true
@@ -237,6 +243,11 @@ class AthleteProfileActivity : Activity() {
         return input
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (!scopeCurrent()) finish()
+    }
+
     private fun controls() {
         val enabled = loaded && !busy
         for (view in listOf(age, mass, height, sex, vo2, save, equipment)) view.isEnabled = enabled
@@ -248,15 +259,18 @@ class AthleteProfileActivity : Activity() {
     }
 
     private fun <T> runDatabase(task: (NativeWorkoutDatabase) -> T, done: (Result<T>) -> Unit) {
+        val scope = openedScope ?: return
+        if (!scopeCurrent()) { finish(); return }
         busy = true
         controls()
         worker.execute {
             val result = runCatching {
                 val db = NativeWorkoutDatabase(applicationContext)
-                try { task(db) } finally { db.close() }
+                try { db.readForAthlete(scope.athleteId) { task(db) } } finally { db.close() }
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
+                if (!scopeCurrent()) { finish(); return@runOnUiThread }
                 busy = false
                 controls()
                 done(result)
@@ -329,6 +343,7 @@ class AthleteProfileActivity : Activity() {
 
     private fun changeAthlete(change: LocalAthleteChange) {
         if (busy || editing || !loaded) return
+        if (!scopeCurrent()) { finish(); return }
         val current = athletes.single { it.active }
         val runtime = NativeBridgeService.instance?.workoutRuntime()
         if (runtime == null) {
@@ -391,7 +406,8 @@ class AthleteProfileActivity : Activity() {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Confirm") { _, _ ->
                 sameBike.text = "Starting new equipment period…"
-                runDatabase({ it.confirmSameBikeConfiguration() }) { result ->
+                val owner = athletes.single { it.active }.id
+                runDatabase({ it.confirmSameBikeConfiguration(owner) }) { result ->
                     result.onSuccess { loadEvidence(includeHistory = false) }.onFailure {
                         sameBike.text = "Unable to change equipment period. Finish any active workout and refresh evidence."
                     }
@@ -558,6 +574,8 @@ class AthleteProfileActivity : Activity() {
 
     private fun loadProgression() {
         if (!loaded || busy || evidenceBusy) return
+        val scope = openedScope ?: return
+        if (!scopeCurrent()) { finish(); return }
         evidenceTask?.cancel(true)
         val generation = ++evidenceGeneration
         evidenceBusy = true
@@ -569,10 +587,11 @@ class AthleteProfileActivity : Activity() {
         evidenceTask = evidenceWorker.submit {
             val result = runCatching {
                 val db = NativeWorkoutDatabase(applicationContext)
-                try { db.historicalProgression(detailed = true) } finally { db.close() }
+                try { db.readForAthlete(scope.athleteId) { db.historicalProgression(detailed = true) } } finally { db.close() }
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
+                if (!scopeCurrent()) { finish(); return@runOnUiThread }
                 evidenceBusy = false
                 progressionLoading = false
                 progressionAction.text = "Refresh progression"
@@ -694,6 +713,8 @@ class AthleteProfileActivity : Activity() {
     }
 
     private fun loadEvidence(includeHistory: Boolean) {
+        val scope = openedScope ?: return
+        if (!scopeCurrent()) { finish(); return }
         if (progressionLoading) resetProgression()
         evidenceTask?.cancel(true)
         val generation = ++evidenceGeneration
@@ -714,10 +735,11 @@ class AthleteProfileActivity : Activity() {
         evidenceTask = evidenceWorker.submit {
             val sameBikeResult = runCatching {
                 val db = NativeWorkoutDatabase(applicationContext)
-                try { db.sameBikeComparison() } finally { db.close() }
+                try { db.readForAthlete(scope.athleteId) { db.sameBikeComparison() } } finally { db.close() }
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
+                if (!scopeCurrent()) { finish(); return@runOnUiThread }
                 sameBikeResult.onSuccess(::showSameBike).onFailure {
                     sameBike.text = "Same-bike comparison unavailable. Analyze historical evidence to retry."
                 }
@@ -725,10 +747,11 @@ class AthleteProfileActivity : Activity() {
             if (Thread.currentThread().isInterrupted) return@submit
             val overviewResult = runCatching {
                 val db = NativeWorkoutDatabase(applicationContext)
-                try { db.historicalProfileOverview() } finally { db.close() }
+                try { db.readForAthlete(scope.athleteId) { db.historicalProfileOverview() } } finally { db.close() }
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
+                if (!scopeCurrent()) { finish(); return@runOnUiThread }
                 overviewResult.onSuccess(::renderHistoricalOverview).onFailure {
                     historicalOverview = null
                     claimHistory.visibility = View.GONE
@@ -743,10 +766,11 @@ class AthleteProfileActivity : Activity() {
             if (!includeHistory || Thread.currentThread().isInterrupted) return@submit
             val historyResult = runCatching {
                 val db = NativeWorkoutDatabase(applicationContext)
-                try { db.profileEvidenceInventory() to db.historicalWorkloadComparison() } finally { db.close() }
+                try { db.readForAthlete(scope.athleteId) { db.profileEvidenceInventory() to db.historicalWorkloadComparison() } } finally { db.close() }
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
+                if (!scopeCurrent()) { finish(); return@runOnUiThread }
                 evidenceBusy = false
                 controls()
                 historyResult.onSuccess { (value, comparison) ->
