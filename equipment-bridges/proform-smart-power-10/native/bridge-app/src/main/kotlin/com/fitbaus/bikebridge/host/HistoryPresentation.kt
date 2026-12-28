@@ -65,7 +65,7 @@ internal object HistoryPresentation {
             WorkoutMetric.HR -> "$formatted BPM"
             WorkoutMetric.RPM -> "$formatted RPM"
             WorkoutMetric.WATTS -> "$formatted W"
-            WorkoutMetric.RESISTANCE -> "R$formatted"
+            WorkoutMetric.RESISTANCE, WorkoutMetric.ACTUAL_RESISTANCE -> "R$formatted"
         }
     }
 
@@ -76,7 +76,8 @@ internal object HistoryPresentation {
         WorkoutMetric.HR -> "Heart rate (BPM)"
         WorkoutMetric.RPM -> "Cadence (RPM)"
         WorkoutMetric.WATTS -> "Reported power (W)"
-        WorkoutMetric.RESISTANCE -> "Observed resistance"
+        WorkoutMetric.RESISTANCE -> "Resistance level readback"
+        WorkoutMetric.ACTUAL_RESISTANCE -> "Actual resistance readback"
     }
 }
 
@@ -110,6 +111,7 @@ internal class HistoryPlotBuilder(private val metric: WorkoutMetric, private val
             WorkoutMetric.RPM -> 0.0..250.0
             WorkoutMetric.WATTS -> 0.0..5000.0
             WorkoutMetric.RESISTANCE -> 0.0..255.0
+            WorkoutMetric.ACTUAL_RESISTANCE -> 0.0..22.0
         }
         if (value !in range) return
         val bucket = buckets.getOrPut((second / bucketSeconds).toInt()) { Bucket() }
