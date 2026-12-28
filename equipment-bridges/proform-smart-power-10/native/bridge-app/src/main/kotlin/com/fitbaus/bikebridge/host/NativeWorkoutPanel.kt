@@ -34,6 +34,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val discard = Button(activity)
     private val history = Button(activity)
     private val profile = Button(activity)
+    private val switchAthlete = Button(activity)
     private val choose = Button(activity)
     private val cooldown = Button(activity)
     private val phase = label("", 16f, Color.rgb(250, 204, 21))
@@ -43,6 +44,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private var selectedPlanId: String? = null
     private var selectionDialog: AlertDialog? = null
     private var runtime: NativeWorkoutRuntime? = null
+    private var selectedAthleteId: String? = null
     private var busy = false
     private var request = 0L
     private var outcome = ""
@@ -69,7 +71,17 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             row.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         addView(row)
-        addView(profile, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val athleteRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        athleteRow.addView(profile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        switchAthlete.text = "Switch athlete"
+        switchAthlete.setOnClickListener {
+            if (hostResumed && !activity.isFinishing && !activity.isDestroyed) {
+                activity.startActivity(Intent(activity, AthleteProfileActivity::class.java)
+                    .putExtra(AthleteProfileActivity.EXTRA_SELECT_ATHLETE, true))
+            }
+        }
+        athleteRow.addView(switchAthlete, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(athleteRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         profile.text = "Profile"
         profile.setOnClickListener {
             if (hostResumed && !activity.isFinishing && !activity.isDestroyed) {
@@ -104,9 +116,10 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                 !view.ready && view.storageError -> runAction(target) { target.restore(it) }
                 !view.ready -> Unit
                 session == null || session.terminal -> {
+                    val owner = selectedAthleteId ?: return@setOnClickListener
                     val id = selectedPlanId
-                    if (id == null) runAction(target) { target.start(it) }
-                    else runAction(target) { target.startStructured(id, it) }
+                    if (id == null) runAction(target) { target.start(owner, it) }
+                    else runAction(target) { target.startStructured(id, owner, it) }
                 }
                 session.status == WorkoutStatus.RUNNING || target.isControllerPaused(session.id) ->
                     runAction(target) { target.pause(session.id, it) }
@@ -177,7 +190,14 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             outcome = ""
         }
         val view = runtime?.view()
-        val session = view?.session
+        val athlete = runtime?.activeAthlete()
+        if (selectedAthleteId != athlete?.id) {
+            selectedAthleteId = athlete?.id
+            selectedPlanId = null
+            outcome = ""
+        }
+        setText(profile, athlete?.let { "Profile · ${it.name}" } ?: "Profile")
+        val session = view?.session?.takeIf { !it.terminal || athlete == null || it.athleteId == athlete.id }
         val ready = view?.ready == true
         val importing = runtime?.historyImportStatus()?.running == true
         val live = session != null && !session.terminal
@@ -281,8 +301,9 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             else -> "Retry save"
         })
         primary.isEnabled = !busy && !importing && (ready || view?.storageError == true) && when {
-            controller == null || view?.storageError == true -> true
-            !live -> controller.canStart
+            view?.storageError == true -> true
+            controller == null -> live || athlete != null
+            !live -> controller.canStart && athlete != null
             sessionStatus in setOf(WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED) -> controller.canResumeWorkout
             else -> true
         }
@@ -302,6 +323,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         history.isEnabled = ready && !busy
         profile.visibility = if (live) View.GONE else View.VISIBLE
         profile.isEnabled = ready && !busy && !importing
+        switchAthlete.visibility = profile.visibility
+        switchAthlete.isEnabled = profile.isEnabled
     }
 
     private fun runAction(target: NativeWorkoutRuntime, action: ((WorkoutResult) -> Unit) -> Unit) {

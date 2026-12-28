@@ -29,6 +29,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 class AthleteProfileActivity : Activity() {
+    companion object {
+        internal const val EXTRA_SELECT_ATHLETE = "select_athlete"
+    }
+
     private val worker = Executors.newSingleThreadExecutor()
     private val evidenceWorker = Executors.newSingleThreadExecutor()
     private var evidenceTask: Future<*>? = null
@@ -37,6 +41,8 @@ class AthleteProfileActivity : Activity() {
     private var historicalOverview: HistoricalProfileOverview? = null
     private var historicalInventory: ProfileEvidenceInventory? = null
     private var historicalComparison: HistoricalWorkloadComparison? = null
+    private lateinit var athleteSelector: Button
+    private var athletes = emptyList<LocalAthlete>()
     private lateinit var edit: Button
     private lateinit var editor: LinearLayout
     private lateinit var demographics: TextView
@@ -77,6 +83,8 @@ class AthleteProfileActivity : Activity() {
         val toolbar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         toolbar.addView(Button(this).apply { text = "Back"; setOnClickListener { if (!busy) finish() } })
         toolbar.addView(label("Athlete Profile", 22f), LinearLayout.LayoutParams(0, -2, 1f))
+        athleteSelector = Button(this).apply { text = "Athlete"; setOnClickListener { chooseAthlete() } }
+        toolbar.addView(athleteSelector)
         edit = Button(this).apply { text = "Edit profile"; setOnClickListener { setEditing(!editing) } }
         toolbar.addView(edit)
         save = Button(this).apply { text = "Save"; visibility = View.GONE; setOnClickListener { saveProfile() } }
@@ -232,6 +240,7 @@ class AthleteProfileActivity : Activity() {
     private fun controls() {
         val enabled = loaded && !busy
         for (view in listOf(age, mass, height, sex, vo2, save, equipment)) view.isEnabled = enabled
+        athleteSelector.isEnabled = enabled && !editing
         edit.isEnabled = enabled
         claimHistory.isEnabled = enabled && !evidenceBusy && (historicalOverview?.unassigned ?: 0) > 0
         refresh.isEnabled = enabled && !evidenceBusy
@@ -257,17 +266,98 @@ class AthleteProfileActivity : Activity() {
 
     private fun loadProfile() {
         status.text = "Loading profile…"
-        runDatabase({ it.loadAthleteProfile() }) { result ->
-            result.onSuccess {
-                profile = it
+        runDatabase({ db ->
+            val local = db.localAthletes()
+            val owner = local.single { it.active }.id
+            val saved = db.loadAthleteProfile()
+            check(db.athleteId() == owner && (saved == null || saved.athleteId == owner)) { "Selected athlete changed; reopen Profile" }
+            local to saved
+        }) { result ->
+            result.onSuccess { (local, saved) ->
+                athletes = local
+                val active = local.single { it.active }
+                athleteSelector.text = "${active.name} ▾"
+                profile = saved
                 populateFields()
                 showDemographics()
                 loaded = true
                 controls()
                 status.text = ""
                 renderFitness()
+                if (intent.getBooleanExtra(EXTRA_SELECT_ATHLETE, false)) {
+                    intent.removeExtra(EXTRA_SELECT_ATHLETE)
+                    chooseAthlete()
+                }
                 loadEvidence(includeHistory = false)
             }.onFailure { status.text = "Unable to load profile. Reopen Profile to retry." }
+        }
+    }
+
+    private fun chooseAthlete() {
+        if (!loaded || busy || editing) return
+        val current = athletes.singleOrNull { it.active } ?: return
+        val choices = athletes.filterNot { it.active }
+        val labels = choices.map { "Switch to ${it.name}" } + listOf("Add athlete", "Rename ${current.name}")
+        AlertDialog.Builder(this).setTitle("Who's riding? · ${current.name}")
+            .setItems(labels.toTypedArray()) { _, which ->
+                when {
+                    which < choices.size -> changeAthlete(LocalAthleteChange.Select(choices[which].id))
+                    which == choices.size -> enterAthleteName(false)
+                    else -> enterAthleteName(true)
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun enterAthleteName(rename: Boolean) {
+        val field = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            setSingleLine(true)
+            if (rename) setText(athletes.single { it.active }.name)
+            hint = "Name"
+        }
+        AlertDialog.Builder(this).setTitle(if (rename) "Rename athlete" else "Add athlete")
+            .setView(field).setNegativeButton("Cancel", null)
+            .setPositiveButton(if (rename) "Rename" else "Create") { _, _ ->
+                val name = try { LocalAthleteName.validate(field.text.toString()) }
+                catch (error: IllegalArgumentException) {
+                    status.text = error.message ?: "Invalid name"
+                    return@setPositiveButton
+                }
+                changeAthlete(if (rename) LocalAthleteChange.Rename(name) else LocalAthleteChange.Create(name))
+            }.show()
+    }
+
+    private fun changeAthlete(change: LocalAthleteChange) {
+        if (busy || editing || !loaded) return
+        val current = athletes.single { it.active }
+        val runtime = NativeBridgeService.instance?.workoutRuntime()
+        if (runtime == null) {
+            status.text = "Workout service unavailable"
+            return
+        }
+        evidenceGeneration++
+        evidenceTask?.cancel(true)
+        evidenceBusy = false
+        historicalOverview = null
+        historicalInventory = null
+        historicalComparison = null
+        claimHistory.visibility = View.GONE
+        resetProgression()
+        busy = true
+        controls()
+        status.text = "Updating athlete…"
+        runtime.changeAthlete(current.id, change) { result ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                busy = false
+                result.onSuccess {
+                    finish()
+                }.onFailure {
+                    status.text = it.message ?: "Unable to change athlete"
+                    controls()
+                    loadEvidence(includeHistory = false)
+                }
+            }
         }
     }
 
@@ -281,7 +371,8 @@ class AthleteProfileActivity : Activity() {
             return
         }
         status.text = "Saving…"
-        runDatabase({ it.saveAthleteProfile(values) }) { result ->
+        val owner = athletes.single { it.active }.id
+        runDatabase({ it.saveAthleteProfile(values, owner) }) { result ->
             result.onSuccess {
                 profile = it
                 status.text = "Profile saved"
@@ -296,7 +387,7 @@ class AthleteProfileActivity : Activity() {
         if (!loaded || busy) return
         AlertDialog.Builder(this)
             .setTitle("Start a new same-bike comparison?")
-            .setMessage("Confirm that this is your ProForm Smart Power 10.0. Future qualifying rides will be compared only within this equipment period. Start a new period if the bike, brake, controller, firmware or configuration changes. This resets the comparison, not workout history. Physical power accuracy is not verified.")
+            .setMessage("Confirm that this is your ProForm Smart Power 10.0. Future qualifying rides will be compared only within this equipment period. Start a new period if the bike, brake, controller, firmware or configuration changes. This is shared equipment. Starting a new period resets current equipment comparisons for all athletes, not workout history. Physical power accuracy is not verified.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Confirm") { _, _ ->
                 sameBike.text = "Starting new equipment period…"
@@ -431,7 +522,8 @@ class AthleteProfileActivity : Activity() {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Claim all") { _, _ ->
                 status.text = "Claiming workouts…"
-                runDatabase({ it.claimUnassignedHistory(count) }) { result ->
+                val owner = athletes.single { it.active }.id
+                runDatabase({ it.claimUnassignedHistory(count, owner) }) { result ->
                     historicalOverview = null
                     historicalComparison = null
                     historicalInventory = null

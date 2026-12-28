@@ -136,8 +136,8 @@ class NativeWorkoutPanelTest {
     fun workoutSamplesAreSeparateAndMigrationIsAdditive() {
         val store = source("NativeWorkoutDatabase")
         assertTrue(store.contains("databaseName: String = \"fitbaus-workouts.db\""))
-        assertTrue(store.contains("databaseName, null, 9"))
-        assertTrue(store.contains("oldVersion in 1..8 && newVersion == 9"))
+        assertTrue(store.contains("databaseName, null, 10"))
+        assertTrue(store.contains("oldVersion in 1..9 && newVersion == 10"))
         assertTrue(store.contains("ALTER TABLE workout_session ADD COLUMN frozen_plan TEXT"))
         assertTrue(store.contains("ALTER TABLE workout_session ADD COLUMN early_cooldown_ms INTEGER"))
         assertTrue(store.contains("PRIMARY KEY(session_id, active_sec, metric)"))
@@ -145,7 +145,8 @@ class NativeWorkoutPanelTest {
         assertTrue(store.contains("evidence.completed(next)"))
         assertTrue(store.indexOf("evidence.committed(next)") > store.lastIndexOf("db.endTransaction()"))
         assertTrue(store.contains("LIMIT 20 OFFSET ?"))
-        assertFalse(store.contains("DROP TABLE"))
+        assertEquals(listOf("DROP TABLE athlete_identity"), Regex("DROP TABLE [A-Za-z_]+").findAll(store).map { it.value }.toList())
+        assertTrue(store.contains("PRAGMA foreign_key_check"))
         assertFalse(store.contains("fitbaus-cycling-analytics.db"))
     }
 }

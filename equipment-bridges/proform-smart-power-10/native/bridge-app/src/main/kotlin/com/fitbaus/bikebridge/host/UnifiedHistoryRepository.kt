@@ -36,10 +36,13 @@ internal class UnifiedHistoryRepository(private val db: SQLiteDatabase) {
                        w.frozen_plan AS plan, NULL AS intent, 'bike' AS activity, NULL AS duration,
                        s.active_ms AS active, s.paused_ms AS paused, NULL AS cancelled, 0 AS flags, s.unknown_gap AS gap, NULL AS subtitle
                 FROM workout_summary s JOIN workout_session w ON w.id=s.session_id
+                WHERE s.athlete_id=(SELECT athlete_id FROM athlete_identity WHERE slot=1)
                 UNION ALL
                 SELECT 'IMPORTED', w.session_id, w.started_ms, w.ended_ms, NULL, w.intent, w.activity, w.duration_minutes,
                        w.active_ms, w.paused_ms, w.cancelled, w.quality_flags, NULL, p.subtitle
                 FROM imported_workout w LEFT JOIN imported_workout_preview p ON p.session_id=w.session_id
+                JOIN imported_workout_ownership o ON o.session_id=w.session_id
+                WHERE o.native_athlete_id IS NULL OR o.native_athlete_id=(SELECT athlete_id FROM athlete_identity WHERE slot=1)
             )
             ORDER BY started DESC, origin ASC, sid DESC LIMIT ? OFFSET ?
         """.trimIndent()
@@ -63,7 +66,9 @@ internal class UnifiedHistoryRepository(private val db: SQLiteDatabase) {
 
     fun importedWorkout(key: HistoryKey): ImportedHistoryRecord? {
         require(key.origin == HistoryOrigin.IMPORTED)
-        return db.rawQuery("SELECT quality_flags,original_row_json FROM imported_workout WHERE session_id=?",
+        return db.rawQuery("SELECT w.quality_flags,w.original_row_json FROM imported_workout w " +
+            "JOIN imported_workout_ownership o ON o.session_id=w.session_id WHERE w.session_id=? AND " +
+            "(o.native_athlete_id IS NULL OR o.native_athlete_id=(SELECT athlete_id FROM athlete_identity WHERE slot=1))",
             arrayOf(key.sessionId)).use {
             if (!it.moveToFirst()) null
             else ImportedHistoryRecord(HistoryRowKey(key.sessionId, null), it.getLong(0), it.getBlob(1))
@@ -76,7 +81,9 @@ internal class UnifiedHistoryRepository(private val db: SQLiteDatabase) {
         require(afterSecond >= -1 && limit in 1..100)
         val second = requireNotNull(store.secondColumn)
         return db.rawQuery("SELECT $second,quality_flags,original_row_json FROM ${store.table} " +
-            "WHERE session_id=? AND $second>? ORDER BY $second ASC LIMIT ?",
+            "WHERE session_id=? AND $second>? AND EXISTS(SELECT 1 FROM imported_workout_ownership o " +
+            "WHERE o.session_id=${store.table}.session_id AND (o.native_athlete_id IS NULL OR " +
+            "o.native_athlete_id=(SELECT athlete_id FROM athlete_identity WHERE slot=1))) ORDER BY $second ASC LIMIT ?",
             arrayOf(key.sessionId, afterSecond.toString(), limit.toString())).use { cursor ->
             buildList {
                 var bytes = 0

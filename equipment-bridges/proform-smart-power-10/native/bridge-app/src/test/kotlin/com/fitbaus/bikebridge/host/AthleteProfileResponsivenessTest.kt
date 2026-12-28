@@ -55,7 +55,7 @@ class AthleteProfileResponsivenessTest {
     fun ownershipClaimRequiresConfirmationAndRefreshesOnlySummary() {
         val claim = activity.substringAfter("private fun confirmHistoryClaim()").substringBefore("private fun renderHistoricalOverview(")
         assertTrue(claim.contains("historicalOverview?.unassigned"))
-        assertTrue(claim.indexOf(".setPositiveButton(\"Claim all\")") in 0 until claim.indexOf("it.claimUnassignedHistory(count)"))
+        assertTrue(claim.indexOf(".setPositiveButton(\"Claim all\")") in 0 until claim.indexOf("it.claimUnassignedHistory(count, owner)"))
         assertTrue(claim.contains("historicalComparison = null"))
         assertTrue(claim.contains("historicalInventory = null"))
         assertTrue(claim.contains("loadEvidence(includeHistory = false)"))

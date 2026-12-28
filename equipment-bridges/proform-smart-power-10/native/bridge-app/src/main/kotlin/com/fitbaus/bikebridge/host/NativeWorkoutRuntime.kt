@@ -61,6 +61,7 @@ internal class NativeWorkoutRuntime(
         clock = { WorkoutClock(SystemClock.elapsedRealtime(), System.currentTimeMillis()) },
         hasCapacity = capacityAvailable,
     )
+    @Volatile private var selectedAthlete: LocalAthlete? = null
     @Volatile private var closed = false
     @Volatile private var latest = WorkoutView(null, false, false)
     private var checkpoint: ScheduledFuture<*>? = null
@@ -88,13 +89,40 @@ internal class NativeWorkoutRuntime(
         restore()
     }
 
+    fun activeAthlete(): LocalAthlete? = selectedAthlete
+
     fun view(): WorkoutView = latest
+
+    fun changeAthlete(expectedId: String, change: LocalAthleteChange, onResult: (Result<LocalAthlete>) -> Unit) {
+        if (closed) {
+            onResult(Result.failure(IllegalStateException("Workout service unavailable")))
+            return
+        }
+        worker.execute {
+            val result = runCatching {
+                val current = coordinator.view()
+                check(!closed && current.ready && !current.storageError &&
+                    current.session?.terminal != false && !importState.get().running) {
+                    "Finish or discard the workout and wait for imports to finish"
+                }
+                check(controllerWorkout == null || controllerWorkout.view().canStart) {
+                    "End the bike session before switching athletes"
+                }
+                database.changeAthlete(expectedId, change).also {
+                    selectedAthlete = it
+                    database.clearPending()
+                }
+            }
+            try { onResult(result) } catch (_: Exception) { Log.w(TAG, "Athlete selection callback failed") }
+        }
+    }
 
     fun historyImportStatus(): HistoryImportStatus = importState.get()
 
     fun importHistory(source: HistoryImportSource, linkConfirmed: Boolean): Boolean {
         val current = view()
         if (closed || !current.ready || current.storageError || current.session?.terminal == false) return false
+        val expectedAthlete = selectedAthlete?.id ?: return false
         val previous = importState.get()
         if (previous.running || !importState.compareAndSet(previous,
                 HistoryImportStatus(running = true, message = "Verifying archive…"))) return false
@@ -104,6 +132,7 @@ internal class NativeWorkoutRuntime(
                 val durable = coordinator.view()
                 historyRequire(!closed && durable.ready && !durable.storageError && durable.session?.terminal != false,
                     "Finish or discard the current workout before importing")
+                historyRequire(database.athleteId() == expectedAthlete, "Selected athlete changed; confirm import again")
                 copy = source.privateCopy(importDirectory)
                 val result = database.importHistory(copy, source.expectedSha, linkConfirmed) { processed, total ->
                     importState.set(HistoryImportStatus(true, processed, total,
@@ -291,9 +320,12 @@ internal class NativeWorkoutRuntime(
 
     fun plans(): List<NativeWorkoutPlan> = catalog?.plans.orEmpty()
 
-    fun start(onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { startControllerWorkout(null) }
+    fun start(expectedAthlete: String, onResult: (WorkoutResult) -> Unit) = submit(onResult) {
+        if (selectedAthlete?.id != expectedAthlete) WorkoutResult.REJECTED else startControllerWorkout(null)
+    }
 
-    fun startStructured(id: String, onResult: (WorkoutResult) -> Unit) = submit(onResult) {
+    fun startStructured(id: String, expectedAthlete: String, onResult: (WorkoutResult) -> Unit) = submit(onResult) {
+        if (selectedAthlete?.id != expectedAthlete) return@submit WorkoutResult.REJECTED
         val plan: FrozenWorkoutPlan = catalog?.let { available ->
             if (available.plans.none { it.id == id }) null else available.freeze(id)
         } ?: return@submit WorkoutResult.REJECTED
@@ -446,6 +478,9 @@ internal class NativeWorkoutRuntime(
         val next = coordinator.view()
         if (next.ready && next.session?.status == WorkoutStatus.PAUSED) stagingControl?.pauseAutomatic()
         latest = next
+        if (next.ready && selectedAthlete == null) {
+            selectedAthlete = runCatching { database.localAthletes().single { it.active } }.getOrNull()
+        }
         latestCue = cueTracker.update(latest, SystemClock.elapsedRealtime())
         updateAdvisory()
         if (latest.storageError && !previous.storageError) Log.e(TAG, "Workout persistence unavailable; restore required")
