@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { indexedDB, IDBKeyRange } from "fake-indexeddb";
 
@@ -139,6 +140,25 @@ function responseFixture({ bikeSamples = [], completedActiveSec = 24 } = {}) {
     bikeSamples,
   });
 }
+
+test("shared native phase response fixture matches phone derivation", () => {
+  const fixture = readFileSync(new URL("../test-fixtures/native-workouts/response/v1/phase-response.tsv", import.meta.url), "utf8")
+    .trim().split(/\r?\n/).slice(1);
+  const response = responseFixture({ completedActiveSec: 22, bikeSamples: [1, 6, 7, 11, 14, 20].map(second =>
+    rawSample({ activeSec: second, sourceSampleId: "sample-" + second,
+      watts: { value: 120 + second, source: "measured_watts", freshnessMs: 10 } })) });
+  assert.ok(response);
+  const scalar = value => value ? [value.sampleCount, value.mean, value.median, value.min, value.max, value.end]
+    : [0, "-", "-", "-", "-", "-"];
+  const actual = response.phases.map(phase => [phase.phaseId, phase.activeStartSec, phase.activeEndSec,
+    phase.completedDurationSec, ...scalar(phase.hr), ...scalar(phase.watts)].join("\t"));
+  assert.deepEqual(actual, fixture);
+  for (const phase of response.phases) {
+    for (const metric of [phase.hr, phase.watts]) {
+      if (metric) assert.equal(metric.coverageRatio, metric.sampleCount / phase.completedDurationSec);
+    }
+  }
+});
 
 function summary(sessionId, extra = {}) {
   return {
