@@ -13,6 +13,8 @@ internal data class HistoricalProfileOverview(
     val characterized: Int = 0,
     val unsupported: Int = 0,
     val latestVo2: ReportedVo2? = null,
+    val unassigned: Int = 0,
+    val claimed: Int = 0,
 )
 
 internal object HistoricalPersonalization {
@@ -86,16 +88,21 @@ internal object HistoricalPersonalization {
 
 internal class HistoricalProfileOverviewReader(private val db: SQLiteDatabase) {
     fun read(): HistoricalProfileOverview {
-        var result = HistoricalProfileOverview()
+        var result = db.rawQuery("SELECT COUNT(*) FROM imported_workout_ownership WHERE native_athlete_id IS NULL", null).use {
+            check(it.moveToFirst())
+            HistoricalProfileOverview(unassigned = it.getInt(0))
+        }
         db.rawQuery(
-            "SELECT w.session_id,w.source_athlete_id,w.ended_ms,w.original_row_json " +
-                "FROM imported_workout w JOIN history_import_receipt r ON r.archive_sha256=w.archive_sha256 " +
-                "JOIN history_athlete_link l ON l.source_package=r.source_package AND l.source_athlete_id=w.source_athlete_id " +
-                "JOIN athlete_identity a ON a.slot=1 AND a.athlete_id=l.native_athlete_id " +
+            "SELECT w.session_id,w.source_athlete_id,w.ended_ms,w.original_row_json,o.claimed " +
+                "FROM imported_workout w JOIN imported_workout_ownership o ON o.session_id=w.session_id " +
+                "JOIN athlete_identity a ON a.slot=1 AND a.athlete_id=o.native_athlete_id " +
                 "ORDER BY w.ended_ms DESC,w.session_id", null).use { cursor ->
             while (cursor.moveToNext()) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 val session = cursor.getString(0)
+                result = result.copy(linkedWorkouts = result.linkedWorkouts + 1,
+                    claimed = result.claimed + if (cursor.getInt(4) != 0) 1 else 0)
+                if (cursor.isNull(1)) continue
                 val owner = cursor.getString(1)
                 val summary = try {
                     HistoryJson.parse(cursor.getBlob(3)).historyObject()["summary"].historyObject()
@@ -110,8 +117,7 @@ internal class HistoricalProfileOverviewReader(private val db: SQLiteDatabase) {
                     assessment != null && assessment["status"] == "estimated" && estimate != null && estimate in 10.0..100.0)
                     ReportedVo2(estimate, cursor.getLong(2), (assessment["fit_quality"] as? String)?.take(40))
                 else result.latestVo2
-                result = result.copy(linkedWorkouts = result.linkedWorkouts + 1,
-                    shadowEvaluations = result.shadowEvaluations + if (HistoricalPersonalization.shadow(summary, owner) != null) 1 else 0,
+                result = result.copy(shadowEvaluations = result.shadowEvaluations + if (HistoricalPersonalization.shadow(summary, owner) != null) 1 else 0,
                     evaluations = result.evaluations + if (evaluation in setOf(ReportedEvaluation.RECORDED, ReportedEvaluation.CHARACTERIZED)) 1 else 0,
                     characterized = result.characterized + if (evaluation == ReportedEvaluation.CHARACTERIZED) 1 else 0,
                     unsupported = result.unsupported + if (evaluation == ReportedEvaluation.UNSUPPORTED) 1 else 0,
