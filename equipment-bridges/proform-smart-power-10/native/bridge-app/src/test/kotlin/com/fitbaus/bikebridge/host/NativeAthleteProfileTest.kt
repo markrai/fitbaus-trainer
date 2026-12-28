@@ -56,6 +56,20 @@ class NativeAthleteProfileTest {
     }
 
     @Test
+    fun claimedWorkoutCountsAsAssignedWithoutInventingOriginalAthleteEvidence() {
+        val builder = ProfileInventoryBuilder()
+        val raw = """{"summary":{"external_session_id":"ride","activity":"bike","vo2_assessment":{"status":"estimated","estimate_ml_kg_min":35}}}""".toByteArray()
+        builder.add("ride", null, true, 2000, HistoryQuality.UNKNOWN_ATHLETE, raw, 120, 0, claimed = true)
+        val result = builder.result(0, 0, 0)
+        assertEquals(1, result.linkedCount)
+        assertEquals(1, result.claimedCount)
+        assertEquals(1, result.originalUnknownCount)
+        assertEquals(0, result.unknownCount)
+        assertNull(result.latestReportedVo2)
+        assertEquals(1, result.screeningReasons["Assigned history; original athlete evidence absent"])
+    }
+
+    @Test
     fun responseInventoryDistinguishesOwnershipAndPreliminaryCandidates() {
         val builder = ProfileInventoryBuilder()
         val raw = """{"summary":{"external_session_id":"ride","athlete_id":"phone","activity":"bike","workout_response":{"schemaVersion":1,"sessionId":"ride","athleteId":"phone","completion":{"cancelled":false},"evidence":{"bike":{"wattsProvenance":"measured_watts"}},"phases":[{"kind":"work","intensityId":"threshold"}]}}}""".toByteArray()
