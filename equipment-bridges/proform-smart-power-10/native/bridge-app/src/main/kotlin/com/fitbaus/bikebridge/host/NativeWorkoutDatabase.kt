@@ -95,7 +95,8 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
             createHistoryPreviews(db)
             backfillHistoryPreviews(db)
         }
-        createAthleteProfile(db)
+        if (oldVersion < 6) createAthleteProfile(db)
+        addEvidenceProvenance(db)
     }
 
     private fun createAthleteProfile(db: SQLiteDatabase) {
