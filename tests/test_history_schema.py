@@ -29,7 +29,8 @@ PREVIEWS = native_statements("private fun createHistoryPreviews(", "private fun 
 PROFILE = native_statements("private fun createAthleteProfile(", "private fun addEvidenceProvenance(")
 PROVENANCE = native_statements("private fun addEvidenceProvenance(", "private fun createSameBikeEpoch(")
 SAME_BIKE = native_statements("private fun createSameBikeEpoch(", "private fun createHistoryClaims(")
-CLAIMS = native_statements("private fun createHistoryClaims(", "fun claimUnassignedHistory(")
+CLAIMS = native_statements("private fun createHistoryClaims(", "private fun expandAthleteIdentity(")
+ATHLETES = native_statements("private fun expandAthleteIdentity(", "private fun activeId(")
 
 
 def execute(db, statements):
@@ -55,6 +56,8 @@ def initialize(db, version):
         execute(db, SAME_BIKE)
     if version >= 9:
         execute(db, CLAIMS)
+    if version >= 10:
+        expand_athletes(db)
 
 
 def upgrade(db, version):
@@ -72,7 +75,19 @@ def upgrade(db, version):
         execute(db, PROVENANCE)
     if version < 8:
         execute(db, SAME_BIKE)
-    execute(db, CLAIMS)
+    if version < 9:
+        execute(db, CLAIMS)
+
+
+def expand_athletes(db):
+    db.commit()
+    db.execute("PRAGMA foreign_keys=OFF")
+    try:
+        with db:
+            execute(db, ATHLETES)
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
+    finally:
+        db.execute("PRAGMA foreign_keys=ON")
 
 
 def receipt(db, archive=ARCHIVE):
@@ -131,13 +146,14 @@ class HistorySchemaTest(unittest.TestCase):
         self.assertEqual(1, len(PROVENANCE))
         self.assertEqual(2, len(SAME_BIKE))
         self.assertEqual(2, len(CLAIMS))
+        self.assertEqual(5, len(ATHLETES))
         self.assertIn('databaseName: String = "fitbaus-workouts.db"', NATIVE)
-        self.assertIn('databaseName, null, 9', NATIVE)
+        self.assertIn('databaseName, null, 10', NATIVE)
         create = NATIVE.split("override fun onCreate(", 1)[1].split("private fun createImportedHistory(", 1)[0]
         self.assertIn("createImportedHistory(db)", create)
         self.assertIn("ImportedHistorySchema.statements.forEach { db.execSQL(it) }", NATIVE)
         migration = NATIVE.split("override fun onUpgrade(", 1)[1].split("fun clearPending(", 1)[0]
-        self.assertIn("oldVersion in 1..8 && newVersion == 9", migration)
+        self.assertIn("oldVersion in 1..9 && newVersion == 10", migration)
         self.assertIn("if (oldVersion < 2) createEvidence(db)", migration)
         self.assertIn("if (oldVersion < 3) addStructuredColumns(db)", migration)
         self.assertIn("if (oldVersion < 4) createImportedHistory(db)", migration)
@@ -152,14 +168,17 @@ class HistorySchemaTest(unittest.TestCase):
         self.assertIn("if (oldVersion < 8) createSameBikeEpoch(db)", migration)
         self.assertIn("createHistoryClaims(db)", create)
         self.assertIn("createHistoryClaims(db)", migration)
-        self.assertNotIn("DROP TABLE", NATIVE + IMPORTED)
+        self.assertEqual(["DROP TABLE athlete_identity"], re.findall(r"DROP TABLE \w+", NATIVE + IMPORTED))
+        self.assertIn("expandAthleteIdentity(db)", create)
+        self.assertIn("expandAthleteIdentity(db)", migration)
+        self.assertIn("PRAGMA foreign_key_check", NATIVE)
 
     def test_upgrade_preserves_all_native_rows_and_matches_fresh_schema(self):
         fresh = self.database()
-        initialize(fresh, 9)
+        initialize(fresh, 10)
         expected_schema = fresh.execute(
             "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall()
-        for version in (1, 2, 3, 4, 5, 6, 7, 8):
+        for version in (1, 2, 3, 4, 5, 6, 7, 8, 9):
             with self.subTest(version=version):
                 db = self.database()
                 initialize(db, version)
@@ -174,6 +193,7 @@ class HistorySchemaTest(unittest.TestCase):
                     before[query] = db.execute(query).fetchall()
                 with db:
                     upgrade(db, version)
+                expand_athletes(db)
                 for query, rows in before.items():
                     self.assertEqual(rows, db.execute(query).fetchall())
                 self.assertEqual("active-native", db.execute(
@@ -182,6 +202,41 @@ class HistorySchemaTest(unittest.TestCase):
                     "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall())
                 self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
                 self.assertEqual((0,), db.execute("SELECT COUNT(*) FROM imported_workout").fetchone())
+
+    def test_v10_multiple_athletes_preserve_claims_profiles_and_isolate_history(self):
+        db = self.database()
+        initialize(db, 9)
+        self.seed_native(db, 9)
+        receipt(db)
+        insert_workout(db, sid="mine", athlete="phone-athlete")
+        insert_workout(db, sid="claimed")
+        insert_workout(db, sid="unassigned")
+        db.execute("INSERT INTO history_athlete_link VALUES (?,?,?,?)",
+                   ("com.markrai.fitbaus.trainer", "phone-athlete", "native-athlete", 1000))
+        db.execute("INSERT INTO imported_workout_claim VALUES ('claimed','native-athlete',2000)")
+        db.execute("INSERT INTO athlete_profile VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   ("native-athlete",1,40,180,70,None,35,1000,2000,2000))
+        before = {table: db.execute(f"SELECT * FROM {table}").fetchall() for table in
+                  ("athlete_profile","workout_session","workout_summary","workout_sample",
+                   "imported_workout","history_athlete_link","imported_workout_claim")}
+        expand_athletes(db)
+        for table, rows in before.items():
+            self.assertEqual(rows, db.execute(f"SELECT * FROM {table}").fetchall())
+        self.assertEqual((1,), db.execute("PRAGMA foreign_keys").fetchone())
+        db.execute("INSERT INTO athlete_identity VALUES (2,'second')")
+        db.execute("INSERT INTO athlete_display_name VALUES ('second','Second athlete')")
+        db.execute("UPDATE athlete_identity SET slot=3 WHERE athlete_id='native-athlete' AND slot=1")
+        db.execute("UPDATE athlete_identity SET slot=1 WHERE athlete_id='second'")
+        repository = (HOST / "UnifiedHistoryRepository.kt").read_text(encoding="utf-8")
+        query = re.search(r'val sql = """(.*?)"""\.trimIndent\(\)', repository, re.S).group(1)
+        self.assertEqual([("IMPORTED","unassigned")], [(row[0],row[1]) for row in db.execute(query,(20,0))])
+        self.assertEqual((0,),db.execute("SELECT COUNT(*) FROM athlete_profile WHERE athlete_id='second'").fetchone())
+        db.execute("UPDATE athlete_identity SET slot=4 WHERE athlete_id='second' AND slot=1")
+        db.execute("UPDATE athlete_identity SET slot=1 WHERE athlete_id='native-athlete'")
+        self.assertEqual({"mine","claimed","unassigned","old-native"}, {row[1] for row in db.execute(query,(20,0))})
+        self.assertEqual([],db.execute("PRAGMA foreign_key_check").fetchall())
+        for table, rows in before.items():
+            self.assertEqual(rows, db.execute(f"SELECT * FROM {table}").fetchall())
 
     def test_v9_claims_assign_only_unassigned_workouts_and_preserve_source_evidence(self):
         db = self.database()
@@ -338,7 +393,7 @@ class HistorySchemaTest(unittest.TestCase):
 
     def test_unified_page_query_reads_previews_without_raw_json(self):
         db = self.database()
-        initialize(db, 5)
+        initialize(db, 10)
         self.seed_native(db, 5)
         receipt(db)
         insert_workout(db)
