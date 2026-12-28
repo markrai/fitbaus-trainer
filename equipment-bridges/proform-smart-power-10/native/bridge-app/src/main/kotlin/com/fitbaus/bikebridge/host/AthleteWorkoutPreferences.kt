@@ -12,6 +12,15 @@ internal class AthleteWorkoutPreferences(context: Context) {
     fun read(athleteId: String): AthleteWorkoutPreference =
         AthleteWorkoutPreference(athleteId, prefs.getString(AthletePreferenceKeys.plan(athleteId), null))
 
+    fun adaptiveEnabled(athleteId: String): Boolean = prefs.getBoolean("adaptive:$athleteId", true)
+
+    fun setAdaptiveEnabled(athleteId: String, enabled: Boolean) {
+        require(athleteId.isNotBlank())
+        check(prefs.edit().putBoolean("adaptive:$athleteId", enabled).commit()) {
+            "Unable to save adaptive workout preference"
+        }
+    }
+
     fun save(athleteId: String, planId: String?): AthleteWorkoutPreference {
         require(athleteId.isNotBlank())
         val key = AthletePreferenceKeys.plan(athleteId)
