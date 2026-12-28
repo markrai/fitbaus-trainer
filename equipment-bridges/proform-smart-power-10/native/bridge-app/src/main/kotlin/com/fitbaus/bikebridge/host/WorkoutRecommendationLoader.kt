@@ -78,7 +78,7 @@ internal class WorkoutRecommendationLoader(context: Context) {
                             try {
                                 val evidence = db.adaptiveResponses(scope.athleteId, System.currentTimeMillis())
                                 catalog.plans.mapNotNull { plan ->
-                                    val frozen = AdaptiveWorkoutPrescription.freeze(catalog.freeze(plan.id), evidence)
+                                    val frozen = AdaptiveWorkoutPrescription.freeze(catalog.freeze(plan.id), evidence.responses, evidence.attempts)
                                     if (frozen.adaptiveReceipt == null) null else plan.id to frozen
                                 }.toMap()
                             } finally { db.close() }
