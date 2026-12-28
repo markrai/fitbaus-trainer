@@ -10,6 +10,10 @@ import android.database.sqlite.SQLiteOpenHelper
 import com.fitbaus.workout.FinishReason
 import com.fitbaus.workout.FrozenWorkoutPlan
 import com.fitbaus.workout.WorkoutEvidenceBuffer
+import com.fitbaus.workout.WorkoutEvidenceSource
+import com.fitbaus.workout.NativeWorkoutResponse
+import com.fitbaus.workout.NativeWorkoutResponseDeriver
+import com.fitbaus.workout.ResponseObservation
 import com.fitbaus.workout.WorkoutHistoryEntry
 import com.fitbaus.workout.WorkoutMetric
 import com.fitbaus.workout.WorkoutMetricStats
@@ -21,7 +25,7 @@ import com.fitbaus.workout.WorkoutSummary
 import java.util.UUID
 
 internal class NativeWorkoutDatabase(context: Context, databaseName: String = "fitbaus-workouts.db") :
-    SQLiteOpenHelper(context.applicationContext, databaseName, null, 6), WorkoutRepository {
+    SQLiteOpenHelper(context.applicationContext, databaseName, null, 7), WorkoutRepository {
     private val filesDir = context.applicationContext.filesDir
     private val evidence = WorkoutEvidenceBuffer()
 
@@ -45,6 +49,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         createImportedHistory(db)
         createHistoryPreviews(db)
         createAthleteProfile(db)
+        addEvidenceProvenance(db)
     }
 
     private fun createImportedHistory(db: SQLiteDatabase) {
@@ -82,7 +87,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..5 && newVersion == 6) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
+        check(oldVersion in 1..6 && newVersion == 7) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
         if (oldVersion < 2) createEvidence(db)
         if (oldVersion < 3) addStructuredColumns(db)
         if (oldVersion < 4) createImportedHistory(db)
@@ -100,6 +105,10 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
             "updated_ms INTEGER NOT NULL CHECK(updated_ms>=created_ms), vo2_observed_ms INTEGER, " +
             "CHECK((user_vo2 IS NULL AND vo2_observed_ms IS NULL) OR (user_vo2 IS NOT NULL AND " +
             "vo2_observed_ms IS NOT NULL AND vo2_observed_ms BETWEEN created_ms AND updated_ms)))")
+    }
+
+    private fun addEvidenceProvenance(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE workout_sample ADD COLUMN evidence_source TEXT")
     }
 
     private fun readProfile(db: SQLiteDatabase, id: String): NativeAthleteProfile? =
@@ -198,6 +207,25 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
                 }
             }
             WorkoutHistoryEntry(summary, stats)
+        }
+    }
+
+    fun nativeWorkoutResponse(summary: WorkoutSummary): NativeWorkoutResponse? {
+        if (summary.frozenPlan == null) return null
+        val db = readableDatabase
+        return db.rawQuery("SELECT active_sec,metric,value,evidence_source FROM workout_sample " +
+            "WHERE session_id=? AND active_sec<? ORDER BY active_sec,metric",
+            arrayOf(summary.sessionId, (summary.activeMs / 1000).toString())).use { cursor ->
+            val observations = sequence {
+                while (cursor.moveToNext()) {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                    val source = if (cursor.isNull(3)) WorkoutEvidenceSource.UNKNOWN else
+                        WorkoutEvidenceSource.valueOf(cursor.getString(3))
+                    yield(ResponseObservation(cursor.getLong(0), WorkoutMetric.valueOf(cursor.getString(1)),
+                        cursor.getDouble(2), source))
+                }
+            }
+            NativeWorkoutResponseDeriver.derive(summary, observations)
         }
     }
 
@@ -342,6 +370,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
                         put("value", sample.reading.value)
                         put("source_id", sample.reading.sourceId)
                         put("received_elapsed_ms", sample.reading.receivedElapsedMs)
+                        put("evidence_source", sample.reading.evidenceSource.name)
                     })
                 }
             }
