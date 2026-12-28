@@ -106,15 +106,15 @@ class NativeBridgeService : Service() {
         startHttpAndUsb()
         coreRetention = ConsoleCoreRetentionWorker.start(this)
         chestStrap = NativeChestStrap.create(this)
-        workouts = NativeWorkoutRuntime(this, readHeartRate = { chestStrap?.readingFor(workouts?.activeAthlete()?.id) }, bikeReady = {
+        workouts = NativeWorkoutRuntime(this, readHeartRate = { chestStrap?.readingFor(workouts?.athleteScope()) }, bikeReady = {
             val current = session.snapshot()
             session.phase() == UsbPhase.Streaming && current.connected && current.initialized &&
                 controllerWorkout?.view()?.canResumeRecording == true &&
                 current.machine.maxResistanceLevel >= 15.0 &&
                 current.rpm.current && current.resistance.current
-        }, controllerWorkout = controllerWorkout, stagingControl = stagingControl, onAthleteSelected = { athlete, onlyAthlete ->
+        }, controllerWorkout = controllerWorkout, stagingControl = stagingControl, onAthleteSelected = { scope, onlyAthlete ->
             handler.post {
-                if (workouts?.activeAthlete()?.id == athlete.id) chestStrap?.bindAthlete(athlete.id, onlyAthlete)
+                if (workouts?.athleteScope() == scope) chestStrap?.bindAthlete(scope, onlyAthlete)
             }
         })
     }
@@ -157,12 +157,12 @@ class NativeBridgeService : Service() {
     internal fun workoutRuntime(): NativeWorkoutRuntime? = workouts
 
     internal fun chestStrap(): NativeChestStrap? = chestStrap?.takeIf {
-        it.athleteId() != null && it.athleteId() == workouts?.activeAthlete()?.id
+        it.athleteScope() != null && it.athleteScope() == workouts?.athleteScope()
     }
 
     internal fun displayedHeartRate(): HeartRateView? =
         if (chestStrap != null && chestStrap()?.selected() == true)
-            chestStrap()?.readingFor(workouts?.activeAthlete()?.id)?.let { HeartRateView(it.bpm, true) }
+            chestStrap()?.readingFor(workouts?.athleteScope())?.let { HeartRateView(it.bpm, true) }
         else if (chestStrap != null && chestStrap() == null) null
         else BridgeProcess.heartRate().view()
 
