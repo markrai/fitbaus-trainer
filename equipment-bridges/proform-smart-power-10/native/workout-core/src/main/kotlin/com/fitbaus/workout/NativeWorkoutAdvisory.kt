@@ -142,12 +142,14 @@ public class NativeWorkoutAdvisory {
         val p = phase.phase
         val duration = ((phase.endMs - phase.startMs) / 1000L).toInt()
         val elapsed = ((active - phase.startMs) / 1000L).toInt()
+        val seed = if (duration >= 180) AdaptiveWorkoutPrescription.initialResistance(session.frozenPlan.adaptiveReceipt, p, validHr?.bpm) else null
         val input = BaselineGuidanceInput(p.phaseId, p.kind, elapsed, duration, session.frozenPlan.plan.intent,
-            p.heartRate.min, p.heartRate.max, emptyList(), completed)
+            p.heartRate.min, p.heartRate.max, emptyList(), completed, seed)
         val inheritedWorkTarget = changedPhase && p.kind == NativePhaseKind.WORK && state.nextWorkResistance != null
+        val personalizedIncrease = changedPhase && seed == 9 && state.nextWorkResistance == null
         val baseline = ProFormBaselineGuidance.recommend(input, state)
         if (baseline.resistance != observed.value) {
-            if (validHr != null && (inheritedWorkTarget || baseline.priorEvaluation?.classification != null)) {
+            if (validHr != null && (personalizedIncrease || inheritedWorkTarget || baseline.priorEvaluation?.classification != null)) {
                 pendingHrTarget = baseline.resistance
             }
             state = baseline.state

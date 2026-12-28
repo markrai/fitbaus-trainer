@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package com.fitbaus.bikebridge.host
+
+import android.database.sqlite.SQLiteDatabase
+import com.fitbaus.workout.AdaptiveEvidenceOrigin
+import com.fitbaus.workout.AdaptiveResponseEvidence
+import com.fitbaus.workout.NativePhaseKind
+import com.fitbaus.workout.ResponseScalar
+import com.fitbaus.workout.WorkoutEvidenceSource
+import com.fitbaus.workout.WorkoutMetric
+import kotlin.math.abs
+
+internal object AdaptiveResponsePolicy {
+    fun observation(session: String, ended: Long, intensity: String, origin: AdaptiveEvidenceOrigin,
+        duration: Long, hr: ResponseScalar?, rpm: ResponseScalar?, watts: ResponseScalar?,
+        resistance: ResponseScalar?): AdaptiveResponseEvidence? {
+        if (duration < 180 || intensity !in setOf("aerobic_base", "threshold") ||
+            hr == null || rpm == null || watts == null || resistance == null) return null
+        if (hr.coverageRatio < 0.6 || rpm.coverageRatio < 0.6 || watts.coverageRatio < 0.6 ||
+            resistance.coverageRatio < 0.1 || resistance.sampleCount < 12) return null
+        if (hr.median !in 80.0..200.0 || hr.max - hr.min > 30 ||
+            abs(hr.end - hr.median) > 15 || rpm.median !in 68.0..72.0 || rpm.max - rpm.min > 8 ||
+            watts.median !in 30.0..600.0 || watts.max - watts.min > watts.median * 0.25 ||
+            resistance.min != resistance.max || resistance.median !in 1.0..15.0 ||
+            resistance.median % 1.0 != 0.0) return null
+        return runCatching { AdaptiveResponseEvidence(session, ended, intensity, origin, hr.median,
+            resistance.median.toInt(), watts.median) }.getOrNull()
+    }
+}
+
+internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabase, private val db: SQLiteDatabase) {
+    fun read(owner: String, now: Long): List<AdaptiveResponseEvidence> {
+        val since = maxOf(0L, now - 90L * WorkoutRecommendationPolicy.DAY_MS)
+        val args = arrayOf(owner, since.toString(), now.toString())
+        val evidence = mutableListOf<AdaptiveResponseEvidence>()
+        val nativeKeys = db.rawQuery("SELECT s.session_id FROM workout_summary s JOIN workout_session w ON w.id=s.session_id " +
+            "WHERE s.athlete_id=? AND s.ended_ms>=? AND s.ended_ms<=? AND w.status='COMPLETED' " +
+            "AND s.unknown_gap=0 AND s.paused_ms=0 AND s.active_ms BETWEEN 180000 AND 10800000 " +
+            "AND s.started_ms>=0 AND ABS(s.ended_ms-s.started_ms-s.active_ms)<=5000 " +
+            "AND w.frozen_plan IS NOT NULL AND w.same_bike_epoch=(SELECT epoch_id FROM same_bike_epoch WHERE slot=1) " +
+            "ORDER BY s.ended_ms DESC,s.session_id LIMIT 8", args).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        }
+        for (key in nativeKeys) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val summary = database.nativeWorkout(HistoryKey(HistoryOrigin.NATIVE, key))?.summary ?: continue
+            val response = database.nativeWorkoutResponse(summary) ?: continue
+            for (phase in response.phases) {
+                if (phase.phase.kind != NativePhaseKind.WORK || phase.phase.phaseId != "sustain") continue
+                if (phase.phase.intensityId !in setOf("aerobic_base", "threshold") || phase.completedDurationSec < 180) continue
+                val sources = phase.sources
+                val actual = phase.metrics[WorkoutMetric.ACTUAL_RESISTANCE]
+                val requested = phase.metrics[WorkoutMetric.RESISTANCE]
+                val phaseObservation = if (
+                    sources[WorkoutMetric.HR] == setOf(WorkoutEvidenceSource.DIRECT_HR) &&
+                    sources[WorkoutMetric.RPM] == setOf(WorkoutEvidenceSource.CONTROLLER_CADENCE) &&
+                    sources[WorkoutMetric.WATTS] == setOf(WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS) &&
+                    sources[WorkoutMetric.ACTUAL_RESISTANCE] == setOf(WorkoutEvidenceSource.CONTROLLER_ACTUAL_LEVEL_READBACK) &&
+                    sources[WorkoutMetric.RESISTANCE] == setOf(WorkoutEvidenceSource.CONTROLLER_REQUESTED_LEVEL_READBACK) &&
+                    actual != null && requested != null && requested.coverageRatio >= 0.1 &&
+                    requested.min == actual.min && requested.max == actual.max
+                ) AdaptiveResponsePolicy.observation(key, summary.endedWallMs, phase.phase.intensityId,
+                    AdaptiveEvidenceOrigin.NATIVE, phase.completedDurationSec, phase.metrics[WorkoutMetric.HR],
+                    phase.metrics[WorkoutMetric.RPM], phase.metrics[WorkoutMetric.WATTS], actual) else null
+                val observation = phaseObservation ?: SameBikeReader(db).windows(key, summary.activeMs)
+                    .lastOrNull { it.startSecond >= phase.activeStartSec + 10 &&
+                        it.startSecond + 120 <= phase.activeStartSec + phase.completedDurationSec &&
+                        it.reportedWatts in 30..600 }?.let {
+                        AdaptiveResponseEvidence(key, summary.endedWallMs, phase.phase.intensityId,
+                            AdaptiveEvidenceOrigin.NATIVE, it.steadyHr, it.resistance, it.reportedWatts.toDouble())
+                    }
+                observation?.let(evidence::add)
+            }
+        }
+        val disallowed = HistoryQuality.INVALID_TIMING or HistoryQuality.LONG_SESSION or HistoryQuality.OVERLAPPING_SESSION or
+            HistoryQuality.INCOMPLETE_EVIDENCE or HistoryQuality.ATHLETE_MISMATCH
+        db.rawQuery("SELECT w.session_id,w.source_athlete_id,w.ended_ms,w.active_ms,w.original_row_json " +
+            "FROM imported_workout w JOIN imported_workout_ownership o ON o.session_id=w.session_id " +
+            "WHERE o.native_athlete_id=? AND w.ended_ms>=? AND w.ended_ms<=? AND w.activity='bike' " +
+            "AND w.intent IN ('aerobic_base','aerobic_volume','threshold') AND w.source_athlete_id IS NOT NULL AND w.active_ms BETWEEN 180000 AND 10800000 " +
+            "AND w.started_ms>=0 AND ABS(w.ended_ms-w.started_ms-w.active_ms)<=5000 " +
+            "AND (w.paused_ms IS NULL OR w.paused_ms=0) AND (w.quality_flags & $disallowed)=0 " +
+            "ORDER BY w.ended_ms DESC,w.session_id LIMIT 16", args).use { cursor ->
+            while (cursor.moveToNext()) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                val id = cursor.getString(0)
+                val originalOwner = cursor.getString(1)
+                val ended = cursor.getLong(2)
+                try {
+                    val summary = HistoryJson.parse(cursor.getBlob(4)).historyObject()["summary"].historyObject()
+                    if (summary["athlete_id"] != originalOwner || summary["external_session_id"] != id ||
+                        HistoryQuality.instant(summary["endedAt"]) != ended ||
+                        HistoricalProgressionPolicy.machine(summary, id) == null) continue
+                    val response = summary["workout_response"]
+                    if (!HistoricalResponseReader.valid(response, originalOwner, id)) continue
+                    val row = response.historyObject()
+                    val completion = row["completion"].historyObject()
+                    if (HistoricalPassiveEvidence.responseSecond(completion["completedActiveSec"]) != cursor.getLong(3) / 1000) continue
+                    for (item in row["phases"].historyArray()) {
+                        val phase = item.historyObject()
+                        if (phase["kind"] != "work" || phase["phaseId"] != "sustain" ||
+                            (phase["watts"] as? Map<*, *>)?.get("provenance") != "measured_watts") continue
+                        val intensity = phase["intensityId"] as? String ?: continue
+                        AdaptiveResponsePolicy.observation(id, ended, intensity, AdaptiveEvidenceOrigin.HISTORICAL_REPORTED,
+                            HistoricalPassiveEvidence.responseSecond(phase["completedDurationSec"]),
+                            HistoricalPassiveEvidence.scalar(phase["hr"]), HistoricalPassiveEvidence.scalar(phase["cadenceRpm"]),
+                            HistoricalPassiveEvidence.scalar(phase["watts"]), HistoricalPassiveEvidence.scalar(phase["observedResistance"]))
+                            ?.let(evidence::add)
+                    }
+                } catch (_: HistoryFormatException) {
+                    continue
+                }
+            }
+        }
+        return evidence
+    }
+}

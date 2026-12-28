@@ -50,10 +50,10 @@ internal class SameBikeReader(private val db: SQLiteDatabase) {
         }
     }
 
-    private fun windows(ride: Ride): List<SameBikeWindow> =
+    fun windows(sessionId: String, activeMs: Long): List<SameBikeWindow> =
         db.rawQuery("SELECT active_sec,metric,value,source_id,received_elapsed_ms,evidence_source FROM workout_sample " +
             "WHERE session_id=? AND active_sec<? ORDER BY active_sec,metric",
-            arrayOf(ride.id, (ride.active / 1000).toString())).use { cursor ->
+            arrayOf(sessionId, (activeMs / 1000).toString())).use { cursor ->
             val samples = sequence {
                 while (cursor.moveToNext()) {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
@@ -64,7 +64,7 @@ internal class SameBikeReader(private val db: SQLiteDatabase) {
                         WorkoutMetricReading(cursor.getInt(2), cursor.getString(3), cursor.getLong(4), source)))
                 }
             }
-            SameBikeProgression.windows(ride.active / 1000, samples)
+            SameBikeProgression.windows(activeMs / 1000, samples)
         }
 
     fun read(): SameBikeComparison {
@@ -90,7 +90,7 @@ internal class SameBikeReader(private val db: SQLiteDatabase) {
                 reject("Crosses UTC date boundary")
                 continue
             }
-            val windows = windows(ride)
+            val windows = windows(ride.id, ride.active)
             if (windows.isEmpty()) {
                 reject("No qualifying settled HR and workload window")
                 continue
