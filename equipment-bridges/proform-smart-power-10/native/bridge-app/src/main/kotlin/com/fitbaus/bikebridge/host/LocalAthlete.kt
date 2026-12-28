@@ -4,6 +4,10 @@ package com.fitbaus.bikebridge.host
 
 internal data class LocalAthlete(val id: String, val name: String, val active: Boolean)
 
+internal data class AthleteScope(val athleteId: String, val token: String)
+
+internal data class AthleteSelection(val athlete: LocalAthlete, val scope: AthleteScope)
+
 internal sealed class LocalAthleteChange {
     data class Select(val id: String) : LocalAthleteChange()
     data class Create(val name: String) : LocalAthleteChange()
