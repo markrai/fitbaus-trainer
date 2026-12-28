@@ -44,7 +44,7 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
     private val epoch = UUID.randomUUID().toString()
     private val evidence = NativeHeartRateEvidence { epoch }
     private val retries = HeartRateReconnectBudget()
-    @Volatile private var boundAthlete: String? = null
+    @Volatile private var boundScope: AthleteScope? = null
     private var address: String? = null
     private var name: String? = null
     @Volatile private var hasSelection = false
@@ -61,11 +61,12 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
     private var scanTimeout: Runnable? = null
     private var closed = false
 
-    fun athleteId(): String? = boundAthlete
+    fun athleteScope(): AthleteScope? = boundScope
 
-    fun bindAthlete(athleteId: String, onlyAthlete: Boolean) {
-        if (closed || boundAthlete == athleteId) return
-        boundAthlete = null
+    fun bindAthlete(scope: AthleteScope, onlyAthlete: Boolean) {
+        if (closed || boundScope == scope) return
+        val athleteId = scope.athleteId
+        boundScope = null
         stopScan()
         devices.clear()
         scanStatus = null
@@ -87,19 +88,19 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
         name = prefs.getString(AthletePreferenceKeys.strapName(athleteId), null)
         hasSelection = address != null
         status = "No native strap selected for this athlete"
-        boundAthlete = athleteId
+        boundScope = scope
         if (address != null) connect()
     }
 
-    fun selected(): Boolean = boundAthlete != null && hasSelection
+    fun selected(): Boolean = boundScope != null && hasSelection
 
-    fun readingFor(athleteId: String?): NativeHeartRateObservation? {
-        if (athleteId == null || boundAthlete != athleteId) return null
+    fun readingFor(scope: AthleteScope?): NativeHeartRateObservation? {
+        if (scope == null || boundScope != scope) return null
         val observation = evidence.fresh(SystemClock.elapsedRealtime())
-        return observation?.takeIf { boundAthlete == athleteId }
+        return observation?.takeIf { boundScope == scope }
     }
 
-    fun reading(): NativeHeartRateObservation? = readingFor(boundAthlete)
+    fun reading(): NativeHeartRateObservation? = readingFor(boundScope)
 
     fun view(): ChestStrapView = ChestStrapView(
         if (address == null) null else name ?: "Remembered chest strap",
@@ -107,7 +108,7 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
     )
 
     fun scan() {
-        if (closed || boundAthlete == null || scanCallback != null) return
+        if (closed || boundScope == null || scanCallback != null) return
         devices.clear()
         try {
             val radio = adapter
@@ -169,7 +170,7 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
 
     fun select(deviceAddress: String) {
         if (closed) return
-        val owner = boundAthlete ?: return
+        val owner = boundScope?.athleteId ?: return
         val device = devices[deviceAddress] ?: return
         stopScan()
         address = device.address
@@ -180,7 +181,7 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
     }
 
     fun reconnect() {
-        if (closed || boundAthlete == null || address == null) return
+        if (closed || boundScope == null || address == null) return
         cancelRetry()
         retries.reset()
         connect()
@@ -188,7 +189,7 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
 
     fun forget() {
         if (closed) return
-        val owner = boundAthlete ?: return
+        val owner = boundScope?.athleteId ?: return
         stopScan()
         cancelRetry()
         disconnectGatt()
@@ -329,7 +330,7 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
     }
 
     override fun close() {
-        boundAthlete = null
+        boundScope = null
         closed = true
         stopScan()
         cancelRetry()
