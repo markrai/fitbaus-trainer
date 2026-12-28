@@ -246,6 +246,25 @@ internal class NativeWorkoutRuntime(
         latestAdvisory = null
     }
 
+    fun deleteHistory(key: HistoryKey, onResult: (WorkoutResult) -> Unit) {
+        worker.execute {
+            val current = coordinator.view()
+            val result = when {
+                closed || !current.ready -> WorkoutResult.STORAGE_FAILED
+                importState.get().running || current.session?.terminal == false -> WorkoutResult.REJECTED
+                key.origin == HistoryOrigin.NATIVE -> coordinator.deleteCompletedHistory(key.sessionId) {
+                    database.deleteHistory(key)
+                }.also { publish() }
+                else -> try {
+                    if (database.deleteHistory(key)) WorkoutResult.APPLIED else WorkoutResult.NO_OP
+                } catch (_: Exception) {
+                    WorkoutResult.STORAGE_FAILED
+                }
+            }
+            try { onResult(result) } catch (_: Exception) { Log.w(TAG, "History deletion callback failed") }
+        }
+    }
+
     fun history(offset: Int, onResult: (Result<List<WorkoutHistoryEntry>>) -> Unit) {
         if (closed) {
             onResult(Result.failure(IllegalStateException("Workout runtime closed")))
