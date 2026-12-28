@@ -764,3 +764,62 @@ from the rider's performance; HE.5 refines the algorithms from actual
 riding. Formal absolute VO2 calibration remains distinct from these
 provisional recommendations. HE.4.1 does not use a historical VO2 estimate
 as a measured capacity or infer new physiological targets from it.
+
+
+## HE.4.2 — Active response-derived targets
+
+Enable Adaptive personalization by default, with a per-athlete persisted
+On/Off control in Profile. The first implementation adjusts the existing
+sustained aerobic-base (including aerobic-volume) and threshold work
+phases. Freestyle, warm-up, recovery, cooldown and interval/VO2 sessions
+retain their existing targets. This is an experimental training heuristic,
+not an estimate of a physiological threshold or an absolute watt prescription.
+
+The recommendation worker publishes the training recommendation first,
+then computes adaptive previews on the same separate analysis executor.
+Look back up to 90 days, inspect at most eight recent native structured
+rides and sixteen assigned imported aerobic/threshold rides. Prefer the
+latest usable current-equipment native response for the matching intensity,
+falling back to a reported imported phase response with original identity,
+machine selection and timing checks. No minimum multi-date fitness trend,
+formal VO2 estimate or promotion of old measured_watts labels is required.
+
+Native phase observations require direct HR, controller cadence and
+reported watts, independent actual and requested level readbacks that
+agree, at least three minutes of recorded work, 60% HR/cadence/watt
+coverage, 10% level coverage and stable scalar ranges. If the overall
+phase varies, use the last qualifying paired two-minute same-bike window
+inside that phase. Imported responses use the corresponding stored scalar
+statistics and reported observed level with the original response contract
+validation; historical source summaries are not revalidated against all
+raw samples. Both paths keep power as reported, not calibrated. Native
+equipment epochs remain shared and source selection is athlete-specific.
+
+Shift the original HR band toward the observed median/steady HR by at most
+5 BPM downward; never raise its ceiling. Choose an initial sustained-work
+level of R7, R8 or R9 relative to the existing R8 baseline. R9 requires
+current-equipment native evidence and fresh current HR at or below the
+frozen target ceiling; historical evidence cannot select R9. Subsequent
+adjustments use the existing live guidance engine, cadence, freshness,
+rate limits, manual control and R1–R15 automatic resistance bounds.
+The initial-level decision is not an absolute watt range.
+
+The exact preview shown before Start is frozen when the athlete starts;
+if a previously displayed adapted preview becomes stale, reject Start
+rather than silently substitute a different prescription. Standard
+workouts remain usable while analysis runs or when no adjustment is
+supported. Store the algorithm, evidence session/date/source, observed
+HR/level/reported watts, original target, target shift and initial level
+in an optional versioned A trailer in the frozen plan payload. Existing
+payloads remain readable, but older app builds do not understand the
+new personalized payload format. No SQLite schema change. History shows
+the original and adapted target and evidence date, and restore retains
+the frozen plan. Disabling the setting affects subsequent workouts,
+not an already frozen active session.
+
+HE.4.3 will adapt subsequent prescriptions more systematically from
+performance; HE.5 will tune these choices from actual rides. The exact
+availability of useful responses in private history, console latency,
+physical control behavior and multi-rider qualification remain pending
+operator testing. No claim of independently qualified watts or clinical
+fitness calibration is made.
