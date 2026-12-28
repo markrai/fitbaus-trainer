@@ -981,13 +981,13 @@ class PairingActivity : Activity() {
 
     private fun chooseChestStrap() {
         val strap = NativeBridgeService.instance?.chestStrap() ?: return
-        val owner = strap.athleteId() ?: return
+        val owner = strap.athleteScope() ?: return
         val devices = strap.view().devices
         if (devices.isEmpty()) return
         AlertDialog.Builder(this)
             .setTitle("Choose heart-rate chest strap")
             .setItems(devices.map { it.name + " (" + it.address + ")" }.toTypedArray()) { _, index ->
-                if (uiAlive(SettingsTab.Basic) && NativeBridgeService.instance?.chestStrap() === strap && strap.athleteId() == owner) {
+                if (uiAlive(SettingsTab.Basic) && NativeBridgeService.instance?.chestStrap() === strap && strap.athleteScope() == owner) {
                     strap.select(devices[index].address)
                     refreshChestStrap()
                 }
