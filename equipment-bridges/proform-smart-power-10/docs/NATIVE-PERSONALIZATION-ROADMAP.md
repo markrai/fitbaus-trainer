@@ -361,3 +361,68 @@ Do not use ordinary VO2-intent interval workouts as a substitute.
 No schema change in the estimator-foundation PR; live collection and
 promotion remain outstanding. CI and real historical replay remain to
 be verified.
+
+
+## NW.8.1 disposition and NW.8.2 — Same-bike cardiovascular progression
+
+The 2026-12-28 private workload investigation found controller output
+repeatable within 1 W in 1,208 matched retained native/phone samples.
+The controller's watts are a calculated, controller-reported workload
+indicator, not independently validated physical power. Relative same-bike
+comparison may proceed; absolute VO2 and watt prescription remain gated.
+This is a distinct descriptive algorithm, not an extension of the measured
+or calibrated power classes in fitness-refinement-v2.
+
+Schema v8 records a prospective equipment configuration epoch. In Profile,
+the rider explicitly confirms the ProForm bike and starts a new period
+after changing the bike, brake, controller, firmware or configuration.
+Only newly started native sessions receive that epoch ID. Changing the
+epoch leaves all old workout records intact but removes them from the
+current comparison. The owner attestation is not a unique hardware serial
+verification; the independent actual-level source is recorded only on the
+existing qualified FitnessBike firmware-83, maximum-R22 controller path.
+Existing imported/native rides are not retrospectively bound to an epoch.
+
+The existing poll cadence and controller writes are unchanged. Field 18
+is stored as ACTUAL_RESISTANCE with CONTROLLER_ACTUAL_LEVEL_READBACK only
+when independently polled and current; field 2 remains separate. Both
+retain receipt time and poll identity. New bike poll identities include
+runtime and telemetry continuity generation. Controller-reported watts
+remain CONTROLLER_REPORTED_WATTS.
+
+Same-bike-hr-v1 is a conservative initial policy, not a clinically
+validated fitness threshold. It uses only completed current-epoch native
+rides owned by the current athlete, with consistent wall/active timing,
+no pause, unknown gap or overlapping ride. It scans up to four hours
+per ride, excludes the first five minutes, and requires ten seconds of
+settling followed by two 60-second windows. Watts and cadence must
+originate from the identical poll; requested and independent actual
+levels must agree and each be no more than 2.5 s older. Require constant
+level 1–15, cadence 69–71 with median 70, a stable controller workload
+within 3 W of its integer median, no matched observation gap over 3 s,
+one controller continuity generation, and at least 45 paired direct-HR
+observations in each minute within 1 s of the bike reading. Require one
+strap generation, HR 80–200, final two means within 5 BPM and HR range
+at most 20 BPM. No synthetic values or commanded resistance substitute
+for missing measurements.
+
+Group qualifying windows at exact matched resistance and median reported
+watts; one UTC date gets one median contribution. Select the first
+cohort to reach six dates, with deterministic resistance/watt tie breaks,
+not the best apparent improvement. Compare medians of the first and last
+three dates. Flag a meaningful descriptive change only when their daily
+ranges do not overlap and the magnitude is at least max(5 BPM, twice
+the larger within-period median absolute deviation). These are
+predeclared engineering gates, not a clinical measure or automatic
+fitness rating. A null or unchanged result is valid. Display baseline
+and recent HR, matched load, evidence counts and dates on Profile.
+Rebuild from current committed history on open/refresh, checking epoch
+and source-set consistency; deletion removes the contributing evidence.
+
+Historical workload comparison remains a separately labeled reported
+result. No old native or imported ride has verified prospective epoch
+and independent field-18 evidence. No historical migration/relabeling,
+no formal calibration, and no changes to workout execution or
+prescription authority. Physical capture cadence and the availability of
+qualifying windows must be verified on the actual bike; the policy is
+intentionally conservative and may initially yield insufficient evidence.
