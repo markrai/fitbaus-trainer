@@ -615,3 +615,50 @@ epoch or promote to fitness state. No database migration or live
 control changes. Actual eligibility counts and responsiveness require
 console validation. MP.1 is next, followed by MP.2 before shadow
 recommendations.
+
+
+## MP.1 — Local athlete creation and selection
+
+The console now supports named local athletes with a stable UUID per
+athlete and one selected athlete persisted in slot 1. The existing
+single athlete retains its exact ID, profile, summaries, source links,
+claims and samples, initially displayed as Athlete 1 until renamed.
+New athletes have no copied demographics, fitness evidence or history.
+The Dashboard shows the selected name and offers a Switch athlete
+action; the Profile picker offers selection, creation and rename.
+Names are trimmed, 1–40 characters, nonempty, without control characters
+and unique case-insensitively; at most 32 athletes. No deletion, remote
+accounts, password authentication, or automatic rider identification.
+
+Schema v10 replaces only the athlete_identity table to widen its slot
+constraint, copying the existing rows verbatim. A separate display-name
+table references the same stable IDs. The SQLiteOpenHelper disables
+foreign-key enforcement only during creation or upgrade, verifies
+foreign_key_check before commit, and enables enforcement on open.
+All dependent tables and original source data remain intact. The
+migration must be qualified on the API 22 console before deployment
+is regarded as verified.
+
+Selection changes run on the existing service worker, serialized with
+workout starts and history imports. Both runtime and durable database
+guards reject changes during nonterminal workouts; the controller must
+be Idle (when present). Selection transactions require the expected
+current identity; new starts carry the athlete displayed on Dashboard
+and check the durable owner before creating a session. A terminal
+checkpoint remains global for coordinator continuity but its last-ride
+display is suppressed when another athlete is selected. Switching
+cancels the old Profile analysis and returns to Dashboard. Profile
+edits and bulk claims carry the expected selected athlete identity.
+History listing/detail/deletion and Profile diagnostic readers scope
+assigned records to the selected athlete; unassigned imports remain
+visible for explicit local claiming. Imported original-owner and
+physiological admission rules are unchanged. Local profiles are a
+convenience feature, not an authentication or privacy boundary.
+
+Equipment configuration remains shared; same-bike comparisons and
+historical fitness readers already filter by selected athlete.
+MP.2 will complete the athlete-scoped workout preference and fitness
+lifecycle review, including device-global learning and settings where
+applicable, and qualify two-rider switching, new workout capture,
+imports, deletion and evidence replay on the console. No workout
+prescription or resistance-control changes in MP.1.
