@@ -55,6 +55,7 @@ internal class NativeWorkoutRuntime(
     private val bike = AtomicReference(BikeReadings(null, null, null))
     private val database = NativeWorkoutDatabase(context)
     private val preferences = AthleteWorkoutPreferences(context)
+    private val recommendationLoader = WorkoutRecommendationLoader(context)
     @Volatile private var preferredWorkout: AthleteWorkoutPreference? = null
     private val importDirectory = context.applicationContext.cacheDir
     private val importState = AtomicReference(HistoryImportStatus())
@@ -99,9 +100,26 @@ internal class NativeWorkoutRuntime(
 
     fun preferredPlanId(athleteId: String): String? = preferredWorkout?.takeIf { it.athleteId == athleteId }?.planId
 
+    fun recommendation(): RecommendationPublication? = athleteScope()?.let(recommendationLoader::current)
+
+    fun invalidateRecommendation() = recommendationLoader.invalidate()
+
+    fun requestRecommendation() {
+        val scope = athleteScope() ?: return
+        val available = plans()
+        if (available.isEmpty()) return
+        fun eligible(): Boolean {
+            val current = view()
+            return !closed && athleteScope() == scope && current.ready && !current.storageError &&
+                current.session?.terminal != false && !importState.get().running
+        }
+        if (eligible()) recommendationLoader.request(scope, available, ::eligible)
+    }
+
     private fun publishAthlete(athlete: LocalAthlete, onlyAthlete: Boolean) {
         val previous = selectedAthlete?.id
         if (previous != athlete.id) {
+            invalidateRecommendation()
             preferredWorkout = runCatching { preferences.read(athlete.id) }.getOrNull()
             database.clearPending()
             resetBikeReadings()
@@ -116,7 +134,8 @@ internal class NativeWorkoutRuntime(
             .onFailure { Log.w(TAG, "Athlete peripheral binding unavailable") }
     }
 
-    fun choosePreferredWorkout(expectedAthlete: String, planId: String?, onResult: (WorkoutResult) -> Unit) {
+    fun choosePreferredWorkout(expectedAthlete: String, planId: String?, onResult: (WorkoutResult) -> Unit,
+        expectedScope: AthleteScope? = null) {
         if (closed) {
             onResult(WorkoutResult.STORAGE_FAILED)
             return
@@ -126,6 +145,7 @@ internal class NativeWorkoutRuntime(
             val result = when {
                 closed || !current.ready -> WorkoutResult.STORAGE_FAILED
                 current.session?.terminal == false || importState.get().running || selectedAthlete?.id != expectedAthlete ||
+                    (expectedScope != null && athleteScope() != expectedScope) ||
                     (planId != null && plans().none { it.id == planId }) -> WorkoutResult.REJECTED
                 else -> try {
                     preferredWorkout = preferences.save(expectedAthlete, planId)
@@ -194,6 +214,7 @@ internal class NativeWorkoutRuntime(
                 importState.set(HistoryImportStatus(message = reason ?: "History import failed. Check storage and archive."))
                 Log.w(TAG, "History import failed: " + error.javaClass.simpleName)
             } finally {
+                invalidateRecommendation()
                 copy?.delete()
             }
         }
@@ -342,6 +363,7 @@ internal class NativeWorkoutRuntime(
                     WorkoutResult.STORAGE_FAILED
                 }
             }
+            if (result == WorkoutResult.APPLIED) invalidateRecommendation()
             try { onResult(result) } catch (_: Exception) { Log.w(TAG, "History deletion callback failed") }
         }
     }
@@ -525,6 +547,8 @@ internal class NativeWorkoutRuntime(
         val next = coordinator.view()
         if (next.ready && next.session?.status == WorkoutStatus.PAUSED) stagingControl?.pauseAutomatic()
         latest = next
+        if (previous.session?.id != next.session?.id || previous.session?.status != next.session?.status || previous.ready != next.ready)
+            invalidateRecommendation()
         if (next.ready && selectedAthlete == null) {
             runCatching {
                 val athletes = database.localAthletes()
@@ -598,6 +622,7 @@ internal class NativeWorkoutRuntime(
     override fun close() {
         if (closed) return
         closed = true
+        recommendationLoader.close()
         cancelStagingTest()
         worker.execute {
             sampling?.cancel(false)

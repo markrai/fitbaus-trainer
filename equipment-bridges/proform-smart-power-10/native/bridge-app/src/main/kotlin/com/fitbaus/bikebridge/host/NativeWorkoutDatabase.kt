@@ -353,6 +353,9 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         }
     }
 
+    fun recommendationHistory(athleteId: String, now: Long): List<RecommendationRide> =
+        readForAthlete(athleteId) { RecommendationHistoryReader(readableDatabase).read(athleteId, now) }
+
     fun historicalProgression(detailed: Boolean): HistoricalProgression = HistoricalProgressionReader(readableDatabase).read(detailed)
 
     fun historicalProfileOverview(): HistoricalProfileOverview = HistoricalProfileOverviewReader(readableDatabase).read()

@@ -713,3 +713,54 @@ or change to live prescription authority. The API 22 Bluetooth and
 two-rider capture tests require the actual console; CI source and
 pure-policy tests are not a substitute. HE.4 shadow recommendations
 are next after these checks.
+
+
+## HE.4.1 — Active workout recommendations
+
+The operator elected to proceed with practical, active personalization
+for the experimental local console rather than requiring a shadow-only
+recommendation phase. Dashboard now displays an athlete-specific workout
+recommendation, its rationale and seven-day evidence counts. Use recommended
+workout selects and remembers the existing catalog plan for that athlete;
+Start remains a separate explicit action. The user can ignore it and choose
+any other workout. No target or resistance changes are introduced in HE.4.1.
+
+Training-balance-v1 reads up to 28 days of assigned imported cycling history
+and completed native summary metadata for the selected athlete, including
+claimed imports with usable timing. It excludes invalid/long/overlapping
+timing, unknown native gaps, future records and implausible duration.
+It removes overlapping admitted intervals across the two sources to avoid
+double counting. Recorded active time and plausible legacy reported
+duration remain distinguishable. Missing intent is not assumed to be
+aerobic or demanding. Cancelled historical rides can contribute recorded
+training time. Intent describes the plan, not verified physiological effort.
+
+The initial deterministic engineering policy favors recovery after a
+demanding session in the last 48 hours, a long session in the last 24
+hours, or insufficient recent history. It favors familiar aerobic work
+when recent demanding sessions need balancing. Threshold can be recommended
+when at least three recent riding dates, two recorded aerobic sessions
+of at least 30 minutes, no demanding session in the last seven days,
+and prior recorded demanding-workout experience support it. Long aerobic
+volume requires consistent recent aerobic training and prior recorded
+long-volume experience. Otherwise choose familiar aerobic base or recovery.
+Use the shortest matching available catalog plan, with a recovery fallback
+if the preferred intent is absent. These rules are provisional training
+heuristics, not medical recovery scores or measured individual thresholds.
+
+The recommendation worker reads bounded metadata only, on a separate
+executor and SQLite helper, not the recording worker or UI thread.
+Results expire after five minutes and are invalidated on rider changes,
+session transitions, successful deletions, completed import attempts,
+and Dashboard resume (including ownership changes made in Profile).
+The publication is tied to the athlete selection generation and evidence
+revision; stale results cannot be applied across a profile switch.
+No schema change. CI and actual console display/latency are pending.
+
+Next HE.4.2: use observed individual responses to personalize HR/workload
+ranges, with explicit opt-out, existing actuation limits, bounded changes
+and a record of what changed. HE.4.3 adapts subsequent prescriptions
+from the rider's performance; HE.5 refines the algorithms from actual
+riding. Formal absolute VO2 calibration remains distinct from these
+provisional recommendations. HE.4.1 does not use a historical VO2 estimate
+as a measured capacity or infer new physiological targets from it.
