@@ -132,6 +132,22 @@ class HistoryPresentationTest {
     }
 
     @Test
+    fun deleteUsesConfirmedNamespacedIdentityAndServiceWorker() {
+        val host = File("src/main/kotlin/com/fitbaus/bikebridge/host")
+        val activity = host.resolve("WorkoutHistoryActivity.kt").readText()
+        assertTrue(activity.contains("text = \"×\""))
+        assertTrue(activity.contains("setOnClickListener { confirmDelete(row) }"))
+        assertTrue(activity.contains("setNegativeButton(\"Cancel\", null)"))
+        assertTrue(activity.contains("setPositiveButton(\"Delete\") { _, _ -> deleteWorkout(entry.key) }"))
+        assertTrue(activity.contains("target.deleteHistory(key)"))
+        val runtime = host.resolve("NativeWorkoutRuntime.kt").readText()
+            .substringAfter("fun deleteHistory(").substringBefore("fun history(")
+        assertTrue(runtime.contains("worker.execute"))
+        assertTrue(runtime.contains("importState.get().running || current.session?.terminal == false"))
+        assertTrue(runtime.contains("coordinator.deleteCompletedHistory(key.sessionId)"))
+    }
+
+    @Test
     fun historyIsPrivateActivityWithBoundedBackgroundReads() {
         val host = File("src/main/kotlin/com/fitbaus/bikebridge/host")
         val panel = host.resolve("NativeWorkoutPanel.kt").readText()
