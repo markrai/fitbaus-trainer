@@ -88,8 +88,8 @@ class NativeBridgeService : Service() {
                 else analytics.observe(rpm, watts, System.nanoTime() / 1_000_000L, System.currentTimeMillis())
                 if (rpm == null && watts == null) workouts?.clearBike()
             },
-            onWorkoutReading = { rpm, watts, resistance, resistancePolled ->
-                workouts?.observeBike(rpm, watts, resistance, resistancePolled)
+            onWorkoutReading = { rpm, watts, resistance, resistancePolled, actual, actualPolled ->
+                workouts?.observeBike(rpm, watts, resistance, resistancePolled, actual, actualPolled)
             },
             equipmentStateObservation = { workouts?.equipmentStateObservationActive() == true },
             controllerWorkout = controllerWorkout,
