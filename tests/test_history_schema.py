@@ -26,7 +26,8 @@ EVIDENCE = native_statements("private fun createEvidence(", "override fun onUpgr
 STRUCTURED = native_statements("private fun addStructuredColumns(", "private fun createEvidence(")
 HISTORY = re.findall(r'"""(.*?)"""\.trimIndent\(\)', IMPORTED, re.S)
 PREVIEWS = native_statements("private fun createHistoryPreviews(", "private fun backfillHistoryPreviews(")
-PROFILE = native_statements("private fun createAthleteProfile(", "private fun readProfile(")
+PROFILE = native_statements("private fun createAthleteProfile(", "private fun addEvidenceProvenance(")
+PROVENANCE = native_statements("private fun addEvidenceProvenance(", "private fun readProfile(")
 
 
 def execute(db, statements):
@@ -46,6 +47,8 @@ def initialize(db, version):
         execute(db, PREVIEWS)
     if version >= 6:
         execute(db, PROFILE)
+    if version >= 7:
+        execute(db, PROVENANCE)
 
 
 def upgrade(db, version):
@@ -57,7 +60,9 @@ def upgrade(db, version):
         execute(db, HISTORY)
     if version < 5:
         execute(db, PREVIEWS)
-    execute(db, PROFILE)
+    if version < 6:
+        execute(db, PROFILE)
+    execute(db, PROVENANCE)
 
 
 def receipt(db, archive=ARCHIVE):
@@ -99,7 +104,7 @@ class HistorySchemaTest(unittest.TestCase):
         db.execute("INSERT INTO workout_summary VALUES (?,?,?,?,?,?,?,?,?)",
                    ("old-native", 1, "native-athlete", 1000, 2000, 900, 100, 0, "USER_FINISHED"))
         if version >= 2:
-            db.execute("INSERT INTO workout_sample VALUES (?,?,?,?,?,?)",
+            db.execute("INSERT INTO workout_sample (session_id,active_sec,metric,value,source_id,received_elapsed_ms) VALUES (?,?,?,?,?,?)",
                        ("active-native", 0, "HR", 135, "native-sample", 1250))
         if version >= 3:
             db.execute("UPDATE workout_session SET frozen_plan=?, early_cooldown_ms=? WHERE slot=1",
@@ -113,13 +118,14 @@ class HistorySchemaTest(unittest.TestCase):
         self.assertEqual(9, len(HISTORY))
         self.assertEqual(1, len(PREVIEWS))
         self.assertEqual(1, len(PROFILE))
+        self.assertEqual(1, len(PROVENANCE))
         self.assertIn('databaseName: String = "fitbaus-workouts.db"', NATIVE)
-        self.assertIn('databaseName, null, 6', NATIVE)
+        self.assertIn('databaseName, null, 7', NATIVE)
         create = NATIVE.split("override fun onCreate(", 1)[1].split("private fun createImportedHistory(", 1)[0]
         self.assertIn("createImportedHistory(db)", create)
         self.assertIn("ImportedHistorySchema.statements.forEach { db.execSQL(it) }", NATIVE)
         migration = NATIVE.split("override fun onUpgrade(", 1)[1].split("fun clearPending(", 1)[0]
-        self.assertIn("oldVersion in 1..5 && newVersion == 6", migration)
+        self.assertIn("oldVersion in 1..6 && newVersion == 7", migration)
         self.assertIn("if (oldVersion < 2) createEvidence(db)", migration)
         self.assertIn("if (oldVersion < 3) addStructuredColumns(db)", migration)
         self.assertIn("if (oldVersion < 4) createImportedHistory(db)", migration)
@@ -128,15 +134,16 @@ class HistorySchemaTest(unittest.TestCase):
         self.assertIn("backfillHistoryPreviews(db)", migration)
         self.assertIn("if (oldVersion < 5)", migration)
         self.assertIn("createAthleteProfile(db)", create)
-        self.assertIn("createAthleteProfile(db)", migration)
+        self.assertIn("if (oldVersion < 6) createAthleteProfile(db)", migration)
+        self.assertIn("addEvidenceProvenance(db)", migration)
         self.assertNotIn("DROP TABLE", NATIVE + IMPORTED)
 
     def test_upgrade_preserves_all_native_rows_and_matches_fresh_schema(self):
         fresh = self.database()
-        initialize(fresh, 6)
+        initialize(fresh, 7)
         expected_schema = fresh.execute(
             "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall()
-        for version in (1, 2, 3, 4, 5):
+        for version in (1, 2, 3, 4, 5, 6):
             with self.subTest(version=version):
                 db = self.database()
                 initialize(db, version)
@@ -159,6 +166,24 @@ class HistorySchemaTest(unittest.TestCase):
                     "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall())
                 self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
                 self.assertEqual((0,), db.execute("SELECT COUNT(*) FROM imported_workout").fetchone())
+
+    def test_v7_provenance_upgrade_keeps_old_samples_unknown_and_profile_unchanged(self):
+        db = self.database()
+        initialize(db, 6)
+        self.seed_native(db, 6)
+        db.execute("INSERT INTO athlete_profile VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   ("native-athlete", 1, 40, 180, 70, None, 35, 1000, 2000, 2000))
+        db.commit()
+        before = db.execute("SELECT * FROM athlete_profile").fetchall()
+        with db:
+            upgrade(db, 6)
+        self.assertEqual(before, db.execute("SELECT * FROM athlete_profile").fetchall())
+        self.assertEqual([(135, None)], db.execute("SELECT value,evidence_source FROM workout_sample").fetchall())
+        db.execute("INSERT INTO workout_sample VALUES (?,?,?,?,?,?,?)",
+                   ("active-native", 1, "WATTS", 100, "next", 2250, "CONTROLLER_REPORTED_WATTS"))
+        self.assertEqual(("CONTROLLER_REPORTED_WATTS",), db.execute(
+            "SELECT evidence_source FROM workout_sample WHERE metric='WATTS'").fetchone())
+        self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
 
     def test_profile_upgrade_preserves_populated_v5_history_and_identity(self):
         db = self.database()
@@ -255,7 +280,7 @@ class HistorySchemaTest(unittest.TestCase):
                        (sid, 0, ARCHIVE, "phone-athlete", 0, "b" * 64, b'{}'))
         db.execute("INSERT INTO imported_hr_sample VALUES (?,?,?,?,?,?,?)",
                    ("orphan", 0, ARCHIVE, 120, 1, "b" * 64, b'{}'))
-        db.execute("INSERT INTO workout_sample VALUES (?,?,?,?,?,?)",
+        db.execute("INSERT INTO workout_sample (session_id,active_sec,metric,value,source_id,received_elapsed_ms) VALUES (?,?,?,?,?,?)",
                    ("old-native", 0, "HR", 120, "native-old", 1250))
         db.commit()
         deletion = NATIVE.split("fun deleteHistory(", 1)[1].split("fun unifiedHistory(", 1)[0]
