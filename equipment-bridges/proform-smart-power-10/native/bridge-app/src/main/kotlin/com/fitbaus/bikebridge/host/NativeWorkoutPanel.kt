@@ -376,6 +376,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             live || !showRecommendation || selected == null -> ""
             runtime?.adaptiveEnabled() != true -> "Standard targets · personalization off"
             AdaptiveWorkoutPrescription.phase(selected) == null -> "Standard targets · this workout type is unchanged"
+            runtime?.adaptiveEvidenceFailed() == true -> "Standard targets · response analysis unavailable"
             runtime?.adaptiveEvidenceReady() != true -> "Checking previous responses… Standard targets until ready."
             else -> "Standard targets · no supported adjustment yet"
         }
