@@ -91,15 +91,19 @@ public object AdaptiveWorkoutPrescription {
                 .thenByDescending { it.endedMs }.thenBy { it.sessionId }).firstOrNull() ?: return base
         val target = phase.heartRate
         val midpoint = (target.min + target.max) / 2.0
-        val shift = if (progression != null) progression.previousMin - target.min
+        val bootstrap = progression == null || (progression.decision == AdaptiveDurationDecision.HOLD &&
+            progression.previousSec == base.plan.sustainSec && latestAttempt?.initialResistance == 8 &&
+            progression.previousMin == target.min && progression.previousMax == target.max)
+        val shift = if (!bootstrap && progression != null) progression.previousMin - target.min
             else (observed.hr - midpoint).roundToInt().coerceIn(-5, 0)
-        val initial = if (progression != null && latestAttempt != null) {
+        val initial = if (!bootstrap && latestAttempt != null) {
             if (observed.hr >= latestAttempt.targetMax + 3 || observed.resistance < latestAttempt.initialResistance)
                 (latestAttempt.initialResistance - 1).coerceAtLeast(7)
             else latestAttempt.initialResistance
         } else when {
             observed.hr > target.max || observed.resistance < 8 -> 7
             observed.origin == AdaptiveEvidenceOrigin.NATIVE && observed.resistance >= 9 &&
+                (latestAttempt == null || latestAttempt.completedSec * 100 >= latestAttempt.plannedSec.toLong() * 95) &&
                 observed.hr in (target.min + shift).toDouble()..(target.max + shift).toDouble() -> 9
             else -> 8
         }
