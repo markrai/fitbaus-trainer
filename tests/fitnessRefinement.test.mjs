@@ -705,3 +705,14 @@ test("shared native replay fixture retains phone v2 trend and evidence digest", 
     assert.equal(metric.evidence.digest.value, digest, name);
   }
 });
+
+
+test("shared historical qualification cases preserve phone policy outcomes", () => {
+  const rows = readFileSync(new URL("../test-fixtures/native-workouts/fitness/v2/qualification.ndjson", import.meta.url), "utf8")
+    .trim().split(/\r?\n/).map(JSON.parse);
+  for (const row of rows) {
+    const result = qualifyWorkoutResponseForPassiveFitness(row.summary, row.owner);
+    assert.equal(result.qualified, row.qualified, row.name);
+    if (!result.qualified) assert.deepEqual([...result.rejectionReasons].sort(), [...row.reasons].sort(), row.name);
+  }
+});

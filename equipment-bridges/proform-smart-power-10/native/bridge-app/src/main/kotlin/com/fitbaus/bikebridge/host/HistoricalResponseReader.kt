@@ -21,7 +21,8 @@ internal object HistoricalResponseReader {
     private fun ratio(count: Long, duration: Long): Double =
         if (duration > 0) (count.toDouble() / duration).coerceIn(0.0, 1.0) else 0.0
     private fun checkRatio(value: Any?, count: Long, duration: Long) {
-        historyRequire(abs(number(value) - ratio(count, duration)) <= 1e-9, "Inconsistent response coverage")
+        val actual = number(value)
+        historyRequire(actual in 0.0..1.0 && abs(actual - ratio(count, duration)) <= 1e-9, "Inconsistent response coverage")
     }
 
     private fun scalar(value: Any?, duration: Long, lower: Double, upper: Double) {
@@ -46,7 +47,7 @@ internal object HistoricalResponseReader {
 
     private fun validate(value: Any?, owner: String, session: String) {
         val row = value.historyObject()
-        historyRequire(row["schemaVersion"] == 1L && ownerPattern.matches(owner) &&
+        historyRequire(number(row["schemaVersion"]) == 1.0 && ownerPattern.matches(owner) &&
             ownerPattern.matches(session) && row["athleteId"] == owner && row["sessionId"] == session,
             "Invalid response ownership or schema")
         val completion = row["completion"].historyObject()
@@ -70,7 +71,7 @@ internal object HistoricalResponseReader {
             bike["wattsProvenance"] in provenance + "unavailable", "Invalid bike evidence")
         checkRatio(bike["freshRowCoverageRatio"], fresh, completed)
         val raw = evidence["rawTelemetry"].historyObject()
-        historyRequire(raw["store"] == "ordinary_bike_telemetry" && raw["schemaVersion"] == 1L, "Invalid telemetry contract")
+        historyRequire(raw["store"] == "ordinary_bike_telemetry" && number(raw["schemaVersion"]) == 1.0, "Invalid telemetry contract")
         val phases = row["phases"].historyArray()
         historyRequire(phases.size <= 2000, "Too many phases")
         var previous = 0L
@@ -82,7 +83,7 @@ internal object HistoricalResponseReader {
                 phase["kind"] in kinds, "Invalid phase identity")
             if (phase.containsKey("intensityId")) historyRequire(phase["intensityId"] in intensities, "Invalid intensity")
             if (phase.containsKey("detailName")) historyRequire(phase["detailName"].historyString().length <= 256, "Invalid detail")
-            if (phase.containsKey("intervalIndex")) historyRequire(integer(phase["intervalIndex"], 9007199254740991L) > 0, "Invalid interval")
+            if (phase.containsKey("intervalIndex")) historyRequire(number(phase["intervalIndex"]).let { it > 0 && it % 1.0 == 0.0 }, "Invalid interval")
             val start = integer(phase["activeStartSec"])
             val end = integer(phase["activeEndSec"])
             val duration = integer(phase["completedDurationSec"])

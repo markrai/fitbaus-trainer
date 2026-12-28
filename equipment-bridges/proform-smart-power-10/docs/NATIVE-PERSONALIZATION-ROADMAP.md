@@ -459,3 +459,53 @@ Profile editing and saving do not wait for the overview, and deep
 historical replay remains opt-in under Diagnostics. No new schema or
 workout-control authority. Verify actual counts and visual layout on the
 API 22 console after deployment.
+
+
+## HE.2 — Historical evidence qualification audit
+
+Distinguish original phone-policy replay from native admission. The former
+uses each parseable summary's original known owner, independently of
+whether that owner is linked to this console. Diagnostics reports the
+phone-policy replay numerator/denominator, missing response versus invalid
+response first-rejection counts, policy-qualified but unlinked records,
+linked policy candidates, raw-reconciled candidates and separate
+nonexclusive rejection histograms. Unknown owners and malformed outer
+summaries are not included in the known-owner replay denominator. Native
+import identity, timing, machine and raw consistency gates are unchanged.
+
+The source audit found the previous candidate counter was downstream of
+native linkage and envelope checks, not a direct phone-policy comparison.
+The native parser also accepted out-of-range coverage ratios within its
+floating-point tolerance, and treated equivalent JSON numeric schema
+versions differently from JavaScript. The reader now checks the ratio
+range and recognizes numeric schema identity; response phase durations
+use the validated numeric integer semantics. Response ownership is
+classified separately from structural parsing, in the same order as the
+phone qualifier. Shared synthetic cases exercise qualification and
+rejection reasons in both languages. This does not establish complete
+parity for every possible input, nor resolve the cause of zero candidates
+on the actual archive.
+
+After merging, run from a built TITAN checkout:
+
+```powershell
+npm run build
+py -3 scripts/audit-native-fitness-evidence.py "<private-history-bundle.zip>"
+```
+
+The wrapper verifies the bundle and extracts only the workout member to
+a private temporary directory, verifies its member hash again, runs the
+original phone policy and strict E1/E2 readers, then removes the temporary
+file. The audit emits aggregate counts only (no athlete/session IDs or
+physiological values). Compare it against Profile → Diagnostics →
+Analyze historical evidence. Compare equivalent source sets: deleted
+workouts and unknown/unlinked owners may affect totals. E1/E2 reported
+counts on the console are not yet full strict-parser parity; the phone
+reference counts expose differences rather than treating reported
+metadata as validated calibration.
+
+HE.2 is not data-qualified until the actual private archive audit and
+current-console comparison are reviewed. No eligibility thresholds are
+relaxed, old provenance is not relabelled, and no workout control or
+database schema changes are made. HE.3 should use per-metric historical
+admission only after these results establish the available evidence.

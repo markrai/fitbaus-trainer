@@ -20,6 +20,7 @@ internal data class HistoricalWorkloadComparison(
     val reconciledCandidates: Int,
     val rejected: Map<String, Int>,
     val nativeCount: Int,
+    val policyAudit: HistoricalPolicyAudit,
 )
 
 internal object HistoricalPassiveEvidence {
@@ -36,11 +37,15 @@ internal object HistoricalPassiveEvidence {
             n("median"), n("min"), n("max"), n("end"))
     }
 
+    fun responseSecond(value: Any?): Long = (value as? Number)?.toDouble()?.let {
+        if (it.isFinite() && it in 0.0..86400.0 && it % 1.0 == 0.0) it.toLong() else null
+    } ?: throw HistoryFormatException("Invalid response duration")
+
     fun phases(response: Map<*, *>): List<PassivePhase> =
         response["phases"].historyArray().map {
             val row = it.historyObject()
             PassivePhase(row["kind"].historyString(), row["intensityId"] as? String,
-                row["plannedDurationSec"].historySecond(), row["completedDurationSec"].historySecond(),
+                responseSecond(row["plannedDurationSec"]), responseSecond(row["completedDurationSec"]),
                 scalar(row["hr"]), scalar(row["watts"]), scalar(row["cadenceRpm"]),
                 (row["watts"] as? Map<*, *>)?.get("provenance") as? String)
         }
@@ -91,11 +96,12 @@ internal class HistoricalWorkloadReader(private val db: SQLiteDatabase) {
         val rejected = sortedMapOf<String, Int>()
         var candidates = 0
         var reconciled = 0
+        val audit = HistoricalPolicyAuditBuilder()
         fun reject(reason: String) { rejected[reason] = (rejected[reason] ?: 0) + 1 }
         for (source in snapshot) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val owner = source.owner
-            if (!source.linked || owner == null) {
+            if (owner == null) {
                 reject("ownership_mismatch")
                 continue
             }
@@ -103,37 +109,26 @@ internal class HistoricalWorkloadReader(private val db: SQLiteDatabase) {
             if (record == null) continue
             try {
                 val summary = HistoryJson.parse(record.raw).historyObject()["summary"].historyObject()
+                val qualified = audit.add(summary, owner, source.linked)
+                if (!source.linked) {
+                    reject("ownership_mismatch")
+                    continue
+                }
                 val ended = HistoricalPassiveEvidence.canonicalTime(summary["endedAt"])
-                val response = summary["workout_response"]
                 if (ended == null || HistoryQuality.instant(ended) != source.endedMs ||
                     summary["external_session_id"] != source.id || summary["athlete_id"] != owner) {
                     reject("invalid_summary")
                     continue
                 }
-                if (!HistoricalResponseReader.valid(response, owner, source.id)) {
-                    reject("invalid_response")
-                    continue
-                }
-                if (summary["activity"] != "bike") {
-                    reject("activity_not_bike")
-                    continue
-                }
-                val row = response.historyObject()
-                val completion = row["completion"].historyObject()
-                val evidence = row["evidence"].historyObject()
-                val hr = evidence["hr"].historyObject()
-                val bike = evidence["bike"].historyObject()
-                val phases = HistoricalPassiveEvidence.phases(row)
-                val qualified = PassiveFitness.qualify(source.id, ended,
-                    summary["cancelled"] == true || completion["cancelled"] == true,
-                    (completion["completionFraction"] as Number).toDouble(),
-                    (hr["coverageRatio"] as Number).toDouble(), (bike["freshRowCoverageRatio"] as Number).toDouble(), phases)
                 if (qualified.observations.isEmpty()) {
                     qualified.reasons.forEach(::reject)
                     continue
                 }
+                val row = summary["workout_response"].historyObject()
+                val completion = row["completion"].historyObject()
+                val bike = row["evidence"].historyObject()["bike"].historyObject()
                 candidates++
-                val duration = completion["completedActiveSec"].historySecond()
+                val duration = HistoricalPassiveEvidence.responseSecond(completion["completedActiveSec"])
                 if (source.activeMs != duration * 1000 || source.flags and (HistoryQuality.INVALID_TIMING or
                     HistoryQuality.UNKNOWN_ACTIVE_TIME or HistoryQuality.OVERLAPPING_SESSION or
                     HistoryQuality.INCOMPLETE_EVIDENCE or HistoryQuality.ATHLETE_MISMATCH) != 0L) {
@@ -168,7 +163,7 @@ internal class HistoricalWorkloadReader(private val db: SQLiteDatabase) {
             check(it.moveToFirst())
             it.getInt(0)
         }
-        return HistoricalWorkloadComparison(selection?.second, selection?.first, candidates, reconciled, rejected, native)
+        return HistoricalWorkloadComparison(selection?.second, selection?.first, candidates, reconciled, rejected, native, audit.result())
     }
 
     private fun reconcile(source: Source, response: Map<*, *>, duration: Long): Boolean {
@@ -180,8 +175,8 @@ internal class HistoricalWorkloadReader(private val db: SQLiteDatabase) {
         val desired = Array(phaseRows.size) { mutableListOf<Double>() }
         val commanded = Array(phaseRows.size) { mutableListOf<Double>() }
         fun phaseIndex(second: Long): Int = phaseRows.indexOfFirst {
-            second >= it["activeStartSec"].historySecond() &&
-                second < it["activeStartSec"].historySecond() + it["completedDurationSec"].historySecond()
+            second >= HistoricalPassiveEvidence.responseSecond(it["activeStartSec"]) &&
+                second < HistoricalPassiveEvidence.responseSecond(it["activeStartSec"]) + HistoricalPassiveEvidence.responseSecond(it["completedDurationSec"])
         }
         var hrCount = 0L
         var fresh = 0L
@@ -266,12 +261,12 @@ internal class HistoricalWorkloadReader(private val db: SQLiteDatabase) {
         val evidence = response["evidence"].historyObject()
         val hr = evidence["hr"].historyObject()
         val bike = evidence["bike"].historyObject()
-        if (hr["validSampleCount"].historySecond() != hrCount ||
-            bike["freshSampleCount"].historySecond() != fresh ||
-            bike["staleSampleCount"].historySecond() != stale ||
-            bike["unavailableSampleCount"].historySecond() != unavailable) return false
+        if (HistoricalPassiveEvidence.responseSecond(hr["validSampleCount"]) != hrCount ||
+            HistoricalPassiveEvidence.responseSecond(bike["freshSampleCount"]) != fresh ||
+            HistoricalPassiveEvidence.responseSecond(bike["staleSampleCount"]) != stale ||
+            HistoricalPassiveEvidence.responseSecond(bike["unavailableSampleCount"]) != unavailable) return false
         for ((index, phase) in phaseRows.withIndex()) {
-            val completed = phase["completedDurationSec"].historySecond()
+            val completed = HistoricalPassiveEvidence.responseSecond(phase["completedDurationSec"])
             for ((name, values) in listOf("hr" to hrValues[index], "watts" to watts[index],
                 "cadenceRpm" to cadence[index], "observedResistance" to resistance[index],
                 "desiredResistance" to desired[index], "commandedResistance" to commanded[index])) {
