@@ -3,7 +3,7 @@
 package com.fitbaus.workout
 
 public enum class WorkoutEvidenceSource {
-    DIRECT_HR, CONTROLLER_CADENCE, CONTROLLER_REPORTED_WATTS, CONTROLLER_REQUESTED_LEVEL_READBACK, UNKNOWN
+    DIRECT_HR, CONTROLLER_CADENCE, CONTROLLER_REPORTED_WATTS, CONTROLLER_REQUESTED_LEVEL_READBACK, CONTROLLER_ACTUAL_LEVEL_READBACK, UNKNOWN
 }
 
 public data class ResponseObservation(
@@ -100,6 +100,7 @@ public object NativeWorkoutResponseDeriver {
                 WorkoutMetric.RPM -> observation.value in 0.0..250.0
                 WorkoutMetric.WATTS -> observation.value in 0.0..5000.0
                 WorkoutMetric.RESISTANCE -> observation.value in 0.0..255.0
+                WorkoutMetric.ACTUAL_RESISTANCE -> observation.value in 0.0..22.0
             }
             if (!valid || last[observation.metric] == second) continue
             while (index < windows.lastIndex && second >= windows[index].end) index++
