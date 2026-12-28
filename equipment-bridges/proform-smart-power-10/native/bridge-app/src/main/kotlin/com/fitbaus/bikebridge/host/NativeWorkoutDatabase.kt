@@ -98,6 +98,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         }
         if (oldVersion < 6) createAthleteProfile(db)
         if (oldVersion < 7) addEvidenceProvenance(db)
+        createSameBikeEpoch(db)
     }
 
     private fun createAthleteProfile(db: SQLiteDatabase) {
@@ -127,7 +128,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
             val previous = SameBikeReader(db).epoch()
             val now = System.currentTimeMillis().coerceAtLeast(1)
             check(previous == null || now >= previous.confirmedMs) { "Clock moved backwards" }
-            val epoch = SameBikeEpoch(java.util.UUID.randomUUID().toString(), now)
+            val epoch = SameBikeEpoch(UUID.randomUUID().toString(), now)
             db.insertWithOnConflict("same_bike_epoch", null, ContentValues().apply {
                 put("slot", 1)
                 put("epoch_id", epoch.id)
