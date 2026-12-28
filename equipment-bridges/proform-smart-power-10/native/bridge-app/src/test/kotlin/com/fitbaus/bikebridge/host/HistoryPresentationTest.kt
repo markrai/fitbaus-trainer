@@ -66,6 +66,36 @@ class HistoryPresentationTest {
     }
 
     @Test
+    fun compactPreviewRetainsReportedZoneStressAndVo2() {
+        val summary = mapOf(
+            "primary_zone" to 3L,
+            "stress_profile" to "moderate",
+            "vo2_assessment" to mapOf("status" to "estimated", "estimate_ml_kg_min" to 40.0),
+        )
+        assertEquals("Reported zone 3 · Stress: Moderate · Reported VO₂ estimate: 40.0 mL/kg/min",
+            HistoryPresentation.importedSummarySubtitle(summary))
+        assertEquals("Reported zone Unknown · Stress: Unknown",
+            HistoryPresentation.importedSummarySubtitle(emptyMap<String, Any>()))
+    }
+
+    @Test
+    fun historyPagesNeverReadRawImportedWorkoutJson() {
+        val host = File("src/main/kotlin/com/fitbaus/bikebridge/host")
+        val loader = host.resolve("HistoryDetailLoader.kt").readText()
+        val listing = loader.substringAfter("fun list(").substringBefore("fun detail(")
+        assertTrue(listing.contains("entry.importedSubtitle"))
+        assertFalse(listing.contains("importedWorkout("))
+        assertFalse(listing.contains("summary("))
+        val repository = host.resolve("UnifiedHistoryRepository.kt").readText()
+        val query = repository.substringAfter("fun list(").substringBefore("fun importedWorkout(")
+        assertTrue(query.contains("imported_workout_preview"))
+        assertFalse(query.contains("original_row_json"))
+        val database = host.resolve("NativeWorkoutDatabase.kt").readText()
+        assertTrue(database.contains("backfillHistoryPreviews(db)"))
+        assertTrue(host.resolve("NativeHistoryImporter.kt").readText().contains("imported_workout_preview"))
+    }
+
+    @Test
     fun historyIsPrivateActivityWithBoundedBackgroundReads() {
         val host = File("src/main/kotlin/com/fitbaus/bikebridge/host")
         val panel = host.resolve("NativeWorkoutPanel.kt").readText()

@@ -12,9 +12,9 @@ internal data class StoragePartition(val total: Long, val free: Long, val availa
     val used: Long get() = total - free
 }
 
-internal data class PrivateStorageUsage(val data: Long, val cache: Long) {
+internal data class PrivateStorageUsage(val data: Long, val cache: Long, val workouts: Long = 0L) {
     init {
-        require(data >= 0 && cache >= 0)
+        require(data >= 0 && cache >= 0 && workouts in 0L..data)
     }
 }
 
@@ -29,7 +29,8 @@ internal data class StorageBreakdown(val total: Long, val segments: List<Storage
             val cache = measured?.cache ?: 0L
             val segments = mutableListOf<StorageSegment>()
             if (measured != null) {
-                segments.add(StorageSegment("FitBaus data", data))
+                segments.add(StorageSegment("FitBaus data", data - measured.workouts))
+                segments.add(StorageSegment("Workouts", measured.workouts))
                 segments.add(StorageSegment("FitBaus cache", cache))
             }
             segments.add(StorageSegment(if (measured == null) "Used space" else "Other used space", used - data - cache))

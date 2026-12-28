@@ -13,10 +13,7 @@ internal class HistoryDetailLoader(private val database: NativeWorkoutDatabase) 
         database.unifiedHistory(offset, limit).map { entry ->
             val parts = mutableListOf<String>()
             if (entry.key.origin == HistoryOrigin.IMPORTED) {
-                val summary = summary(requireNotNull(database.importedWorkout(entry.key)))
-                parts.add("Reported zone ${HistoryPresentation.zone(summary)}")
-                parts.add("Stress: ${HistoryPresentation.label(summary["stress_profile"] as? String)}")
-                HistoryPresentation.reportedVo2(summary)?.let { parts.add(it) }
+                entry.importedSubtitle?.let { parts.add(it) }
                 if (entry.cancelled == true) parts.add("Ended early")
                 if (entry.qualityFlags and HistoryQuality.UNVERIFIED_ZONES != 0L) parts.add("Unverified zones")
                 if (entry.qualityFlags and HistoryQuality.LONG_SESSION != 0L) parts.add("Long session")

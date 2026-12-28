@@ -182,6 +182,12 @@ internal class NativeHistoryImporter(
             }
         }
         db.insertOrThrow(row.store.table, null, values)
+        if (row.store == HistoryStore.WORKOUTS) {
+            db.insertOrThrow("imported_workout_preview", null, ContentValues().apply {
+                put("session_id", row.key.sessionId)
+                put("subtitle", HistoryPresentation.importedSummarySubtitle(row.value["summary"].historyObject()))
+            })
+        }
     }
 
     private fun verifyExistingRow(row: HistoryBundleRow, sha: String, flags: Long?) {

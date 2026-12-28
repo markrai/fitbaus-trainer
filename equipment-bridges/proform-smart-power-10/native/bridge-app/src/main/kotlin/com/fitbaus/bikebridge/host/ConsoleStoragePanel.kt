@@ -28,6 +28,7 @@ import java.util.concurrent.Executors
 internal class ConsoleStoragePanel(context: Context) : LinearLayout(context) {
     private val dataDirectory = File(context.applicationInfo.dataDir)
     private val systemDirectory = Environment.getRootDirectory()
+    private val workoutDatabase = context.getDatabasePath("fitbaus-workouts.db")
     private val main = Handler(Looper.getMainLooper())
     private var lastSampleMs: Long? = null
     private var sampling = false
@@ -56,7 +57,7 @@ internal class ConsoleStoragePanel(context: Context) : LinearLayout(context) {
         lastSampleMs = now
         executor.execute {
             val data = partition(dataDirectory)
-            val privateUsage = if (data != null) privateStorage(dataDirectory) else null
+            val privateUsage = if (data != null) privateStorage(dataDirectory, workoutDatabase) else null
             val system = partition(systemDirectory)
             main.post {
                 sampling = false
@@ -176,6 +177,7 @@ internal class ConsoleStoragePanel(context: Context) : LinearLayout(context) {
         private fun segmentColor(label: String): Int = when (label) {
             "FitBaus data" -> Color.rgb(96, 165, 250)
             "FitBaus cache" -> Color.rgb(251, 191, 36)
+            "Workouts" -> Color.rgb(52, 211, 153)
             "Other used space" -> Color.rgb(167, 139, 250)
             "Reserved" -> Color.rgb(113, 113, 122)
             "Available", "Unused" -> Color.rgb(54, 54, 54)
@@ -187,7 +189,7 @@ internal class ConsoleStoragePanel(context: Context) : LinearLayout(context) {
             StoragePartition(stat.totalBytes, stat.freeBytes, stat.availableBytes)
         }.getOrNull()
 
-        private fun privateStorage(root: File): PrivateStorageUsage? = runCatching {
+        private fun privateStorage(root: File, workoutDatabase: File): PrivateStorageUsage? = runCatching {
             val device = Os.lstat(root.absolutePath).st_dev
             val start = SystemClock.elapsedRealtime()
             val pending = ArrayDeque<Pair<File, Boolean>>()
@@ -195,6 +197,9 @@ internal class ConsoleStoragePanel(context: Context) : LinearLayout(context) {
             var entries = 0
             var data = 0L
             var cache = 0L
+            var workouts = 0L
+            val workoutFiles = setOf(workoutDatabase.name, workoutDatabase.name + "-wal",
+                workoutDatabase.name + "-shm", workoutDatabase.name + "-journal")
             pending.add(root to false)
             while (pending.isNotEmpty()) {
                 if (++entries > MAX_ENTRIES || SystemClock.elapsedRealtime() - start > SCAN_MS) {
@@ -205,7 +210,11 @@ internal class ConsoleStoragePanel(context: Context) : LinearLayout(context) {
                 if (stat.st_dev != device || OsConstants.S_ISLNK(stat.st_mode) || !seen.add(stat.st_ino)) continue
                 val bytes = stat.st_blocks * 512L
                 if (bytes < 0) return null
-                if (isCache) cache += bytes else data += bytes
+                if (isCache) cache += bytes else {
+                    data += bytes
+                    if (OsConstants.S_ISREG(stat.st_mode) && file.parentFile == workoutDatabase.parentFile &&
+                        file.name in workoutFiles) workouts += bytes
+                }
                 if (OsConstants.S_ISDIR(stat.st_mode)) {
                     val children = file.listFiles() ?: return null
                     if (children.size > MAX_ENTRIES - entries - pending.size) return null
@@ -215,7 +224,7 @@ internal class ConsoleStoragePanel(context: Context) : LinearLayout(context) {
                     }
                 }
             }
-            PrivateStorageUsage(data, cache)
+            PrivateStorageUsage(data, cache, workouts)
         }.getOrNull()
     }
 }

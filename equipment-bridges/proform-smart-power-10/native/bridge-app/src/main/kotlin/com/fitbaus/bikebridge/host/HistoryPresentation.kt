@@ -53,6 +53,12 @@ internal object HistoryPresentation {
         else "Reported VO₂ assessment: ${label(result["status"] as? String)}"
     }
 
+    fun importedSummarySubtitle(summary: Map<*, *>): String = buildList {
+        add("Reported zone ${zone(summary)}")
+        add("Stress: ${label(summary["stress_profile"] as? String)}")
+        reportedVo2(summary)?.let { add(it) }
+    }.joinToString(" · ")
+
     fun metricLabel(metric: WorkoutMetric): String = when (metric) {
         WorkoutMetric.HR -> "Heart rate (BPM)"
         WorkoutMetric.RPM -> "Cadence (RPM)"
