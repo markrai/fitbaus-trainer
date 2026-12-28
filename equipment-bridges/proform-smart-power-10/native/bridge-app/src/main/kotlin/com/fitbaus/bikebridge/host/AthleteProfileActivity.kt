@@ -359,7 +359,10 @@ class AthleteProfileActivity : Activity() {
                     append("\nAlgorithm: ${trend.algorithm} · Reported-data quality: ${trend.quality} · Evidence digest: ${trend.digest}")
                     append("\nReported controller workload only. Same physical machine and power accuracy are not verified.")
                 }
-                append("\nPhone-policy candidates: ${comparison.policyCandidates} · Raw-reconciled: ${comparison.reconciledCandidates}")
+                append("\nPhone-policy replay (known original owners): ${comparison.policyAudit.qualified}/${comparison.policyAudit.knownOwners}")
+                append("\nMissing responses: ${comparison.policyAudit.missingResponses} · Invalid responses: ${comparison.policyAudit.invalidResponses}")
+                append("\nPolicy-qualified but not linked: ${comparison.policyAudit.qualifiedButUnlinked}")
+                append("\nLinked policy candidates: ${comparison.policyCandidates} · Raw-reconciled: ${comparison.reconciledCandidates}")
                 append("\nNative workouts excluded pending workload provenance qualification: ${comparison.nativeCount}")
                 append("\nDescriptive only; no automatic workout changes.")
             }
@@ -422,7 +425,8 @@ class AthleteProfileActivity : Activity() {
             group("Reported phase kinds", value.phaseKinds)
             group("Reported workload provenance", value.workloadSources)
             group("Preliminary evidence screening", value.screeningReasons)
-            group("Historical comparison exclusion reasons", comparison.rejected)
+            group("Phone-policy rejection reasons (nonexclusive)", comparison.policyAudit.rejected)
+            group("Native historical comparison exclusion reasons", comparison.rejected)
             append("\n\nInventory only. No workout is approved for personalization by this screen.")
         }
     }
