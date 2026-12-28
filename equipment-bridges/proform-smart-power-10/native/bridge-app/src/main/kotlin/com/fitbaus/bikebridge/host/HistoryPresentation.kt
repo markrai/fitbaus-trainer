@@ -137,4 +137,5 @@ internal class HistoryPlotBuilder(private val metric: WorkoutMetric, private val
 internal data class HistoryListRow(val listing: UnifiedHistoryListing, val subtitle: String)
 
 internal data class HistoryDetail(val listing: UnifiedHistoryListing, val lines: List<String>,
-    val warnings: List<String>, val plots: List<HistoryPlot>, val originalJson: String?)
+    val warnings: List<String>, val plots: List<HistoryPlot>, val originalJson: String?,
+    val recovery: HistoryRecovery? = null)

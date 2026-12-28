@@ -347,6 +347,46 @@ class WorkoutHistoryActivity : Activity() {
             content.addView(label("0:00 — ${HistoryPresentation.duration(plot.durationSec * 1000)} · recorded time",
                 12f, Color.LTGRAY))
         }
+        value.recovery?.let { recovery ->
+            section(content, "Heart Rate Recovery")
+            val boundary = recovery.boundary
+            if (boundary == null) {
+                content.addView(label(recovery.unavailable ?: "Cooldown unavailable", 14f, Color.LTGRAY))
+            } else {
+                val source = if (boundary.estimated) "Estimated cooldown" else "Recorded cooldown"
+                val evidence = if (recovery.trace) "Approximate · summary HR trace" else "Recorded HR"
+                content.addView(label("$source · $evidence", 14f, Color.LTGRAY))
+                val results = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+                for (minute in 1..2) {
+                    val reading = recovery.readings.firstOrNull { it.targetSecond == minute * 60L }
+                    val approximate = boundary.estimated || recovery.trace ||
+                        recovery.baseline?.second != 0L || reading?.observation?.second != reading?.targetSecond
+                    val result = reading?.let {
+                        val arrow = when {
+                            it.drop > 0 -> "↓ "
+                            it.drop < 0 -> "↑ "
+                            else -> ""
+                        }
+                        (if (approximate) "≈ " else "") + arrow +
+                            HistoryPresentation.observationLabel(WorkoutMetric.HR, kotlin.math.abs(it.drop))
+                    } ?: "Unavailable"
+                    val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                    column.addView(label("$minute min recovery", 13f, Color.LTGRAY))
+                    column.addView(label(result, 20f, Color.WHITE, true))
+                    results.addView(column, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                }
+                content.addView(results)
+                if (recovery.points.isNotEmpty() || recovery.baseline != null) {
+                    content.addView(HistoryRecoveryView(this, recovery), LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(156)))
+                }
+                recovery.unavailable?.let { content.addView(label(it, 13f, Color.LTGRAY)) }
+                if (recovery.timingCaution) content.addView(label(
+                    "Active workout time; pauses or incomplete timing limit comparability.", 12f, Color.LTGRAY))
+                if (boundary.estimated) content.addView(label(
+                    "Start inferred from a sustained drop in observed power and resistance.", 12f, Color.LTGRAY))
+            }
+        }
         if (value.originalJson != null) {
             section(content, "Original metadata")
             content.addView(button("View original workout JSON") {
