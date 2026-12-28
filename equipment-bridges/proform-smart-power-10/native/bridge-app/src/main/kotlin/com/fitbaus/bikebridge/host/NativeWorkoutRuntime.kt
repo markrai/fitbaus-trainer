@@ -61,6 +61,7 @@ internal class NativeWorkoutRuntime(
         clock = { WorkoutClock(SystemClock.elapsedRealtime(), System.currentTimeMillis()) },
         hasCapacity = capacityAvailable,
     )
+    @Volatile private var selectedAthlete: LocalAthlete? = null
     @Volatile private var closed = false
     @Volatile private var latest = WorkoutView(null, false, false)
     private var checkpoint: ScheduledFuture<*>? = null
@@ -87,8 +88,6 @@ internal class NativeWorkoutRuntime(
         }
         restore()
     }
-
-    @Volatile private var selectedAthlete: LocalAthlete? = null
 
     fun activeAthlete(): LocalAthlete? = selectedAthlete
 
@@ -123,6 +122,7 @@ internal class NativeWorkoutRuntime(
     fun importHistory(source: HistoryImportSource, linkConfirmed: Boolean): Boolean {
         val current = view()
         if (closed || !current.ready || current.storageError || current.session?.terminal == false) return false
+        val expectedAthlete = selectedAthlete?.id ?: return false
         val previous = importState.get()
         if (previous.running || !importState.compareAndSet(previous,
                 HistoryImportStatus(running = true, message = "Verifying archive…"))) return false
@@ -132,6 +132,7 @@ internal class NativeWorkoutRuntime(
                 val durable = coordinator.view()
                 historyRequire(!closed && durable.ready && !durable.storageError && durable.session?.terminal != false,
                     "Finish or discard the current workout before importing")
+                historyRequire(database.athleteId() == expectedAthlete, "Selected athlete changed; confirm import again")
                 copy = source.privateCopy(importDirectory)
                 val result = database.importHistory(copy, source.expectedSha, linkConfirmed) { processed, total ->
                     importState.set(HistoryImportStatus(true, processed, total,
