@@ -64,7 +64,8 @@ internal class NativeWorkoutRuntime(
         clock = { WorkoutClock(SystemClock.elapsedRealtime(), System.currentTimeMillis()) },
         hasCapacity = capacityAvailable,
     )
-    @Volatile private var selectedAthlete: LocalAthlete? = null
+    @Volatile private var selection: AthleteSelection? = null
+    private val selectedAthlete: LocalAthlete? get() = selection?.athlete
     @Volatile private var closed = false
     @Volatile private var latest = WorkoutView(null, false, false)
     private var checkpoint: ScheduledFuture<*>? = null
@@ -94,6 +95,8 @@ internal class NativeWorkoutRuntime(
 
     fun activeAthlete(): LocalAthlete? = selectedAthlete
 
+    fun athleteScope(): AthleteScope? = selection?.scope
+
     fun preferredPlanId(athleteId: String): String? = preferredWorkout?.takeIf { it.athleteId == athleteId }?.planId
 
     private fun publishAthlete(athlete: LocalAthlete, onlyAthlete: Boolean) {
@@ -106,8 +109,11 @@ internal class NativeWorkoutRuntime(
             recordingPolicy.clear()
             lastAdvisoryTrace = null
         }
-        selectedAthlete = athlete
-        if (previous != athlete.id) onAthleteSelected(athlete, onlyAthlete)
+        val scope = selection?.scope?.takeIf { it.athleteId == athlete.id }
+            ?: AthleteScope(athlete.id, UUID.randomUUID().toString())
+        selection = AthleteSelection(athlete, scope)
+        if (previous != athlete.id) runCatching { onAthleteSelected(athlete, onlyAthlete) }
+            .onFailure { Log.w(TAG, "Athlete peripheral binding unavailable") }
     }
 
     fun choosePreferredWorkout(expectedAthlete: String, planId: String?, onResult: (WorkoutResult) -> Unit) {
@@ -157,10 +163,11 @@ internal class NativeWorkoutRuntime(
 
     fun historyImportStatus(): HistoryImportStatus = importState.get()
 
-    fun importHistory(source: HistoryImportSource, linkConfirmed: Boolean): Boolean {
+    fun importHistory(source: HistoryImportSource, linkConfirmed: Boolean, expectedScope: AthleteScope): Boolean {
         val current = view()
         if (closed || !current.ready || current.storageError || current.session?.terminal == false) return false
-        val expectedAthlete = selectedAthlete?.id ?: return false
+        if (athleteScope() != expectedScope) return false
+        val expectedAthlete = expectedScope.athleteId
         val previous = importState.get()
         if (previous.running || !importState.compareAndSet(previous,
                 HistoryImportStatus(running = true, message = "Verifying archive…"))) return false
@@ -170,7 +177,8 @@ internal class NativeWorkoutRuntime(
                 val durable = coordinator.view()
                 historyRequire(!closed && durable.ready && !durable.storageError && durable.session?.terminal != false,
                     "Finish or discard the current workout before importing")
-                historyRequire(database.athleteId() == expectedAthlete, "Selected athlete changed; confirm import again")
+                historyRequire(athleteScope() == expectedScope && database.athleteId() == expectedAthlete,
+                    "Selected athlete changed; confirm import again")
                 copy = source.privateCopy(importDirectory)
                 val result = database.importHistory(copy, source.expectedSha, linkConfirmed) { processed, total ->
                     importState.set(HistoryImportStatus(true, processed, total,
@@ -318,12 +326,13 @@ internal class NativeWorkoutRuntime(
         latestAdvisory = null
     }
 
-    fun deleteHistory(key: HistoryKey, onResult: (WorkoutResult) -> Unit) {
+    fun deleteHistory(key: HistoryKey, expectedScope: AthleteScope, onResult: (WorkoutResult) -> Unit) {
         worker.execute {
             val current = coordinator.view()
             val result = when {
                 closed || !current.ready -> WorkoutResult.STORAGE_FAILED
                 importState.get().running || current.session?.terminal == false -> WorkoutResult.REJECTED
+                athleteScope() != expectedScope -> WorkoutResult.REJECTED
                 key.origin == HistoryOrigin.NATIVE -> coordinator.deleteCompletedHistory(key.sessionId) {
                     database.deleteHistory(key)
                 }.also { publish() }
