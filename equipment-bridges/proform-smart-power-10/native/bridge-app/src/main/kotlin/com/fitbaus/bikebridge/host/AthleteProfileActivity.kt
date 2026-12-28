@@ -266,7 +266,13 @@ class AthleteProfileActivity : Activity() {
 
     private fun loadProfile() {
         status.text = "Loading profile…"
-        runDatabase({ it.localAthletes() to it.loadAthleteProfile() }) { result ->
+        runDatabase({ db ->
+            val local = db.localAthletes()
+            val owner = local.single { it.active }.id
+            val saved = db.loadAthleteProfile()
+            check(db.athleteId() == owner && (saved == null || saved.athleteId == owner)) { "Selected athlete changed; reopen Profile" }
+            local to saved
+        }) { result ->
             result.onSuccess { (local, saved) ->
                 athletes = local
                 val active = local.single { it.active }
@@ -381,7 +387,7 @@ class AthleteProfileActivity : Activity() {
         if (!loaded || busy) return
         AlertDialog.Builder(this)
             .setTitle("Start a new same-bike comparison?")
-            .setMessage("Confirm that this is your ProForm Smart Power 10.0. Future qualifying rides will be compared only within this equipment period. Start a new period if the bike, brake, controller, firmware or configuration changes. This resets the comparison, not workout history. Physical power accuracy is not verified.")
+            .setMessage("Confirm that this is your ProForm Smart Power 10.0. Future qualifying rides will be compared only within this equipment period. Start a new period if the bike, brake, controller, firmware or configuration changes. This is shared equipment. Starting a new period resets current equipment comparisons for all athletes, not workout history. Physical power accuracy is not verified.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Confirm") { _, _ ->
                 sameBike.text = "Starting new equipment period…"
