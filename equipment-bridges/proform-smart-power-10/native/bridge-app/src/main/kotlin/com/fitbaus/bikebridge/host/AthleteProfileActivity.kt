@@ -163,7 +163,7 @@ class AthleteProfileActivity : Activity() {
                 val saved = profile
                 fitness.text = buildString {
                     append("No qualified native assessment or passive fitness projection yet.")
-                    saved?.demographics?.userVo2?.let {
+                    if (saved != null) saved.demographics.userVo2?.let {
                         append("\nUser-entered VO₂: ${HistoryPresentation.number(it)} mL/kg/min · Unverified · ${HistoryPresentation.date(saved.vo2ObservedMs)}")
                     }
                     if (reported != null) {
