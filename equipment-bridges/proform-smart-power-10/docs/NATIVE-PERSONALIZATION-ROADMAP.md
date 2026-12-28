@@ -1,0 +1,182 @@
+# NW.7.0 — Native athlete profile and personalization consolidation
+
+Disposition: source assessment complete; NW.7.1 implementation-ready.
+Audited main: `48f46caec7e41429bdf7065433c4d1e8310685e5` (PR #277).
+This is a source-level assessment and implementation contract, not a physical
+qualification or a claim that any historical workout is prescription-eligible.
+
+## Product objective
+
+Make the console the independent owner of the rider's profile, observed
+capacity, longitudinal progress, and eventually adaptive workouts. Reuse the
+qualified Capacitor mathematics and fixtures rather than porting browser
+orchestration or every research experiment. Keep existing native workout
+execution and the HR-driven resistance controller unchanged until a separate,
+explicit activation decision.
+
+## Reuse map
+
+Phone paths are repository-relative. Native core paths are relative to
+`native/workout-core/src/main/kotlin/com/fitbaus/workout/`; native storage
+and UI are in the bridge-app host package.
+
+| Source | Native starting point | Decision |
+| --- | --- | --- |
+| `src/contracts/athlete.ts`, `src/profile.ts`, `src/contracts/fitnessMetric.ts` | Stable local athlete_identity and explicit history_athlete_link | Port validated optional demographics and metric provenance, not legacy form defaults or browser storage. |
+| `src/workoutResponse.ts`, `src/contracts/workoutResponse.ts` | FrozenWorkoutPlan, NativeWorkoutCatalog, WorkoutSession, WorkoutEvidenceBuffer, SQLite workout_sample | Port pure phase-response derivation and strict historical response reading first. Preserve actual phase execution, completion and observation coverage. |
+| `src/fitnessRefinement.ts` | No native passive projection | Port current v2 fixed-HR-window qualification and deterministic history rebuild. V1 remains historical; its wider cluster is not normalized power. |
+| `src/fitnessState.ts`, `src/contracts/fitnessState.ts`, `src/calibrationMachineProvenance.ts` | No native physiological state store | Keep formal, user-entered, demographic, resting-session and descriptive evidence distinct. Preserve formal protocol/estimator/machine identity; no promotion merely because an imported number exists. |
+| `src/personalizedPrescription.ts`, `src/personalizedPrescriptionCharacterization.ts` | NativeWorkoutAdvisory and frozen HR plan, not E1/E2 | Defer until native formal calibration and phase-response prerequisites exist. Port bounded E1/E2 shadow behavior selectively. |
+| `src/vo2Protocol.ts`, `src/vo2ProtocolV3.ts`, `src/vo2AdaptivePlanner.ts`, `src/vo2Estimator.ts`, `src/vo2Workload.ts`, `src/vo2Evidence.ts` | Ordinary VO2-intent workouts, not formal assessment | NW.8: separately qualify the protocol, estimator, evidence and promotion pair. |
+| `src/hrPersonalizationReadiness.ts`, `src/hrIntensityCandidate.ts` | Fixed legacy HR targets | Defer diagnostic H2; seated resting-session HR and demographic predicted maximum HR are not measured threshold or live target authority. |
+| `src/machines/` learning/dynamics/prediction, E4A, settled-workload/threshold research | Existing conservative native advisory and local actuation | Do not port wholesale. Revisit a specific algorithm only when a demonstrated product gap requires it. |
+
+## Data reality and evidence eligibility
+
+NW.9 migrated 89 workouts, 51,347 HR and 18,584 bike rows; the migration
+report confirmed 75 workouts with a linked source athlete and 14 with unknown
+athlete identity. Those are the original migration totals, not a current
+count after deletion. The actual archive and live console database are
+private on TITAN and were not available for this source audit.
+
+The importer preserves raw summary JSON, versioned workout responses, samples,
+quality flags, archive receipt and source athlete association. History is not
+a fitness-state migration. In particular:
+
+- The confirmed association may resolve a known historical owner for an
+  analysis projection, but must not rewrite source IDs or assign the unknown
+  14. Match response session and athlete to the original summary before
+  translating to the local athlete. Never infer identity from dates or values.
+- Imported workout_response v1 is the existing mature evidence contract.
+  Reuse its strict reader and verify raw/sample consistency, phase bounds,
+  timing, ownership, coverage and source. Missing evidence remains missing;
+  do not synthesize phase boundaries from today's plan or a minute HR trace.
+- Native sessions have frozen phase semantics, actual active duration and
+  earlyCooldownMs. Native samples retain metric, active second, value and
+  observation identity/receipt time; evidence admission already rejects
+  stale/duplicate/out-of-range samples. However, native scalar storage does not
+  itself encode ordinary telemetry's measured/calibrated power class,
+  machine calibration instance or per-row bike availability. Audit the
+  actual USB producer and persist sufficient provenance for future evidence;
+  do not retroactively declare older watts calibrated or measured for science
+  solely from the WATTS metric name. Missing resistance polls are not zero.
+- For passive trend admission, require valid known owner, comparable machine
+  and workload provenance, sufficient completed work phase and coverage.
+  Reject unresolved timing/overlap, incomplete evidence, incompatible source
+  or unknown ownership as applicable. Evaluate row flags at the row level;
+  an isolated invalid sample is not a reason to silently discard a whole
+  otherwise eligible workout. Record exact rejection reasons. Imported
+  quality flags were designed for retention/display, not a scientific gate.
+- The phone's v2 algorithm requires >=4 measured or >=5 calibrated sessions,
+  >=4 distinct UTC workout dates, >=480 seconds planned and completed work,
+  >=80% session completion, >=75% session HR and fresh-bike coverage, >=90%
+  phase completion, >=80% phase HR coverage, >=80% measured or >=90%
+  calibrated watts coverage and >=75% cadence coverage, plus plausibility and
+  stability gates. Compare only the same intensity within a fixed 2 BPM
+  window, retain source classes and the formal-anchor time restriction.
+  Copy the source algorithm/fixtures rather than treating this abbreviated
+  list as a replacement specification. Do not relax gates to obtain a result.
+- Formal VO2 and workload calibration retained in imported summaries are
+  historical reported observations until their identity, protocol/estimator
+  version, profile inputs, evidence and machine provenance are validated.
+  Reported values, E1 candidates, E2 diagnostics and age-estimated HRmax
+  are not equivalent to newly verified native calibration.
+- Recovery graphs are descriptive active-time observations; inferred
+  cooldowns, sparse traces, pauses and missing samples limit comparability.
+  Do not feed them to prescription or fitness-rating logic in this effort.
+- History now supports deletion. Any derived projection must exclude deleted
+  evidence and be invalidated/rebuilt after deletion, import, profile change
+  or algorithm-version change. Import receipts describe the original
+  archive, not currently available evidence. Do not resurrect deleted rows
+  through a replay or silently retain unsupported derived metrics.
+
+## Next implementation slices
+
+Keep these as coherent product increments, one PR per slice. No additional
+architecture-only phases or repeated migration qualification.
+
+### NW.7.1 — Profile and historical evidence inventory
+
+Add an editable native Profile activity reached from Dashboard, not a new
+standalone app. Use the existing athlete identity, explicit optional age,
+body mass and height with explicit units, optional sex as needed by the
+existing profile contract, and an optional user-entered VO2 value only if
+clearly distinguished from formal assessment. No invented defaults. Persist
+versioned profile data in SQLite additively; preserve imported/native rows.
+Show an honest empty-state fitness view and source/quality/date labels for
+any available historical reported VO2 observation. Do not auto-populate
+demographics from historical snapshots or promote formal calibration.
+
+Include a read-only inventory that reports available linked and unlinked
+history, valid response versions/ownership, phase types, raw HR/bike coverage,
+workload provenance and candidate rejection reasons. Use the existing TS
+qualifier on the retained private archive as a reference on TITAN; no real
+IDs or physiological values in GitHub. The actual count is an implementation
+acceptance result, not a prediction. It is acceptable to find no admissible
+trend. Qualify profile persistence, migration from populated v5, unknown
+fields, and unchanged workout behavior.
+
+### NW.7.2 — Durable workout response evidence
+
+Port only the pure response kernel and parser semantics needed by passive
+fitness. Reuse frozen phase identity and actual active-time boundaries,
+including early cooldown and interrupted sessions. Capture independently
+sampled HR, cadence, observed watts and resistance without inventing common
+sample timestamps; qualify power source and machine identity at the producer.
+Do not count requested/commanded resistance as observed, or synthetic
+missing samples as zero. Use bounded background derivation after durable
+completion; keep the controller worker free of heavy analytics.
+
+Retain original imported response and provenance; validate or reconstruct
+only where evidence supports it. Version derived responses and make them
+replayable from source. Shared synthetic fixtures must compare Kotlin and
+TypeScript coverage, scalar statistics, phase boundaries and rejection codes.
+Test completion, pause, early cooldown, missing/mixed provenance, conflicting
+owner, deletion and restart. Historical samples that lack required provenance
+remain display-only.
+
+### NW.7.3 — Passive fitness trend and profile display
+
+Port `fitness-refinement-v2` selection, replay, baseline and guarded trend
+math with cross-language fixtures. Keep its 2 BPM binning, source policy,
+formal anchor and guarded update limits (1.5% improvement, 0.75% decline
+per session, decline corroboration) unchanged. Persist a versioned,
+rebuildable descriptive projection with bounded evidence IDs/digest,
+dates, quality and reason counts. Rebuild deterministically after eligible
+history changes and publish only if the input revision is still current.
+On missing/deleted evidence clear or invalidate the affected projection
+rather than retaining an unsupported trend. Expose available/insufficient
+evidence on Profile, with observed workload at comparable HR and the
+number/date range of qualifying rides. No change to live HR or resistance.
+
+### NW.8 — Formal VO2 assessment
+
+Resume the existing formal-assessment roadmap only after profile and evidence
+foundations are available. Port a supported protocol/estimator pair using
+its versioned admission/termination/guard fixtures. Require valid current
+profile, verified machine/workload provenance, eligible stages and explicit
+user initiation; qualify physical safety separately. Preserve reported
+historical results without silently selecting them as current calibration.
+Only a qualified native assessment or separately validated historical
+promotion can become formal evidence for E1. Keep assessment output
+independent of ordinary workout control.
+
+### After NW.8 — Shadow prescription, then a bounded activation proposal
+
+Port only the E1 aerobic-base/aerobic-volume/threshold candidate path and the
+E2 characterization needed to evaluate it against observed work. No
+unsupported extrapolation, no automatic target-HR or duration change.
+Freeze candidates before sessions, keep legacy HR controller authoritative,
+and collect prospective predicted-versus-observed evidence. Publish a
+specific reviewed activation proposal with explicit user opt-in, bounded
+change, stale/insufficient evidence fallback, rollback and unchanged physical
+actuation constraints. E4B/C are not implemented product steps in the phone;
+do not treat their names as an existing validated algorithm. Longitudinal
+training adaptation is the goal, not an achieved capability.
+
+## Exit and next step
+
+NW.7.0 closes with this source-level reuse and dependency assessment.
+NW.7.1 is next. Do not require a separate archive replay phase before starting
+it; use the private real-data inventory in its acceptance check. No physiology,
+control or profile data was modified during this assessment.
