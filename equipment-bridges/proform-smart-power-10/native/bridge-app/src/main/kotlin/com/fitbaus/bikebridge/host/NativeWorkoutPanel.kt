@@ -15,6 +15,8 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.fitbaus.workout.FinishReason
+import com.fitbaus.workout.FrozenWorkoutPlan
+import com.fitbaus.workout.AdaptiveWorkoutPrescription
 import com.fitbaus.workout.NativePhaseKind
 import com.fitbaus.workout.NativePrescriptionPhase
 import com.fitbaus.workout.WorkoutPhaseProjection
@@ -37,6 +39,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val switchAthlete = Button(activity)
     private val choose = Button(activity)
     private val recommendationLine = label("", 13f, Color.rgb(180, 210, 255))
+    private val adaptiveLine = label("", 13f, Color.rgb(180, 210, 255))
     private val useRecommendation = Button(activity)
     private val cooldown = Button(activity)
     private val phase = label("", 16f, Color.rgb(250, 204, 21))
@@ -44,6 +47,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val advisoryLine = label("", 13f, Color.rgb(180, 210, 255))
     private val progress = WorkoutProgressView(activity)
     private var selectedPlanId: String? = null
+    private var displayedAdaptivePlan: FrozenWorkoutPlan? = null
     private var selectionDialog: AlertDialog? = null
     private var runtime: NativeWorkoutRuntime? = null
     private var selectedAthleteId: String? = null
@@ -67,6 +71,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         addView(nextPhase)
         addView(advisoryLine)
         addView(message)
+        addView(adaptiveLine)
         addView(recommendationLine)
         useRecommendation.text = "Use recommended workout"
         useRecommendation.visibility = View.GONE
@@ -134,8 +139,9 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                 session == null || session.terminal -> {
                     val owner = selectedAthleteId ?: return@setOnClickListener
                     val id = selectedPlanId
+                    val preview = displayedAdaptivePlan
                     if (id == null) runAction(target) { target.start(owner, it) }
-                    else runAction(target) { target.startStructured(id, owner, it) }
+                    else runAction(target) { target.startStructured(id, owner, it, preview) }
                 }
                 session.status == WorkoutStatus.RUNNING || target.isControllerPaused(session.id) ->
                     runAction(target) { target.pause(session.id, it) }
@@ -238,6 +244,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val selected = runtime?.plans()?.firstOrNull { it.id == selectedPlanId }
         val unavailablePreference = selectedPlanId != null && selected == null
         if (selected == null) selectedPlanId = null
+        displayedAdaptivePlan = if (!live) selected?.let { runtime?.adaptivePreview(it.id) } else null
         val name = if (live) session?.frozenPlan?.plan?.name ?: "Freestyle" else selected?.name ?: "Freestyle"
         setText(heading, if (live) "WORKOUTS · $name" else "WORKOUTS")
         setText(timer, if (live) duration(active) else name)
@@ -268,7 +275,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         nextPhase.visibility = if (nextText.isEmpty()) View.GONE else View.VISIBLE
         val timeline = if (live) session?.frozenPlan?.plan?.let {
             WorkoutTimeline.project(it, active, session.earlyCooldownMs)
-        } else selected?.let { WorkoutTimeline.project(it, 0L) }
+        } else (displayedAdaptivePlan?.plan ?: selected)?.let { WorkoutTimeline.project(it, 0L) }
         progress.bind(timeline)
         val guidance = runtime?.advisory()?.takeIf { projection != null && it.visibleFor(projection.key, now) }
         val automatic = runtime?.automaticResistanceEnabled() == true
@@ -363,6 +370,17 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                 "Last 7 days: ${recommendation.recentRides} rides · ${recommendation.recentMinutes} min" +
                 (if (recommendation.reportedMinutes > 0) " (${recommendation.reportedMinutes} legacy reported)" else "")
         }
+        val receipt = if (live) session?.frozenPlan?.adaptiveReceipt else displayedAdaptivePlan?.adaptiveReceipt
+        val adaptiveText = when {
+            receipt != null -> "Adaptive · " + receipt.explanation
+            live || !showRecommendation || selected == null -> ""
+            runtime?.adaptiveEnabled() != true -> "Standard targets · personalization off"
+            AdaptiveWorkoutPrescription.phase(selected) == null -> "Standard targets · this workout type is unchanged"
+            runtime?.adaptiveEvidenceReady() != true -> "Checking previous responses… Standard targets until ready."
+            else -> "Standard targets · no supported adjustment yet"
+        }
+        setText(adaptiveLine, adaptiveText)
+        adaptiveLine.visibility = if (adaptiveText.isEmpty()) View.GONE else View.VISIBLE
         setText(recommendationLine, recommendationText)
         recommendationLine.visibility = if (recommendationText.isEmpty()) View.GONE else View.VISIBLE
         val alreadySelected = recommendedPlan != null && selectedPlanId == recommendedPlan.id
