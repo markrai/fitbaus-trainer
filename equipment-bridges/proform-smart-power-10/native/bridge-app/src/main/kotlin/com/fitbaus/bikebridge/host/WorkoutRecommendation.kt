@@ -30,7 +30,7 @@ internal object WorkoutRecommendationPolicy {
 
     fun recommend(now: Long, history: List<RecommendationRide>, plans: List<NativeWorkoutPlan>): WorkoutRecommendation? {
         val valid = history.filter {
-            it.startedMs >= maxOf(0L, now - 28 * DAY_MS) && it.endedMs in (it.startedMs + 1)..now &&
+            it.startedMs >= maxOf(0L, now - 28 * DAY_MS) && it.startedMs < it.endedMs && it.endedMs <= now &&
                 it.minutes.isFinite() && it.minutes > 0 && it.minutes < 180 &&
                 it.minutes <= (it.endedMs - it.startedMs) / 60000.0 + 0.05
         }.sortedBy { it.startedMs }
@@ -58,7 +58,8 @@ internal object WorkoutRecommendationPolicy {
             recentLong ->
                 "recovery" to "A long session was recorded within the last 24 hours. Favor an easier session."
             hard.size >= 2 ->
-                "aerobic_base" to "At least two demanding sessions were recorded in the last seven days. Balance them with aerobic work."
+                (if (priorBase) "aerobic_base" else "recovery") to
+                    "At least two demanding sessions were recorded in the last seven days. Balance them with easier work."
             lastRide == null || now - lastRide.endedMs >= 7 * DAY_MS ->
                 "recovery" to "No recent riding evidence. Use an easy session to restart and collect fresh observations."
             dates >= 3 && recentAerobic.size >= 2 && priorHard && hard.isEmpty() &&
