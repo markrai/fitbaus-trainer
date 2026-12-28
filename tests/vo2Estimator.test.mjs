@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import "fake-indexeddb/auto";
 import {
@@ -693,4 +694,29 @@ test("estimator source stays free of UI and workout lifecycle math hosts", async
   assert.equal(src.includes("uiControls"), false);
   assert.equal(src.includes("handleWorkoutCompletion"), false);
   assert.equal(src.includes("active_duration_sec"), false);
+});
+
+
+test("shared native estimator fixtures agree with original v2 assessment", () => {
+  const rows = readFileSync(new URL("../test-fixtures/native-workouts/vo2/v2/estimator.tsv", import.meta.url), "utf8")
+    .trim().split(/\r?\n/).slice(1);
+  for (const row of rows) {
+    const [name, protocol, age, mass, watts, hrs, source, status, estimate, quality, reason] = row.split("\t");
+    const heartRates = hrs.split(",").map(Number);
+    const stages = watts.split(",").map(Number).map((w, i) => acceptedStage("stage:" + (i + 1), w, heartRates[i],
+      source === "measured_watts" ? measuredWorkloadForTests(w) :
+      source === "calibrated_at_verified_cadence" ? verifiedCadenceWorkloadForTests(w) :
+      prescribedOnlyWorkloadForTests(w)));
+    const evidence = evidenceFromStages(stages);
+    evidence.protocol.protocol_version = Number(protocol);
+    const result = assessVo2(evidence, { age_years: Number(age), weight_kg: Number(mass) });
+    assert.equal(result.status, status, name);
+    if (estimate !== "-") {
+      assert.ok(Math.abs(result.estimate_ml_kg_min - Number(estimate)) < 1e-8, name);
+      assert.equal(result.fit_quality, quality, name);
+    } else {
+      assert.equal(result.estimate_ml_kg_min, undefined, name);
+      assert.ok(result.reason_codes.includes(reason), name);
+    }
+  }
 });
