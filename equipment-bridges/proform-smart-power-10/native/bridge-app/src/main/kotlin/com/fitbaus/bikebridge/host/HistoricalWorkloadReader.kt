@@ -78,7 +78,8 @@ internal class HistoricalWorkloadReader(private val db: SQLiteDatabase) {
     private fun sources(): List<Source> = db.rawQuery(
         "SELECT w.session_id,w.source_athlete_id,w.archive_sha256,w.row_sha256,w.quality_flags,w.active_ms,w.ended_ms," +
             "EXISTS(SELECT 1 FROM athlete_identity a WHERE a.slot=1 AND a.athlete_id=o.native_athlete_id) " +
-            "FROM imported_workout w JOIN imported_workout_ownership o ON o.session_id=w.session_id ORDER BY w.session_id",
+            "FROM imported_workout w JOIN imported_workout_ownership o ON o.session_id=w.session_id " +
+            "WHERE o.native_athlete_id IS NULL OR o.native_athlete_id=(SELECT athlete_id FROM athlete_identity WHERE slot=1) ORDER BY w.session_id",
         null).use { cursor ->
         buildList {
             while (cursor.moveToNext()) {
@@ -158,7 +159,7 @@ internal class HistoricalWorkloadReader(private val db: SQLiteDatabase) {
             PassiveFitness.rebuild(observations)?.let { machine to it }
         }.sortedWith(compareBy<Pair<String, PassiveTrend>> { it.second.firstAt }.thenBy { it.first }).firstOrNull()
         check(snapshot == sources()) { "History changed during comparison; refresh required" }
-        val native = db.rawQuery("SELECT COUNT(*) FROM workout_summary", null).use {
+        val native = db.rawQuery("SELECT COUNT(*) FROM workout_summary WHERE athlete_id=(SELECT athlete_id FROM athlete_identity WHERE slot=1)", null).use {
             check(it.moveToFirst())
             it.getInt(0)
         }
