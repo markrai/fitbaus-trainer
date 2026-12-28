@@ -9,7 +9,6 @@ import android.util.Log
 import com.fitbaus.workout.NativeHeartRateObservation
 import com.fitbaus.workout.NativeWorkoutCatalog
 import com.fitbaus.workout.NativeWorkoutPlan
-import com.fitbaus.workout.AdaptiveWorkoutPrescription
 import com.fitbaus.workout.FrozenWorkoutPlan
 import com.fitbaus.workout.WorkoutClock
 import com.fitbaus.workout.WorkoutHistoryEntry
@@ -124,11 +123,8 @@ internal class NativeWorkoutRuntime(
 
     fun adaptivePreview(id: String): FrozenWorkoutPlan? {
         val scope = athleteScope() ?: return null
-        val available = catalog ?: return null
-        if (!adaptiveEnabled() || available.plans.none { it.id == id }) return null
-        val evidence = recommendationLoader.adaptive(scope) ?: return null
-        if (evidence.failed) return null
-        return AdaptiveWorkoutPrescription.freeze(available.freeze(id), evidence.evidence)
+        if (!adaptiveEnabled()) return null
+        return recommendationLoader.adaptive(scope)?.takeUnless { it.failed }?.plans?.get(id)
     }
 
     fun adaptiveEvidenceReady(): Boolean = athleteScope()?.let(recommendationLoader::adaptive) != null
@@ -139,8 +135,8 @@ internal class NativeWorkoutRuntime(
 
     fun requestRecommendation() {
         val scope = athleteScope() ?: return
-        val available = plans()
-        if (available.isEmpty()) return
+        val available = catalog ?: return
+        if (available.plans.isEmpty()) return
         fun eligible(): Boolean {
             val current = view()
             return !closed && athleteScope() == scope && current.ready && !current.storageError &&
