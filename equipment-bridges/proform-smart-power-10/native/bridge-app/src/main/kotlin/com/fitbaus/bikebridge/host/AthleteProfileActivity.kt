@@ -232,20 +232,20 @@ class AthleteProfileActivity : Activity() {
             if (comparison == null) {
                 append("\nHistorical analysis has not been loaded. Use Analyze historical evidence below.")
             } else {
-            val trend = comparison.trend
-            if (trend == null) {
-                append("\nInsufficient comparable historical evidence.")
-            } else {
-                append("\n${HistoryPresentation.label(trend.intensity)} · ${trend.hrMin}–<${trend.hrMin + 2} BPM")
-                append("\nBaseline: ${HistoryPresentation.number(trend.baselineWatts)} W · Guarded trend: ${HistoryPresentation.number(trend.guardedWatts)} W")
-                append("\nChange: ${HistoryPresentation.number(trend.changePercent)}% · ${trend.sampleCount} sessions across ${trend.distinctDates} dates")
-                append("\n${trend.firstAt.take(10)} to ${trend.lastAt.take(10)} · ${comparison.machine}")
-                append("\nAlgorithm: ${trend.algorithm} · Reported-data quality: ${trend.quality} · Evidence digest: ${trend.digest}")
-                append("\nReported controller workload only. Same physical machine and power accuracy are not verified.")
-            }
-            append("\nPhone-policy candidates: ${comparison.policyCandidates} · Raw-reconciled: ${comparison.reconciledCandidates}")
-            append("\nNative workouts excluded pending workload provenance qualification: ${comparison.nativeCount}")
-            append("\nDescriptive only; no automatic workout changes.")
+                val trend = comparison.trend
+                if (trend == null) {
+                    append("\nInsufficient comparable historical evidence.")
+                } else {
+                    append("\n${HistoryPresentation.label(trend.intensity)} · ${trend.hrMin}–<${trend.hrMin + 2} BPM")
+                    append("\nBaseline: ${HistoryPresentation.number(trend.baselineWatts)} W · Guarded trend: ${HistoryPresentation.number(trend.guardedWatts)} W")
+                    append("\nChange: ${HistoryPresentation.number(trend.changePercent)}% · ${trend.sampleCount} sessions across ${trend.distinctDates} dates")
+                    append("\n${trend.firstAt.take(10)} to ${trend.lastAt.take(10)} · ${comparison.machine}")
+                    append("\nAlgorithm: ${trend.algorithm} · Reported-data quality: ${trend.quality} · Evidence digest: ${trend.digest}")
+                    append("\nReported controller workload only. Same physical machine and power accuracy are not verified.")
+                }
+                append("\nPhone-policy candidates: ${comparison.policyCandidates} · Raw-reconciled: ${comparison.reconciledCandidates}")
+                append("\nNative workouts excluded pending workload provenance qualification: ${comparison.nativeCount}")
+                append("\nDescriptive only; no automatic workout changes.")
             }
             if (saved != null) saved.demographics.userVo2?.let {
                 append("\nUser-entered VO₂: ${HistoryPresentation.number(it)} mL/kg/min · Unverified · ${HistoryPresentation.date(saved.vo2ObservedMs)}")
@@ -286,11 +286,13 @@ class AthleteProfileActivity : Activity() {
         controls()
         sameBike.text = "Updating same-bike comparison…"
         if (includeHistory) {
+            refresh.text = "Analyzing historical evidence…"
             historicalInventory = null
             historicalComparison = null
             renderFitness()
             inventory.text = "Reading historical workout evidence… You can edit, save or leave Profile."
         } else if (historicalComparison == null) {
+            refresh.text = "Analyze historical evidence"
             inventory.text = "Historical analysis is optional. Tap Analyze historical evidence to run it."
         }
         evidenceTask = evidenceWorker.submit {
@@ -324,6 +326,7 @@ class AthleteProfileActivity : Activity() {
                     renderInventory(value, comparison)
                     refresh.text = "Refresh evidence"
                 }.onFailure {
+                    refresh.text = "Analyze historical evidence"
                     inventory.text = "Unable to read historical evidence. Tap Analyze historical evidence to retry."
                 }
             }
