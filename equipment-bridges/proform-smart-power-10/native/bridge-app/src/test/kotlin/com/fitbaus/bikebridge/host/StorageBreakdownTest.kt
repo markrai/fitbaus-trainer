@@ -15,6 +15,22 @@ class StorageBreakdownTest {
             PrivateStorageUsage(100, 50))
         assertEquals(listOf(
             StorageSegment("FitBaus data", 100),
+            StorageSegment("Workouts", 0),
+            StorageSegment("FitBaus cache", 50),
+            StorageSegment("Other used space", 250),
+            StorageSegment("Reserved", 50),
+            StorageSegment("Available", 550),
+        ), reading.segments)
+        assertEquals(reading.total, reading.segments.sumOf { it.bytes })
+    }
+
+    @Test
+    fun workoutsAreAnExclusivePartOfFitBausData() {
+        val reading = StorageBreakdown.internal(StoragePartition(1000, 600, 550),
+            PrivateStorageUsage(100, 50, 40))
+        assertEquals(listOf(
+            StorageSegment("FitBaus data", 60),
+            StorageSegment("Workouts", 40),
             StorageSegment("FitBaus cache", 50),
             StorageSegment("Other used space", 250),
             StorageSegment("Reserved", 50),
@@ -68,6 +84,9 @@ class StorageBreakdownTest {
         assertTrue(storage.contains("context.applicationInfo.dataDir"))
         assertTrue(storage.contains("OsConstants.S_ISLNK"))
         assertTrue(storage.contains("MAX_ENTRIES"))
+        assertTrue(storage.contains("fitbaus-workouts.db"))
+        assertTrue(storage.contains("workoutDatabase.parentFile"))
+        assertTrue(storage.contains("workoutDatabase.name + \"-wal\""))
         assertTrue(storage.contains("SCAN_MS"))
         assertTrue(storage.contains("executor.execute"))
         assertTrue(storage.contains("REFRESH_MS = 60_000L"))
