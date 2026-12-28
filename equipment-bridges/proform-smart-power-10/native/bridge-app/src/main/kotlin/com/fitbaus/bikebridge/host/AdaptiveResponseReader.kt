@@ -57,7 +57,7 @@ internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabas
                 val actual = phase.metrics[WorkoutMetric.ACTUAL_RESISTANCE] ?: continue
                 val requested = phase.metrics[WorkoutMetric.RESISTANCE] ?: continue
                 if (requested.coverageRatio < 0.1 || requested.min != actual.min || requested.max != actual.max) continue
-                AdaptiveResponsePolicy.observation(key, summary.endedMs, phase.phase.intensityId,
+                AdaptiveResponsePolicy.observation(key, summary.endedWallMs, phase.phase.intensityId,
                     AdaptiveEvidenceOrigin.NATIVE, phase.completedDurationSec, phase.metrics[WorkoutMetric.HR],
                     phase.metrics[WorkoutMetric.RPM], phase.metrics[WorkoutMetric.WATTS], actual)?.let(evidence::add)
             }
