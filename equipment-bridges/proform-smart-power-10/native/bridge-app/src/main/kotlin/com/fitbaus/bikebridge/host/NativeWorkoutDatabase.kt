@@ -25,7 +25,7 @@ import com.fitbaus.workout.WorkoutSummary
 import java.util.UUID
 
 internal class NativeWorkoutDatabase(context: Context, databaseName: String = "fitbaus-workouts.db") :
-    SQLiteOpenHelper(context.applicationContext, databaseName, null, 7), WorkoutRepository {
+    SQLiteOpenHelper(context.applicationContext, databaseName, null, 8), WorkoutRepository {
     private val filesDir = context.applicationContext.filesDir
     private val evidence = WorkoutEvidenceBuffer()
 
@@ -50,6 +50,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         createHistoryPreviews(db)
         createAthleteProfile(db)
         addEvidenceProvenance(db)
+        createSameBikeEpoch(db)
     }
 
     private fun createImportedHistory(db: SQLiteDatabase) {
@@ -87,7 +88,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..6 && newVersion == 7) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
+        check(oldVersion in 1..7 && newVersion == 8) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
         if (oldVersion < 2) createEvidence(db)
         if (oldVersion < 3) addStructuredColumns(db)
         if (oldVersion < 4) createImportedHistory(db)
@@ -96,7 +97,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
             backfillHistoryPreviews(db)
         }
         if (oldVersion < 6) createAthleteProfile(db)
-        addEvidenceProvenance(db)
+        if (oldVersion < 7) addEvidenceProvenance(db)
     }
 
     private fun createAthleteProfile(db: SQLiteDatabase) {
@@ -111,6 +112,35 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
     private fun addEvidenceProvenance(db: SQLiteDatabase) {
         db.execSQL("ALTER TABLE workout_sample ADD COLUMN evidence_source TEXT")
     }
+
+    private fun createSameBikeEpoch(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE same_bike_epoch (slot INTEGER PRIMARY KEY CHECK(slot=1), epoch_id TEXT NOT NULL UNIQUE, " +
+            "confirmed_ms INTEGER NOT NULL CHECK(confirmed_ms>0))")
+        db.execSQL("ALTER TABLE workout_session ADD COLUMN same_bike_epoch TEXT")
+    }
+
+    fun confirmSameBikeConfiguration(): SameBikeEpoch {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            check(readCurrent(db)?.terminal != false) { "Finish the current workout before changing equipment configuration" }
+            val previous = SameBikeReader(db).epoch()
+            val now = System.currentTimeMillis().coerceAtLeast(1)
+            check(previous == null || now >= previous.confirmedMs) { "Clock moved backwards" }
+            val epoch = SameBikeEpoch(java.util.UUID.randomUUID().toString(), now)
+            db.insertWithOnConflict("same_bike_epoch", null, ContentValues().apply {
+                put("slot", 1)
+                put("epoch_id", epoch.id)
+                put("confirmed_ms", epoch.confirmedMs)
+            }, SQLiteDatabase.CONFLICT_REPLACE).also { check(it != -1L) }
+            db.setTransactionSuccessful()
+            return epoch
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun sameBikeComparison(): SameBikeComparison = SameBikeReader(readableDatabase).read()
 
     private fun readProfile(db: SQLiteDatabase, id: String): NativeAthleteProfile? =
         db.rawQuery("SELECT schema_version,age_years,body_mass_lbs,height_inches,sex,user_vo2,created_ms,updated_ms," +
@@ -353,7 +383,10 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
                     check(db.update("workout_session", ContentValues().apply { putNull("slot") },
                         "id=? AND slot=1", arrayOf(expected.id)) == 1)
                 }
-                db.insertOrThrow("workout_session", null, values(next))
+                db.insertOrThrow("workout_session", null, values(next).apply {
+                    val epoch = SameBikeReader(db).epoch()
+                    if (epoch != null && next.startedWallMs >= epoch.confirmedMs) put("same_bike_epoch", epoch.id)
+                })
             } else {
                 check(!expected.terminal && next.athleteId == expected.athleteId &&
                     next.startedWallMs == expected.startedWallMs && next.revision == expected.revision + 1 &&
