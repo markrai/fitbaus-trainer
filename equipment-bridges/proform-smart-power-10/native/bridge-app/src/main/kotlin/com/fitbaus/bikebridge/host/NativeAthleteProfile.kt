@@ -75,6 +75,8 @@ internal data class ProfileEvidenceInventory(
     val workloadSources: Map<String, Int>,
     val screeningReasons: Map<String, Int>,
     val latestReportedVo2: ReportedVo2?,
+    val claimedCount: Int = 0,
+    val originalUnknownCount: Int = 0,
 )
 
 internal class ProfileInventoryBuilder {
@@ -94,6 +96,8 @@ internal class ProfileInventoryBuilder {
         private set
     var rawBikeRows = 0L
         private set
+    private var claimedCount = 0
+    private var originalUnknownCount = 0
     private val versions = sortedMapOf<String, Int>()
     private val kinds = sortedMapOf<String, Int>()
     private val sources = sortedMapOf<String, Int>()
@@ -105,11 +109,13 @@ internal class ProfileInventoryBuilder {
     }
 
     fun add(sessionId: String, originalOwner: String?, linked: Boolean, endedMs: Long?, flags: Long,
-        raw: ByteArray, hrRows: Long, bikeRows: Long) {
+        raw: ByteArray, hrRows: Long, bikeRows: Long, claimed: Boolean = false) {
         importedCount++
+        if (originalOwner == null) originalUnknownCount++
+        if (claimed && linked) claimedCount++
         when {
-            originalOwner == null -> unknownCount++
             linked -> linkedCount++
+            originalOwner == null -> unknownCount++
             else -> unlinkedCount++
         }
         if (hrRows > 0) importedWithHr++
@@ -155,6 +161,7 @@ internal class ProfileInventoryBuilder {
             })
         }
         val reason = when {
+            linked && originalOwner == null -> "Assigned history; original athlete evidence absent"
             !linked || !ownerMatches -> "Unlinked or mismatched owner"
             response == null || version != 1L -> "Missing or unsupported response"
             response["athleteId"] != originalOwner || response["sessionId"] != sessionId -> "Response ownership mismatch"
@@ -173,5 +180,5 @@ internal class ProfileInventoryBuilder {
     fun result(nativeCount: Int, nativeWithHr: Int, nativeWithPower: Int): ProfileEvidenceInventory =
         ProfileEvidenceInventory(nativeCount, nativeWithHr, nativeWithPower, importedCount, linkedCount,
             unknownCount, unlinkedCount, importedWithHr, importedWithBike, rawHrRows, rawBikeRows,
-            versions.toMap(), kinds.toMap(), sources.toMap(), reasons.toMap(), latest)
+            versions.toMap(), kinds.toMap(), sources.toMap(), reasons.toMap(), latest, claimedCount, originalUnknownCount)
 }
