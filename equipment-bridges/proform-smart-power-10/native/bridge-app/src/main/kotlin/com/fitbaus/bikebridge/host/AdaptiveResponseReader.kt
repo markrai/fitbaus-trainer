@@ -5,6 +5,7 @@ package com.fitbaus.bikebridge.host
 import android.database.sqlite.SQLiteDatabase
 import com.fitbaus.workout.AdaptiveEvidenceOrigin
 import com.fitbaus.workout.AdaptiveResponseEvidence
+import com.fitbaus.workout.AdaptiveTrainingAttempt
 import com.fitbaus.workout.NativePhaseKind
 import com.fitbaus.workout.ResponseScalar
 import com.fitbaus.workout.WorkoutEvidenceSource
@@ -29,24 +30,37 @@ internal object AdaptiveResponsePolicy {
     }
 }
 
+internal data class AdaptiveResponseSet(
+    val responses: List<AdaptiveResponseEvidence>,
+    val attempts: List<AdaptiveTrainingAttempt>,
+)
+
 internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabase, private val db: SQLiteDatabase) {
-    fun read(owner: String, now: Long): List<AdaptiveResponseEvidence> {
+    fun read(owner: String, now: Long): AdaptiveResponseSet {
         val since = maxOf(0L, now - 90L * WorkoutRecommendationPolicy.DAY_MS)
         val args = arrayOf(owner, since.toString(), now.toString())
         val evidence = mutableListOf<AdaptiveResponseEvidence>()
+        val attempts = mutableListOf<AdaptiveTrainingAttempt>()
         val nativeKeys = db.rawQuery("SELECT s.session_id FROM workout_summary s JOIN workout_session w ON w.id=s.session_id " +
             "WHERE s.athlete_id=? AND s.ended_ms>=? AND s.ended_ms<=? AND w.status='COMPLETED' " +
-            "AND s.unknown_gap=0 AND s.paused_ms=0 AND s.active_ms BETWEEN 180000 AND 10800000 " +
-            "AND s.started_ms>=0 AND ABS(s.ended_ms-s.started_ms-s.active_ms)<=5000 " +
             "AND w.frozen_plan IS NOT NULL AND w.same_bike_epoch=(SELECT epoch_id FROM same_bike_epoch WHERE slot=1) " +
-            "ORDER BY s.ended_ms DESC,s.session_id LIMIT 8", args).use { cursor ->
+            "ORDER BY s.ended_ms DESC,s.session_id LIMIT 16", args).use { cursor ->
             buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
         }
         for (key in nativeKeys) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val summary = database.nativeWorkout(HistoryKey(HistoryOrigin.NATIVE, key))?.summary ?: continue
-            val response = database.nativeWorkoutResponse(summary) ?: continue
-            for (phase in response.phases) {
+            val frozen = summary.frozenPlan ?: continue
+            val plan = frozen.plan
+            val target = com.fitbaus.workout.AdaptiveWorkoutPrescription.phase(plan) ?: continue
+            val completed = (minOf(summary.activeMs, summary.earlyCooldownMs ?: summary.activeMs) / 1000 -
+                plan.warmSec).coerceIn(0L, plan.sustainSec.toLong())
+            val timingValid = !summary.unknownGap && summary.pausedMs == 0L &&
+                summary.activeMs in 180000L..10800000L && summary.startedWallMs >= 0 &&
+                abs(summary.endedWallMs - summary.startedWallMs - summary.activeMs) <= 5000
+            var observed: AdaptiveResponseEvidence? = null
+            val response = if (timingValid) database.nativeWorkoutResponse(summary) else null
+            for (phase in response?.phases.orEmpty()) {
                 if (phase.phase.kind != NativePhaseKind.WORK || phase.phase.phaseId != "sustain") continue
                 if (phase.phase.intensityId !in setOf("aerobic_base", "threshold") || phase.completedDurationSec < 180) continue
                 val sources = phase.sources
@@ -70,8 +84,11 @@ internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabas
                         AdaptiveResponseEvidence(key, summary.endedWallMs, phase.phase.intensityId,
                             AdaptiveEvidenceOrigin.NATIVE, it.steadyHr, it.resistance, it.reportedWatts.toDouble())
                     }
+                observed = observation
                 observation?.let(evidence::add)
             }
+            attempts.add(AdaptiveTrainingAttempt(plan.id, key, summary.endedWallMs, plan.sustainSec, completed,
+                target.heartRate.min, target.heartRate.max, frozen.adaptiveReceipt?.initialResistance ?: 8, observed))
         }
         val disallowed = HistoryQuality.INVALID_TIMING or HistoryQuality.LONG_SESSION or HistoryQuality.OVERLAPPING_SESSION or
             HistoryQuality.INCOMPLETE_EVIDENCE or HistoryQuality.ATHLETE_MISMATCH
@@ -113,6 +130,6 @@ internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabas
                 }
             }
         }
-        return evidence
+        return AdaptiveResponseSet(evidence, attempts)
     }
 }
