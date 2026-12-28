@@ -44,6 +44,18 @@ public class WorkoutCoordinator(
         }
     }
 
+    public fun deleteCompletedHistory(id: String, delete: () -> Boolean): WorkoutResult {
+        if (!ready()) return WorkoutResult.STORAGE_FAILED
+        val current = session
+        if (current?.terminal == false || (current?.id == id && current.status != WorkoutStatus.COMPLETED))
+            return WorkoutResult.REJECTED
+        return guarded {
+            if (!delete()) return@guarded WorkoutResult.NO_OP
+            if (current?.id == id) session = null
+            WorkoutResult.APPLIED
+        }
+    }
+
     public fun start(plan: FrozenWorkoutPlan? = null): WorkoutResult {
         if (!ready()) return WorkoutResult.STORAGE_FAILED
         if (session?.terminal == false) return WorkoutResult.REJECTED
