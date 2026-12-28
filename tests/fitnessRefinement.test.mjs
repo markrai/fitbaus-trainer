@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { indexedDB, IDBKeyRange } from "fake-indexeddb";
 
@@ -681,5 +682,26 @@ test("deleting ordinary evidence removes passive state but never destroys formal
   } finally {
     globalThis.localStorage = previousStorage;
     await resetWorkoutStorageForTests();
+  }
+});
+
+
+test("shared native replay fixture retains phone v2 trend and evidence digest", () => {
+  const rows = readFileSync(new URL("../test-fixtures/native-workouts/fitness/v2/replay.tsv", import.meta.url), "utf8")
+    .trim().split(/\r?\n/).slice(1);
+  for (const row of rows) {
+    const [name, watts, provenance, baseline, guarded, change, quality, digest] = row.split("\t");
+    const result = rebuild(trajectory(watts.split(",").map(Number), { provenance }));
+    const metric = result.state?.passiveAerobicObservation;
+    if (baseline === "-") {
+      assert.equal(metric, undefined, name);
+      continue;
+    }
+    assert.ok(metric, name);
+    assert.equal(metric.value.baselineWorkloadMedianWatts, Number(baseline), name);
+    assert.equal(metric.value.guardedTrendWorkloadWatts, Number(guarded), name);
+    assert.equal(metric.value.guardedTrendChangeFromBaselinePercent, Number(change), name);
+    assert.equal(metric.quality, quality, name);
+    assert.equal(metric.evidence.digest.value, digest, name);
   }
 });
