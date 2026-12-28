@@ -38,6 +38,21 @@ internal class HistoryDetailLoader(private val database: NativeWorkoutDatabase) 
                 FinishReason.INTERRUPTED_FINISHED -> "Finished after interruption"
             })
             lines.add("Observed work: " + (native.observedWorkKj?.let { HistoryPresentation.number(it) + " kJ" } ?: "Unknown"))
+            database.nativeWorkoutResponse(native.summary)?.let { response ->
+                lines.add("Workout response v${response.schemaVersion}: ${HistoryPresentation.number(response.completionFraction * 100)}% of planned active time")
+                lines.add("Phase observations (descriptive; workload not calibrated):")
+                for (phase in response.phases.filter { it.completedDurationSec > 0 }) {
+                    val name = phase.phase.detailName ?: HistoryPresentation.label(phase.phase.kind.name.lowercase(java.util.Locale.US))
+                    val metrics = listOf(WorkoutMetric.HR, WorkoutMetric.RPM, WorkoutMetric.WATTS, WorkoutMetric.RESISTANCE)
+                        .mapNotNull { metric ->
+                            val scalar = phase.metrics[metric] ?: return@mapNotNull null
+                            val label = if (metric == WorkoutMetric.RESISTANCE) "Level readback" else HistoryPresentation.metricLabel(metric)
+                            "$label ${HistoryPresentation.observationLabel(metric, scalar.mean)} avg (${HistoryPresentation.number(scalar.coverageRatio * 100)}%)"
+                        }
+                    lines.add("$name · ${phase.completedDurationSec}s: " +
+                        metrics.ifEmpty { listOf("No observations") }.joinToString(" · "))
+                }
+            }
             val warnings = if (native.summary.unknownGap) listOf("Unobserved downtime excluded.") else emptyList()
             val recovery = RecoveryCollector(native.summary.activeMs / 1000,
                 HistoryRecoveryBoundary.native(native.summary), native.summary.frozenPlan == null && !native.summary.unknownGap,
@@ -83,6 +98,14 @@ internal class HistoryDetailLoader(private val database: NativeWorkoutDatabase) 
             lines.add("Reported Freestyle work: " +
                 HistoryPresentation.number((workload["observedWorkKj"] as? Number)?.toDouble()) + " kJ")
             lines.add("Reported workload status: " + HistoryPresentation.label(workload["workStatus"] as? String))
+        }
+        val response = summary["workout_response"]
+        if (response != null) {
+            val owner = HistoryQuality.string(summary["athlete_id"])
+            val valid = owner != null && summary["external_session_id"] == entry.key.sessionId &&
+                HistoricalResponseReader.valid(response, owner, entry.key.sessionId)
+            lines.add(if (valid) "Historical workout response: valid v1 structure; raw consistency and machine provenance unverified"
+                else "Historical workout response: unsupported or invalid contract")
         }
         val evidence = listOf(
             "resolved_prescription" to "Frozen prescription",
