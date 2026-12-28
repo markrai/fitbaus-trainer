@@ -88,7 +88,35 @@ internal class NativeWorkoutRuntime(
         restore()
     }
 
+    @Volatile private var selectedAthlete: LocalAthlete? = null
+
+    fun activeAthlete(): LocalAthlete? = selectedAthlete
+
     fun view(): WorkoutView = latest
+
+    fun changeAthlete(expectedId: String, change: LocalAthleteChange, onResult: (Result<LocalAthlete>) -> Unit) {
+        if (closed) {
+            onResult(Result.failure(IllegalStateException("Workout service unavailable")))
+            return
+        }
+        worker.execute {
+            val result = runCatching {
+                val current = coordinator.view()
+                check(!closed && current.ready && !current.storageError &&
+                    current.session?.terminal != false && !importState.get().running) {
+                    "Finish or discard the workout and wait for imports to finish"
+                }
+                check(controllerWorkout == null || controllerWorkout.view().canStart) {
+                    "End the bike session before switching athletes"
+                }
+                database.changeAthlete(expectedId, change).also {
+                    selectedAthlete = it
+                    database.clearPending()
+                }
+            }
+            try { onResult(result) } catch (_: Exception) { Log.w(TAG, "Athlete selection callback failed") }
+        }
+    }
 
     fun historyImportStatus(): HistoryImportStatus = importState.get()
 
@@ -446,6 +474,9 @@ internal class NativeWorkoutRuntime(
         val next = coordinator.view()
         if (next.ready && next.session?.status == WorkoutStatus.PAUSED) stagingControl?.pauseAutomatic()
         latest = next
+        if (next.ready && selectedAthlete == null) {
+            selectedAthlete = runCatching { database.localAthletes().single { it.active } }.getOrNull()
+        }
         latestCue = cueTracker.update(latest, SystemClock.elapsedRealtime())
         updateAdvisory()
         if (latest.storageError && !previous.storageError) Log.e(TAG, "Workout persistence unavailable; restore required")
