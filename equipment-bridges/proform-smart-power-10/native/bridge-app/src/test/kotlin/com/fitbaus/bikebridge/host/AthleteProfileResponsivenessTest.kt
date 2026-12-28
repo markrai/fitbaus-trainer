@@ -64,6 +64,22 @@ class AthleteProfileResponsivenessTest {
     }
 
     @Test
+    fun historicalProgressionIsOptInCancelableAndIndependentOfProfileWrites() {
+        val progression = activity.substringAfter("private fun loadProgression()").substringBefore("private fun renderProgression(")
+        val entry = activity.substringAfter("private fun loadProfile()").substringBefore("private fun saveProfile()")
+        val save = activity.substringAfter("private fun saveProfile()").substringBefore("private fun confirmEquipment()")
+        assertTrue(progression.contains("evidenceWorker.submit"))
+        assertTrue(progression.contains("db.historicalProgression(detailed = true)"))
+        assertTrue(progression.contains("generation != evidenceGeneration"))
+        assertFalse(progression.contains("runDatabase("))
+        assertFalse(entry.contains("loadProgression()"))
+        assertFalse(save.contains("loadProgression()"))
+        assertTrue(activity.contains("if (progressionLoading) resetProgression()"))
+        assertTrue(activity.substringAfter("private fun confirmHistoryClaim()").substringBefore("private fun renderHistoricalOverview(")
+            .contains("resetProgression()"))
+    }
+
+    @Test
     fun keyboardIsNotOpenedAutomatically() {
         val manifest = File("src/main/AndroidManifest.xml").readText()
         assertTrue(activity.contains("isFocusableInTouchMode = true"))
