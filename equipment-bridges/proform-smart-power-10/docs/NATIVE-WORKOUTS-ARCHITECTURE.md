@@ -427,7 +427,7 @@ without using it.
 | NW.5C.0 | Opt-in rider-selected manual resistance retention; zero-reset recovery | field-2 observations, bounded correction budget, existing serialized USB path, release control, no HR commands; physical qualification required |
 | NW.5C | Guarded native HR-responsive execution and explicit activation | operator approval after physical advisory and manual-retention qualification; bounded one-in-flight commands and local failure tests |
 | NW.6 | Persistent workout HUD across Books/YouTube/compatible games | one session/clock, no lost history, media and game lifecycle regressions, resource limits on API 22 |
-| NW.7 | Profile, workout response, selected passive fitness and machine-model learning | each algorithm separately qualified; durable derived evidence; no new live scientific authority |
+| NW.7 | [Athlete profile, workout response and passive fitness](NATIVE-PERSONALIZATION-ROADMAP.md) | NW.7.0 source assessment complete; NW.7.1 profile/inventory, NW.7.2 response, NW.7.3 descriptive trend; selective machine learning deferred; no new live scientific authority |
 | NW.8 | Formal VO2 protocol and estimator/calibration | protocol pair/version parity, safety and evidence admission/promotion separately physically qualified; no fabricated calibration |
 | NW.9 | [Offline history portability and full-screen History](NATIVE-WORKOUTS-HISTORY.md) | versioned validation, stable athlete/session identity, deduplication, no implicit control or sync dependency |
 
