@@ -29,7 +29,13 @@ internal class NativeHistoryImporter(
                 total = header.counts.values.sum()
                 onProgress(0L, total)
                 repeated = receiptExists(header)
-                if (!repeated) {
+                if (repeated) {
+                    db.rawQuery("SELECT COUNT(*) FROM imported_workout WHERE archive_sha256=?",
+                        arrayOf(expectedSha)).use {
+                        historyRequire(it.moveToFirst() && it.getLong(0) == header.counts.getValue(HistoryStore.WORKOUTS),
+                            "Previously imported archive has missing or deleted workouts; reimport is not supported")
+                    }
+                } else {
                     historyRequire(availableBytes() >= ConsoleStorageMonitor.LOW_BYTES + header.dataBytes * 3,
                         "Insufficient internal storage for history import")
                     insertReceipt(header)

@@ -160,6 +160,40 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
             { android.os.StatFs(filesDir.absolutePath).availableBytes },
             { System.currentTimeMillis() }).import(file, expectedSha, linkConfirmed, onProgress)
 
+    fun deleteHistory(key: HistoryKey): Boolean {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            check(readCurrent(db)?.terminal != false) { "Finish the current workout before deleting history" }
+            val args = arrayOf(key.sessionId)
+            val exists = when (key.origin) {
+                HistoryOrigin.NATIVE -> db.rawQuery(
+                    "SELECT 1 FROM workout_summary s JOIN workout_session w ON w.id=s.session_id " +
+                        "WHERE s.session_id=? AND w.status='COMPLETED'", args).use { it.moveToFirst() }
+                HistoryOrigin.IMPORTED -> db.rawQuery(
+                    "SELECT 1 FROM imported_workout WHERE session_id=?", args).use { it.moveToFirst() }
+            }
+            if (!exists) return false
+            when (key.origin) {
+                HistoryOrigin.NATIVE -> {
+                    db.delete("workout_sample", "session_id=?", args)
+                    check(db.delete("workout_summary", "session_id=?", args) == 1)
+                    check(db.delete("workout_session", "id=? AND status='COMPLETED'", args) == 1)
+                }
+                HistoryOrigin.IMPORTED -> {
+                    db.delete("imported_hr_sample", "session_id=?", args)
+                    db.delete("imported_bike_telemetry", "session_id=?", args)
+                    db.delete("imported_workout_preview", "session_id=?", args)
+                    check(db.delete("imported_workout", "session_id=?", args) == 1)
+                }
+            }
+            db.setTransactionSuccessful()
+            return true
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun unifiedHistory(offset: Int, limit: Int = 20): List<UnifiedHistoryListing> =
         UnifiedHistoryRepository(readableDatabase).list(offset, limit)
 

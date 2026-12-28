@@ -310,3 +310,18 @@ Original metadata and sample decoding remain on-demand in workout detail.
 Pagination controls and ordering are unchanged. Diagnostics measures the
 workout database and its SQLite sidecars as a separate allocated-storage
 segment, subtracting those bytes from other FitBaus data.
+
+## Delete individual workouts
+
+The muted × at the right edge of a History card opens a confirmation
+identifying the workout by title, date and origin. Confirmed deletion
+runs on the workout service worker in one SQLite transaction, removes
+the selected native session/summary/samples or imported workout/preview/
+samples, and reloads the existing page. Deletion is blocked during an
+unfinished workout or import. Deleting the latest completed native
+workout also clears its in-memory current-session reference. Other
+workouts, athlete associations, orphan samples and original import
+receipts are retained. Receipts describe the original import, not the
+remaining records; reimport of that same archive after a deletion is
+rejected rather than silently restoring deleted workouts. Deletion is
+local to the bike and does not change the phone or independent backups.

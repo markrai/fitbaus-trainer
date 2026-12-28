@@ -202,6 +202,51 @@ class HistorySchemaTest(unittest.TestCase):
         self.assertEqual("old-phone", next_page[0][1])
         self.assertEqual("older preview", next_page[0][13])
 
+    def test_history_delete_statements_preserve_other_workouts_and_receipts(self):
+        db = self.database()
+        initialize(db, 5)
+        self.seed_native(db, 5)
+        receipt(db)
+        insert_workout(db, sid="old-native")
+        insert_workout(db, sid="other-phone")
+        for sid in ("old-native", "other-phone"):
+            db.execute("INSERT INTO imported_workout_preview VALUES (?,?)", (sid, "preview"))
+            db.execute("INSERT INTO imported_hr_sample VALUES (?,?,?,?,?,?,?)",
+                       (sid, 0, ARCHIVE, 120, 0, "b" * 64, b'{}'))
+            db.execute("INSERT INTO imported_bike_telemetry VALUES (?,?,?,?,?,?,?)",
+                       (sid, 0, ARCHIVE, "phone-athlete", 0, "b" * 64, b'{}'))
+        db.execute("INSERT INTO imported_hr_sample VALUES (?,?,?,?,?,?,?)",
+                   ("orphan", 0, ARCHIVE, 120, 1, "b" * 64, b'{}'))
+        db.execute("INSERT INTO workout_sample VALUES (?,?,?,?,?,?)",
+                   ("old-native", 0, "HR", 120, "native-old", 1250))
+        db.commit()
+        deletion = NATIVE.split("fun deleteHistory(", 1)[1].split("fun unifiedHistory(", 1)[0]
+        native = deletion.split("db.delete(\"workout_sample\"", 1)[0]
+        self.assertIn("readCurrent(db)?.terminal != false", native)
+        statements = re.findall(r'db\.delete\("([^"]+)", "([^"]+)", args\)', deletion)
+        self.assertEqual(["workout_sample", "workout_summary", "workout_session",
+                          "imported_hr_sample", "imported_bike_telemetry",
+                          "imported_workout_preview", "imported_workout"],
+                         [table for table, _ in statements])
+        def remove(operations):
+            for table, where in operations:
+                db.execute(f"DELETE FROM {table} WHERE {where}", ("old-native",))
+        with db:
+            remove(statements[3:])
+        self.assertEqual(("other-phone",), db.execute("SELECT session_id FROM imported_workout").fetchone())
+        self.assertEqual([("orphan",), ("other-phone",)], db.execute(
+            "SELECT session_id FROM imported_hr_sample ORDER BY session_id").fetchall())
+        self.assertEqual(("other-phone",), db.execute("SELECT session_id FROM imported_bike_telemetry").fetchone())
+        self.assertEqual(("other-phone",), db.execute("SELECT session_id FROM imported_workout_preview").fetchone())
+        self.assertEqual(("old-native",), db.execute("SELECT session_id FROM workout_summary").fetchone())
+        self.assertEqual((ARCHIVE,), db.execute("SELECT archive_sha256 FROM history_import_receipt").fetchone())
+        with db:
+            remove(statements[:3])
+        self.assertEqual((0,), db.execute("SELECT COUNT(*) FROM workout_summary").fetchone())
+        self.assertEqual(("active-native",), db.execute("SELECT id FROM workout_session").fetchone())
+        self.assertEqual(("active-native",), db.execute("SELECT session_id FROM workout_sample").fetchone())
+        self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
+
     def test_import_storage_preserves_unknowns_original_bytes_and_orphans(self):
         db = self.database()
         initialize(db, 4)
