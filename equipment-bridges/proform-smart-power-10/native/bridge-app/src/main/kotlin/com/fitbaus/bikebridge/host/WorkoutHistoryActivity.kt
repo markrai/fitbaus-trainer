@@ -536,6 +536,7 @@ internal class HistoryPlotView(context: Context, private val plot: HistoryPlot) 
         WorkoutMetric.RPM -> Color.rgb(220, 90, 240)
         WorkoutMetric.WATTS -> Color.rgb(65, 160, 255)
         WorkoutMetric.RESISTANCE -> Color.rgb(255, 160, 65)
+        WorkoutMetric.ACTUAL_RESISTANCE -> Color.rgb(220, 185, 85)
     }
 
     init {
