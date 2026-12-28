@@ -44,7 +44,7 @@ internal class CyclingAnalyticsPanel(context: Context) : LinearLayout(context) {
     init {
         orientation = VERTICAL
         setPadding(0, dp(8), 0, 0)
-        addView(text("LIFETIME CYCLING", 11f, MUTED), bottom(10))
+        addView(text("LIFETIME CYCLING · ALL RIDERS", 11f, MUTED), bottom(10))
         val metrics = LinearLayout(context).apply { orientation = HORIZONTAL }
         for (item in listOf(lifetimeTime, lifetimeRevolutions, lifetimeRpm, lifetimeDays)) {
             metrics.addView(item.container, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
@@ -52,7 +52,7 @@ internal class CyclingAnalyticsPanel(context: Context) : LinearLayout(context) {
         addView(metrics, bottom(8))
         addView(metricRow(lifetimePower, lifetimeWork), bottom(8))
         addView(since, bottom(14))
-        addView(text("WEEKLY CYCLING ACTIVITY", 11f, MUTED), bottom(6))
+        addView(text("WEEKLY CYCLING ACTIVITY · ALL RIDERS", 11f, MUTED), bottom(6))
 
         val navigation = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -85,7 +85,7 @@ internal class CyclingAnalyticsPanel(context: Context) : LinearLayout(context) {
         addView(metricRow(weeklyTime, weeklyRpm, weeklyPower), bottom(8))
         addView(powerCoverage, bottom(8))
         addView(status, bottom(12))
-        addView(text("Measured from fresh bike RPM and watts telemetry during spinning. Power averages use recorded power time only; work is recorded mechanical energy. Earlier history has no power data. Stored locally on this console.", 11f, MUTED))
+        addView(text("Measured from fresh bike RPM and watts telemetry during spinning. Power averages use recorded power time only; work is recorded mechanical energy. Earlier history has no power data. Stored locally on this console as shared equipment-use totals, not athlete fitness evidence.", 11f, MUTED))
         showWeek()
     }
 
