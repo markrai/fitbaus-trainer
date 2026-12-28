@@ -341,9 +341,7 @@ class WorkoutHistoryActivity : Activity() {
                 content.addView(label("Unavailable", 14f, Color.LTGRAY))
                 continue
             }
-            val stats = "${HistoryPresentation.number(plot.mean)} avg · " +
-                "${HistoryPresentation.number(plot.min)}–${HistoryPresentation.number(plot.max)} · ${plot.count} observations"
-            content.addView(label(stats, 14f, Color.LTGRAY))
+            content.addView(label(HistoryPresentation.averageLabel(plot), 14f, Color.LTGRAY))
             content.addView(HistoryPlotView(this, plot), LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(112)))
             content.addView(label("0:00 — ${HistoryPresentation.duration(plot.durationSec * 1000)} · recorded time",
@@ -413,6 +411,11 @@ class WorkoutHistoryActivity : Activity() {
 
 internal class HistoryPlotView(context: Context, private val plot: HistoryPlot) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+            11f, resources.displayMetrics)
+    }
     private val color = when (plot.metric) {
         WorkoutMetric.HR -> Color.rgb(255, 70, 70)
         WorkoutMetric.RPM -> Color.rgb(220, 90, 240)
@@ -421,7 +424,11 @@ internal class HistoryPlotView(context: Context, private val plot: HistoryPlot) 
     }
 
     init {
-        contentDescription = HistoryPresentation.metricLabel(plot.metric) + " chart of recorded observations"
+        val extrema = plot.labeledExtrema().mapIndexed { index, point ->
+            (if (index == 0) "Maximum " else "Minimum ") + HistoryPresentation.observationLabel(plot.metric, point.value)
+        }
+        contentDescription = (listOf(HistoryPresentation.metricLabel(plot.metric) + " chart of recorded observations") +
+            extrema).joinToString(". ")
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -429,8 +436,11 @@ internal class HistoryPlotView(context: Context, private val plot: HistoryPlot) 
         if (plot.points.isEmpty() || plot.durationSec <= 0 || width <= 0 || height <= 0) return
         val left = 8f
         val right = (width - 8f).coerceAtLeast(left + 1f)
-        val top = 8f
-        val bottom = (height - 8f).coerceAtLeast(top + 1f)
+        val font = labelPaint.fontMetrics
+        val labelSpace = font.descent - font.ascent + 8f
+        val top = labelSpace
+        val bottom = height - if (plot.labeledExtrema().size > 1) labelSpace else 8f
+        if (bottom <= top || right <= left) return
         val min = requireNotNull(plot.min)
         val max = requireNotNull(plot.max)
         val low = if (min == max) min - 1 else min
@@ -447,6 +457,18 @@ internal class HistoryPlotView(context: Context, private val plot: HistoryPlot) 
             val x = left + (middle / plot.durationSec).toFloat() * (right - left)
             canvas.drawLine(x, y(point.low), x, y(point.high), paint)
             canvas.drawCircle(x, y(point.mean), 2.5f, paint)
+        }
+        for ((index, extreme) in plot.labeledExtrema().withIndex()) {
+            val x = left + (extreme.second.toDouble() / plot.durationSec).toFloat() * (right - left)
+            val pointY = y(extreme.value)
+            val text = HistoryPresentation.observationLabel(plot.metric, extreme.value)
+            val textWidth = labelPaint.measureText(text)
+            val maxLeft = (right - textWidth).coerceAtLeast(left)
+            val textX = (if (x + 6f + textWidth <= right) x + 6f else x - 6f - textWidth)
+                .coerceIn(left, maxLeft)
+            val baseline = if (index == 0) pointY - 4f - font.descent else pointY + 4f - font.ascent
+            canvas.drawCircle(x, pointY, 4f, paint)
+            canvas.drawText(text, textX, baseline, labelPaint)
         }
     }
 }

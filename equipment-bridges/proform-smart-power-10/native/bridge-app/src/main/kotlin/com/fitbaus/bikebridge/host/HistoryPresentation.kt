@@ -59,6 +59,19 @@ internal object HistoryPresentation {
         reportedVo2(summary)?.let { add(it) }
     }.joinToString(" · ")
 
+    fun observationLabel(metric: WorkoutMetric, value: Double): String {
+        val formatted = if (value % 1.0 == 0.0) String.format(Locale.US, "%.0f", value) else number(value)
+        return when (metric) {
+            WorkoutMetric.HR -> "$formatted BPM"
+            WorkoutMetric.RPM -> "$formatted RPM"
+            WorkoutMetric.WATTS -> "$formatted W"
+            WorkoutMetric.RESISTANCE -> "R$formatted"
+        }
+    }
+
+    fun averageLabel(plot: HistoryPlot): String =
+        plot.mean?.let { "Average: ${observationLabel(plot.metric, it)}" } ?: "Unavailable"
+
     fun metricLabel(metric: WorkoutMetric): String = when (metric) {
         WorkoutMetric.HR -> "Heart rate (BPM)"
         WorkoutMetric.RPM -> "Cadence (RPM)"
@@ -68,9 +81,15 @@ internal object HistoryPresentation {
 }
 
 internal data class HistoryPoint(val index: Int, val low: Double, val high: Double, val mean: Double)
+internal data class HistoryExtreme(val second: Long, val value: Double)
 internal data class HistoryPlot(val metric: WorkoutMetric, val durationSec: Long, val bucketSeconds: Long,
     val points: List<HistoryPoint>, val count: Long, val mean: Double?, val min: Double?, val max: Double?,
-    val trace: Boolean = false)
+    val trace: Boolean = false, val minimum: HistoryExtreme? = null, val maximum: HistoryExtreme? = null) {
+    fun labeledExtrema(): List<HistoryExtreme> = buildList {
+        maximum?.let { add(it) }
+        if (metric == WorkoutMetric.HR && minimum?.value != maximum?.value) minimum?.let { add(it) }
+    }
+}
 
 internal class HistoryPlotBuilder(private val metric: WorkoutMetric, private val durationSec: Long) {
     private val bucketSeconds = (durationSec / 180 + if (durationSec % 180 == 0L) 0 else 1).coerceAtLeast(1)
@@ -81,6 +100,8 @@ internal class HistoryPlotBuilder(private val metric: WorkoutMetric, private val
     private var sum = 0.0
     private var min = Double.POSITIVE_INFINITY
     private var max = Double.NEGATIVE_INFINITY
+    private var minimum: HistoryExtreme? = null
+    private var maximum: HistoryExtreme? = null
 
     fun add(second: Long, value: Double) {
         if (second < 0 || second >= durationSec || !value.isFinite()) return
@@ -98,13 +119,19 @@ internal class HistoryPlotBuilder(private val metric: WorkoutMetric, private val
         bucket.high = maxOf(bucket.high, value)
         count++
         sum += value
-        min = minOf(min, value)
-        max = maxOf(max, value)
+        if (value < min || (value == min && second < requireNotNull(minimum).second)) {
+            min = value
+            minimum = HistoryExtreme(second, value)
+        }
+        if (value > max || (value == max && second < requireNotNull(maximum).second)) {
+            max = value
+            maximum = HistoryExtreme(second, value)
+        }
     }
 
     fun result(trace: Boolean = false): HistoryPlot = HistoryPlot(metric, durationSec, bucketSeconds,
         buckets.map { (index, b) -> HistoryPoint(index, b.low, b.high, b.sum / b.count) },
-        count, if (count == 0L) null else sum / count, min.takeIf { count > 0 }, max.takeIf { count > 0 }, trace)
+        count, if (count == 0L) null else sum / count, min.takeIf { count > 0 }, max.takeIf { count > 0 }, trace, minimum, maximum)
 }
 
 internal data class HistoryListRow(val listing: UnifiedHistoryListing, val subtitle: String)
