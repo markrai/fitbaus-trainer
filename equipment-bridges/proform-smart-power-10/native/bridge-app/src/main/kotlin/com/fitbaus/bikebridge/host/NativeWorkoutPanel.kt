@@ -116,9 +116,10 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                 !view.ready && view.storageError -> runAction(target) { target.restore(it) }
                 !view.ready -> Unit
                 session == null || session.terminal -> {
+                    val owner = selectedAthleteId ?: return@setOnClickListener
                     val id = selectedPlanId
-                    if (id == null) runAction(target) { target.start(it) }
-                    else runAction(target) { target.startStructured(id, it) }
+                    if (id == null) runAction(target) { target.start(owner, it) }
+                    else runAction(target) { target.startStructured(id, owner, it) }
                 }
                 session.status == WorkoutStatus.RUNNING || target.isControllerPaused(session.id) ->
                     runAction(target) { target.pause(session.id, it) }
@@ -300,8 +301,9 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             else -> "Retry save"
         })
         primary.isEnabled = !busy && !importing && (ready || view?.storageError == true) && when {
-            controller == null || view?.storageError == true -> true
-            !live -> controller.canStart
+            view?.storageError == true -> true
+            controller == null -> live || athlete != null
+            !live -> controller.canStart && athlete != null
             sessionStatus in setOf(WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED) -> controller.canResumeWorkout
             else -> true
         }
