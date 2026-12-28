@@ -49,7 +49,7 @@ public data class AdaptiveDurationProgression(
 
     public val explanation: String get() = when (decision) {
         AdaptiveDurationDecision.HOLD -> "Sustained duration held at ${nextSec / 60} min"
-        AdaptiveDurationDecision.EXTEND -> "Sustained duration ${previousSec / 60} → ${nextSec / 60} min after two comparable completed responses"
+        AdaptiveDurationDecision.EXTEND -> "Sustained duration ${previousSec / 60} → ${nextSec / 60} min after two comparable near-complete rides"
         AdaptiveDurationDecision.SHORTEN -> "Sustained duration ${previousSec / 60} → ${nextSec / 60} min after an early finish with elevated HR"
     }
 
