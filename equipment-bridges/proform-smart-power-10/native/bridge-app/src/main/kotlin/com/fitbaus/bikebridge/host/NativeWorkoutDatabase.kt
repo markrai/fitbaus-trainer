@@ -25,7 +25,7 @@ import com.fitbaus.workout.WorkoutSummary
 import java.util.UUID
 
 internal class NativeWorkoutDatabase(context: Context, databaseName: String = "fitbaus-workouts.db") :
-    SQLiteOpenHelper(context.applicationContext, databaseName, null, 8), WorkoutRepository {
+    SQLiteOpenHelper(context.applicationContext, databaseName, null, 9), WorkoutRepository {
     private val filesDir = context.applicationContext.filesDir
     private val evidence = WorkoutEvidenceBuffer()
 
@@ -51,6 +51,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         createAthleteProfile(db)
         addEvidenceProvenance(db)
         createSameBikeEpoch(db)
+        createHistoryClaims(db)
     }
 
     private fun createImportedHistory(db: SQLiteDatabase) {
@@ -88,7 +89,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..7 && newVersion == 8) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
+        check(oldVersion in 1..8 && newVersion == 9) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
         if (oldVersion < 2) createEvidence(db)
         if (oldVersion < 3) addStructuredColumns(db)
         if (oldVersion < 4) createImportedHistory(db)
@@ -98,7 +99,8 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         }
         if (oldVersion < 6) createAthleteProfile(db)
         if (oldVersion < 7) addEvidenceProvenance(db)
-        createSameBikeEpoch(db)
+        if (oldVersion < 8) createSameBikeEpoch(db)
+        createHistoryClaims(db)
     }
 
     private fun createAthleteProfile(db: SQLiteDatabase) {
@@ -118,6 +120,57 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         db.execSQL("CREATE TABLE same_bike_epoch (slot INTEGER PRIMARY KEY CHECK(slot=1), epoch_id TEXT NOT NULL UNIQUE, " +
             "confirmed_ms INTEGER NOT NULL CHECK(confirmed_ms>0))")
         db.execSQL("ALTER TABLE workout_session ADD COLUMN same_bike_epoch TEXT")
+    }
+
+    private fun createHistoryClaims(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE imported_workout_claim (session_id TEXT PRIMARY KEY NOT NULL " +
+            "REFERENCES imported_workout(session_id) ON DELETE CASCADE, " +
+            "native_athlete_id TEXT NOT NULL REFERENCES athlete_identity(athlete_id), " +
+            "claimed_ms INTEGER NOT NULL CHECK(claimed_ms>0))")
+        db.execSQL("CREATE VIEW imported_workout_ownership AS SELECT w.session_id, " +
+            "COALESCE(c.native_athlete_id,l.native_athlete_id) AS native_athlete_id, " +
+            "CASE WHEN c.session_id IS NULL THEN 0 ELSE 1 END AS claimed " +
+            "FROM imported_workout w JOIN history_import_receipt r ON r.archive_sha256=w.archive_sha256 " +
+            "LEFT JOIN history_athlete_link l ON l.source_package=r.source_package AND l.source_athlete_id=w.source_athlete_id " +
+            "LEFT JOIN imported_workout_claim c ON c.session_id=w.session_id")
+    }
+
+    fun claimUnassignedHistory(expectedCount: Int): Int {
+        require(expectedCount > 0)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            check(readCurrent(db)?.terminal != false) { "Finish the current workout before claiming history" }
+            val owner = db.rawQuery("SELECT athlete_id FROM athlete_identity WHERE slot=1", null).use {
+                check(it.moveToFirst()) { "No current athlete" }
+                it.getString(0)
+            }
+            val count = db.rawQuery("SELECT COUNT(*) FROM imported_workout_ownership WHERE native_athlete_id IS NULL", null).use {
+                check(it.moveToFirst())
+                it.getInt(0)
+            }
+            check(count == expectedCount) { "Unassigned history changed; refresh and confirm again" }
+            db.execSQL("INSERT INTO imported_workout_claim(session_id,native_athlete_id,claimed_ms) " +
+                "SELECT session_id,?,? FROM imported_workout_ownership WHERE native_athlete_id IS NULL",
+                arrayOf(owner, System.currentTimeMillis().coerceAtLeast(1)))
+            check(db.rawQuery("SELECT changes()", null).use { it.moveToFirst() && it.getInt(0) == count })
+            db.setTransactionSuccessful()
+            return count
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun importedOwnershipLabel(key: HistoryKey): String {
+        require(key.origin == HistoryOrigin.IMPORTED)
+        return readableDatabase.rawQuery(
+            "SELECT o.native_athlete_id,o.claimed,a.athlete_id FROM imported_workout_ownership o " +
+                "LEFT JOIN athlete_identity a ON a.slot=1 WHERE o.session_id=?", arrayOf(key.sessionId)).use {
+            if (!it.moveToFirst() || it.isNull(0)) "Unassigned"
+            else if (it.isNull(2) || it.getString(0) != it.getString(2)) "Assigned to another athlete"
+            else if (it.getInt(1) != 0) "Claimed by current athlete"
+            else "Linked to current athlete"
+        }
     }
 
     fun confirmSameBikeConfiguration(): SameBikeEpoch {
