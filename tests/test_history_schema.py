@@ -197,7 +197,8 @@ class HistorySchemaTest(unittest.TestCase):
         db.commit()
         tables = ("athlete_identity", "workout_session", "workout_summary", "workout_sample",
                   "imported_workout", "imported_workout_preview", "history_import_receipt", "history_athlete_link")
-        before = {table: db.execute(f"SELECT * FROM {table}").fetchall() for table in tables}
+        before = {f"SELECT {','.join(row[1] for row in db.execute(f'PRAGMA table_info({table})'))} FROM {table}":
+                  db.execute(f"SELECT * FROM {table}").fetchall() for table in tables}
         with db:
             upgrade(db, 5)
         self.assertEqual((0,), db.execute("SELECT COUNT(*) FROM athlete_profile").fetchone())
@@ -207,8 +208,8 @@ class HistorySchemaTest(unittest.TestCase):
                    ("native-athlete",))
         self.assertEqual((None, None, None), db.execute(
             "SELECT age_years,user_vo2,vo2_observed_ms FROM athlete_profile").fetchone())
-        for table, rows in before.items():
-            self.assertEqual(rows, db.execute(f"SELECT * FROM {table}").fetchall())
+        for query, rows in before.items():
+            self.assertEqual(rows, db.execute(query).fetchall())
         with self.assertRaises(sqlite3.IntegrityError):
             db.execute("INSERT INTO athlete_profile VALUES (?,?,?,?,?,?,?,?,?,?)",
                        ("other", 1, None, None, None, None, None, 1000, 1000, None))
@@ -227,14 +228,14 @@ class HistorySchemaTest(unittest.TestCase):
         db.commit()
         tables = ("imported_workout", "imported_hr_sample", "history_import_receipt",
                   "history_athlete_link", "workout_session", "workout_summary", "workout_sample")
-        before = {table: db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
-                  for table in tables}
+        before = {f"SELECT {','.join(row[1] for row in db.execute(f'PRAGMA table_info({table})'))} FROM {table} ORDER BY rowid":
+                  db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall() for table in tables}
         with db:
             upgrade(db, 4)
             db.execute("INSERT INTO imported_workout_preview VALUES (?,?)",
                        ("phone-ride", "Reported zone Unknown"))
-        for table, rows in before.items():
-            self.assertEqual(rows, db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall())
+        for query, rows in before.items():
+            self.assertEqual(rows, db.execute(query).fetchall())
         self.assertEqual((raw,), db.execute("SELECT original_row_json FROM imported_workout").fetchone())
         self.assertEqual(("Reported zone Unknown",), db.execute(
             "SELECT subtitle FROM imported_workout_preview").fetchone())
