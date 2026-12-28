@@ -180,3 +180,40 @@ NW.7.0 closes with this source-level reuse and dependency assessment.
 NW.7.1 is next. Do not require a separate archive replay phase before starting
 it; use the private real-data inventory in its acceptance check. No physiology,
 control or profile data was modified during this assessment.
+
+
+## NW.7.1 implementation
+
+Dashboard → Profile opens a private native activity when no workout is active.
+All fields are optional and use the existing phone profile validation ranges:
+age 10–100 years, weight entered in pounds (20–250 kg equivalent), height
+24–108 inches, optional sex, and user-entered VO₂ 10–100 mL/kg/min.
+Schema v6 adds only athlete_profile, keyed to the existing local athlete.
+No demographic or fitness values are inferred from old summaries. A
+user-entered VO₂ observation retains its original timestamp when unrelated
+fields change. Historical reported estimates are displayed separately with
+their reported fit and workout date; neither source becomes formal calibration.
+
+The on-demand evidence inventory scans current imported workout summaries
+and counts unflagged raw samples, source links, response version claims,
+phase kinds, reported power provenance, and preliminary screening reasons.
+It is read-only and deliberately does not claim strict response validation,
+raw/summary parity, machine comparability or scientific eligibility.
+Native response derivation and strict qualification belong to NW.7.2.
+
+For acceptance on TITAN, verify the retained archive using the existing
+history_bundle.py verifier, extract only workouts.ndjson to a private
+temporary directory, then run:
+
+```text
+npm run build
+node scripts/audit-native-fitness-evidence.mjs <private-workouts.ndjson>
+```
+
+The script calls the actual Capacitor Phase D qualifier and reports aggregate
+counts only. It evaluates the archive as captured, not current bike history
+after possible deletions, and does not establish native qualification or
+promote state. Compare the on-bike inventory against the current database,
+test save/reopen/clear of profile fields, and confirm normal workout
+operation. Keep the original archive and any report with actual athlete
+data outside Git. No extra migration phase is required.
