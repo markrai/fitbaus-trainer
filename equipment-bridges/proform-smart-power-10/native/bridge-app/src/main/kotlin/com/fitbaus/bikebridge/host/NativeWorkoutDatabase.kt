@@ -361,12 +361,12 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
 
     fun history(offset: Int): List<WorkoutHistoryEntry> {
         require(offset >= 0)
-        return nativeHistoryQuery("ORDER BY s.started_ms DESC, s.session_id DESC LIMIT 20 OFFSET ?", arrayOf(offset.toString()))
+        return nativeHistoryQuery("WHERE s.athlete_id=(SELECT athlete_id FROM athlete_identity WHERE slot=1) ORDER BY s.started_ms DESC, s.session_id DESC LIMIT 20 OFFSET ?", arrayOf(offset.toString()))
     }
 
     fun nativeWorkout(key: HistoryKey): WorkoutHistoryEntry? {
         require(key.origin == HistoryOrigin.NATIVE)
-        return nativeHistoryQuery("WHERE s.session_id=?", arrayOf(key.sessionId)).singleOrNull()
+        return nativeHistoryQuery("WHERE s.session_id=? AND s.athlete_id=(SELECT athlete_id FROM athlete_identity WHERE slot=1)", arrayOf(key.sessionId)).singleOrNull()
     }
 
     private fun nativeHistoryQuery(clause: String, args: Array<String>): List<WorkoutHistoryEntry> {
@@ -400,7 +400,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
     }
 
     fun nativeWorkoutResponse(summary: WorkoutSummary): NativeWorkoutResponse? {
-        if (summary.frozenPlan == null) return null
+        if (summary.frozenPlan == null || summary.athleteId != activeId(readableDatabase)) return null
         val db = readableDatabase
         return db.rawQuery("SELECT active_sec,metric,value,evidence_source FROM workout_sample " +
             "WHERE session_id=? AND active_sec<? ORDER BY active_sec,metric",
@@ -423,7 +423,8 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         val seconds = activeMs / 1000
         val builders = WorkoutMetric.values().associateWith { HistoryPlotBuilder(it, seconds) }
         readableDatabase.rawQuery("SELECT active_sec,metric,value FROM workout_sample " +
-            "WHERE session_id=? AND active_sec<? ORDER BY active_sec",
+            "WHERE session_id=? AND active_sec<? AND EXISTS(SELECT 1 FROM workout_summary s WHERE s.session_id=workout_sample.session_id " +
+            "AND s.athlete_id=(SELECT athlete_id FROM athlete_identity WHERE slot=1)) ORDER BY active_sec",
             arrayOf(key.sessionId, seconds.toString())).use { cursor ->
             while (cursor.moveToNext()) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
@@ -452,9 +453,10 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
             val exists = when (key.origin) {
                 HistoryOrigin.NATIVE -> db.rawQuery(
                     "SELECT 1 FROM workout_summary s JOIN workout_session w ON w.id=s.session_id " +
-                        "WHERE s.session_id=? AND w.status='COMPLETED'", args).use { it.moveToFirst() }
+                        "WHERE s.session_id=? AND w.status='COMPLETED' AND s.athlete_id=(SELECT athlete_id FROM athlete_identity WHERE slot=1)", args).use { it.moveToFirst() }
                 HistoryOrigin.IMPORTED -> db.rawQuery(
-                    "SELECT 1 FROM imported_workout WHERE session_id=?", args).use { it.moveToFirst() }
+                    "SELECT 1 FROM imported_workout_ownership WHERE session_id=? AND " +
+                        "(native_athlete_id IS NULL OR native_athlete_id=(SELECT athlete_id FROM athlete_identity WHERE slot=1))", args).use { it.moveToFirst() }
             }
             if (!exists) return false
             when (key.origin) {
