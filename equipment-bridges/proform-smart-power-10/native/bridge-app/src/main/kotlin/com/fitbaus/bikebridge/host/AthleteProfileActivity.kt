@@ -12,6 +12,10 @@ import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.content.Context
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.AbsoluteSizeSpan
+import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
@@ -326,6 +330,7 @@ class AthleteProfileActivity : Activity() {
             append("\nQualifying rides this equipment period: ${value.qualifiedRides}/${value.rides}")
             append("\n${value.bestComparableDates}/6 comparable dates")
         }
+        emphasizeHeadline(sameBike)
     }
 
     private fun renderFitness() {
@@ -384,6 +389,7 @@ class AthleteProfileActivity : Activity() {
             append(if (saved?.demographics?.ageYears != null && saved.demographics.bodyMassLbs != null)
                 " · Profile ready" else " · Age and weight needed")
         }
+        emphasizeHeadline(fitness)
         workload.text = when {
             comparison == null -> "Historical workload comparison: not analyzed"
             comparison.trend == null -> "Historical workload comparison: insufficient comparable evidence"
@@ -457,7 +463,9 @@ class AthleteProfileActivity : Activity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
                 overviewResult.onSuccess(::renderHistoricalOverview).onFailure {
+                    historicalOverview = null
                     historical.text = "Historical summary unavailable. Refresh in Diagnostics."
+                    fitness.text = "Historical estimate unavailable. Refresh in Diagnostics."
                 }
                 if (!includeHistory) {
                     evidenceBusy = false
@@ -493,6 +501,16 @@ class AthleteProfileActivity : Activity() {
         evidenceWorker.shutdownNow()
         worker.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun emphasizeHeadline(view: TextView) {
+        val value = view.text.toString()
+        val end = value.indexOf('\n').let { if (it < 0) value.length else it }
+        if (end == 0) return
+        view.text = SpannableString(value).apply {
+            setSpan(AbsoluteSizeSpan(23, true), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(StyleSpan(Typeface.BOLD), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
     }
 
     private fun label(text: String, size: Float): TextView = TextView(this).apply {
