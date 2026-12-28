@@ -48,18 +48,29 @@ internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabas
             val response = database.nativeWorkoutResponse(summary) ?: continue
             for (phase in response.phases) {
                 if (phase.phase.kind != NativePhaseKind.WORK || phase.phase.phaseId != "sustain") continue
+                if (phase.phase.intensityId !in setOf("aerobic_base", "threshold") || phase.completedDurationSec < 180) continue
                 val sources = phase.sources
-                if (sources[WorkoutMetric.HR] != setOf(WorkoutEvidenceSource.DIRECT_HR) ||
-                    sources[WorkoutMetric.RPM] != setOf(WorkoutEvidenceSource.CONTROLLER_CADENCE) ||
-                    sources[WorkoutMetric.WATTS] != setOf(WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS) ||
-                    sources[WorkoutMetric.ACTUAL_RESISTANCE] != setOf(WorkoutEvidenceSource.CONTROLLER_ACTUAL_LEVEL_READBACK) ||
-                    sources[WorkoutMetric.RESISTANCE] != setOf(WorkoutEvidenceSource.CONTROLLER_REQUESTED_LEVEL_READBACK)) continue
-                val actual = phase.metrics[WorkoutMetric.ACTUAL_RESISTANCE] ?: continue
-                val requested = phase.metrics[WorkoutMetric.RESISTANCE] ?: continue
-                if (requested.coverageRatio < 0.1 || requested.min != actual.min || requested.max != actual.max) continue
-                AdaptiveResponsePolicy.observation(key, summary.endedWallMs, phase.phase.intensityId,
+                val actual = phase.metrics[WorkoutMetric.ACTUAL_RESISTANCE]
+                val requested = phase.metrics[WorkoutMetric.RESISTANCE]
+                val phaseObservation = if (
+                    sources[WorkoutMetric.HR] == setOf(WorkoutEvidenceSource.DIRECT_HR) &&
+                    sources[WorkoutMetric.RPM] == setOf(WorkoutEvidenceSource.CONTROLLER_CADENCE) &&
+                    sources[WorkoutMetric.WATTS] == setOf(WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS) &&
+                    sources[WorkoutMetric.ACTUAL_RESISTANCE] == setOf(WorkoutEvidenceSource.CONTROLLER_ACTUAL_LEVEL_READBACK) &&
+                    sources[WorkoutMetric.RESISTANCE] == setOf(WorkoutEvidenceSource.CONTROLLER_REQUESTED_LEVEL_READBACK) &&
+                    actual != null && requested != null && requested.coverageRatio >= 0.1 &&
+                    requested.min == actual.min && requested.max == actual.max
+                ) AdaptiveResponsePolicy.observation(key, summary.endedWallMs, phase.phase.intensityId,
                     AdaptiveEvidenceOrigin.NATIVE, phase.completedDurationSec, phase.metrics[WorkoutMetric.HR],
-                    phase.metrics[WorkoutMetric.RPM], phase.metrics[WorkoutMetric.WATTS], actual)?.let(evidence::add)
+                    phase.metrics[WorkoutMetric.RPM], phase.metrics[WorkoutMetric.WATTS], actual) else null
+                val observation = phaseObservation ?: SameBikeReader(db).windows(key, summary.activeMs)
+                    .lastOrNull { it.startSecond >= phase.activeStartSec + 10 &&
+                        it.startSecond + 120 <= phase.activeStartSec + phase.completedDurationSec &&
+                        it.reportedWatts in 30..600 }?.let {
+                        AdaptiveResponseEvidence(key, summary.endedWallMs, phase.phase.intensityId,
+                            AdaptiveEvidenceOrigin.NATIVE, it.steadyHr, it.resistance, it.reportedWatts.toDouble())
+                    }
+                observation?.let(evidence::add)
             }
         }
         val disallowed = HistoryQuality.INVALID_TIMING or HistoryQuality.LONG_SESSION or HistoryQuality.OVERLAPPING_SESSION or
@@ -67,7 +78,7 @@ internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabas
         db.rawQuery("SELECT w.session_id,w.source_athlete_id,w.ended_ms,w.active_ms,w.original_row_json " +
             "FROM imported_workout w JOIN imported_workout_ownership o ON o.session_id=w.session_id " +
             "WHERE o.native_athlete_id=? AND w.ended_ms>=? AND w.ended_ms<=? AND w.activity='bike' " +
-            "AND w.source_athlete_id IS NOT NULL AND w.active_ms BETWEEN 180000 AND 10800000 " +
+            "AND w.intent IN ('aerobic_base','aerobic_volume','threshold') AND w.source_athlete_id IS NOT NULL AND w.active_ms BETWEEN 180000 AND 10800000 " +
             "AND w.started_ms>=0 AND ABS(w.ended_ms-w.started_ms-w.active_ms)<=5000 " +
             "AND (w.paused_ms IS NULL OR w.paused_ms=0) AND (w.quality_flags & $disallowed)=0 " +
             "ORDER BY w.ended_ms DESC,w.session_id LIMIT 16", args).use { cursor ->
@@ -80,7 +91,7 @@ internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabas
                     val summary = HistoryJson.parse(cursor.getBlob(4)).historyObject()["summary"].historyObject()
                     if (summary["athlete_id"] != originalOwner || summary["external_session_id"] != id ||
                         HistoryQuality.instant(summary["endedAt"]) != ended ||
-                        HistoricalPassiveEvidence.reportedMachine(summary, id) == null) continue
+                        HistoricalProgressionPolicy.machine(summary, id) == null) continue
                     val response = summary["workout_response"]
                     if (!HistoricalResponseReader.valid(response, originalOwner, id)) continue
                     val row = response.historyObject()
