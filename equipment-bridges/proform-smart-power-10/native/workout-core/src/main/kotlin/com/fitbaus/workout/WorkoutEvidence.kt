@@ -8,6 +8,7 @@ public data class WorkoutMetricReading(
     public val value: Int,
     public val sourceId: String,
     public val receivedElapsedMs: Long,
+    public val evidenceSource: WorkoutEvidenceSource = WorkoutEvidenceSource.UNKNOWN,
 )
 
 public data class WorkoutSample(
