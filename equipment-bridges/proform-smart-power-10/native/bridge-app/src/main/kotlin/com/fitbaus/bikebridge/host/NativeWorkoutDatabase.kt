@@ -165,6 +165,8 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
 
     fun profileEvidenceInventory(): ProfileEvidenceInventory = ProfileEvidenceReader(readableDatabase).read()
 
+    fun historicalWorkloadComparison(): HistoricalWorkloadComparison = HistoricalWorkloadReader(readableDatabase).read()
+
     fun clearPending() = evidence.clear()
 
     fun observe(session: WorkoutSession, metric: WorkoutMetric, reading: WorkoutMetricReading, nowMs: Long) {
