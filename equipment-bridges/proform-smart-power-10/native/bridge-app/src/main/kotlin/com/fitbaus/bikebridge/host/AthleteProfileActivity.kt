@@ -43,6 +43,9 @@ class AthleteProfileActivity : Activity() {
     private lateinit var historical: TextView
     private lateinit var claimHistory: Button
     private lateinit var workload: TextView
+    private lateinit var progressionAction: Button
+    private lateinit var historicalProgression: LinearLayout
+    private var progressionLoading = false
     private lateinit var fitnessDetails: TextView
     private lateinit var sameBikeDetails: TextView
     private lateinit var diagnostics: LinearLayout
@@ -125,6 +128,15 @@ class AthleteProfileActivity : Activity() {
         historyCard.addView(claimHistory)
         workload = label("Workload comparison: not analyzed", 16f)
         historyCard.addView(workload)
+        val progressionHistory = card(content, "Historical training & cardiovascular trends")
+        progressionAction = Button(this).apply {
+            text = "Analyze progression"
+            setOnClickListener { loadProgression() }
+        }
+        progressionHistory.addView(progressionAction)
+        historicalProgression = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        progressionHistory.addView(historicalProgression)
+        resetProgression()
         val details = Button(this).apply {
             text = "Diagnostics ▾"
             setOnClickListener {
@@ -223,6 +235,7 @@ class AthleteProfileActivity : Activity() {
         edit.isEnabled = enabled
         claimHistory.isEnabled = enabled && !evidenceBusy && (historicalOverview?.unassigned ?: 0) > 0
         refresh.isEnabled = enabled && !evidenceBusy
+        progressionAction.isEnabled = enabled && !evidenceBusy
     }
 
     private fun <T> runDatabase(task: (NativeWorkoutDatabase) -> T, done: (Result<T>) -> Unit) {
@@ -422,6 +435,7 @@ class AthleteProfileActivity : Activity() {
                     historicalOverview = null
                     historicalComparison = null
                     historicalInventory = null
+                    resetProgression()
                     claimHistory.visibility = View.GONE
                     renderFitness()
                     result.onSuccess { status.text = "$it workouts assigned to your profile" }
@@ -441,6 +455,126 @@ class AthleteProfileActivity : Activity() {
             "\n${value.shadowEvaluations} reported shadow evaluations · ${value.unsupported} unsupported or mismatched records" +
             "\nHistorical evidence only; no personalized control."
         renderFitness()
+    }
+
+    private fun resetProgression() {
+        progressionLoading = false
+        progressionAction.text = "Analyze progression"
+        historicalProgression.removeAllViews()
+        historicalProgression.addView(label("Explore assigned imported workouts. Analysis runs in the background and does not change workout targets.", 14f))
+    }
+
+    private fun loadProgression() {
+        if (!loaded || busy || evidenceBusy) return
+        evidenceTask?.cancel(true)
+        val generation = ++evidenceGeneration
+        evidenceBusy = true
+        progressionLoading = true
+        progressionAction.text = "Analyzing progression…"
+        historicalProgression.removeAllViews()
+        historicalProgression.addView(label("Reading retained training and cardiovascular evidence. You can edit, save or leave Profile.", 14f))
+        controls()
+        evidenceTask = evidenceWorker.submit {
+            val result = runCatching {
+                val db = NativeWorkoutDatabase(applicationContext)
+                try { db.historicalProgression(detailed = true) } finally { db.close() }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
+                evidenceBusy = false
+                progressionLoading = false
+                progressionAction.text = "Refresh progression"
+                controls()
+                result.onSuccess(::renderProgression).onFailure {
+                    historicalProgression.removeAllViews()
+                    historicalProgression.addView(label("Historical progression unavailable. Refresh to retry.", 14f))
+                }
+            }
+        }
+    }
+
+    private fun renderProgression(value: HistoricalProgression) {
+        historicalProgression.removeAllViews()
+        fun number(value: Double) = HistoryPresentation.number(value)
+        fun panel(heading: String) = card(historicalProgression, heading)
+        fun chart(parent: LinearLayout, marks: List<HistoricalChartMark>, unit: String, bars: Boolean = false) {
+            if (marks.isEmpty()) return
+            parent.addView(HistoricalChartView(this, marks, unit, bars), LinearLayout.LayoutParams(-1, dp(140)))
+        }
+        fun series(heading: String, value: HistoricalSeries?, unit: String, unavailable: String) {
+            val item = panel(heading)
+            if (value == null) {
+                item.addView(label(unavailable, 14f))
+                return
+            }
+            val points = value.points
+            item.addView(label("${points.size} observed dates · ${value.context}", 14f))
+            val count = minOf(3, points.size / 2)
+            if (points.size >= 4) {
+                val first = HistoricalProgressionPolicy.median(points.take(count).map { it.value })
+                val last = HistoricalProgressionPolicy.median(points.takeLast(count).map { it.value })
+                item.addView(label("${number(first)} → ${number(last)} $unit · change ${number(last - first)} $unit", 18f))
+                item.addView(label("First and last $count observed-date medians; descriptive only.", 13f))
+            } else {
+                item.addView(label("Not enough dates to summarize change. Observed values only.", 14f))
+            }
+            chart(item, points.map { HistoricalChartMark(it.date, it.value) }, unit)
+        }
+        val volume = panel("Weekly training time · UTC")
+        val included = value.weeks.sumOf { it.rides }
+        volume.addView(label("$included / ${value.rides} assigned imported workouts with usable duration", 16f))
+        volume.addView(label("${number(value.weeks.sumOf { it.active })} recorded active min · ${number(value.weeks.sumOf { it.reported })} legacy reported min", 16f))
+        volume.addView(label("Blue: recorded active time. Amber: reported duration only. Weeks without admitted records have no bar; workouts grouped by start date.", 13f))
+        chart(volume, value.weeks.map { HistoricalChartMark(it.date, it.active, it.reported) }, "min", bars = true)
+        val zones = panel("Reported HR zone distribution")
+        if (value.zoneRides == 0) zones.addView(label("No internally consistent reported zone totals.", 14f))
+        else {
+            val sum = value.zoneMinutes.sum()
+            zones.addView(label("${value.zoneRides} workouts · ${number(sum)} reported zone minutes", 16f))
+            for ((index, minutes) in value.zoneMinutes.withIndex()) {
+                val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+                row.addView(label("Z${index + 1}", 14f), LinearLayout.LayoutParams(dp(32), -2))
+                val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                val fraction = (minutes / sum).toFloat()
+                if (fraction > 0f) bar.addView(View(this).apply { setBackgroundColor(Color.rgb(118, 177, 236)) },
+                    LinearLayout.LayoutParams(0, dp(10), fraction))
+                if (fraction < 1f) bar.addView(View(this), LinearLayout.LayoutParams(0, dp(10), 1f - fraction))
+                row.addView(bar, LinearLayout.LayoutParams(0, dp(10), 1f))
+                row.addView(label("${number(minutes)} min", 14f), LinearLayout.LayoutParams(dp(94), -2))
+                zones.addView(row)
+            }
+            zones.addView(label("Historical reported zones, not recalculated from your current profile. Missing HR time is not a zone.", 13f))
+        }
+        series("HR at matched reported workload", value.hrAtLoad, "BPM",
+            "Not enough comparable settled observations on independent dates.")
+        series("Reported workload at matched HR", value.loadAtHr, "W",
+            "Not enough comparable settled observations in the same HR window.")
+        series("HR drift at steady reported workload", value.drift, "BPM",
+            "No comparable ten-minute holds on independent dates.")
+        val recoveryPanel = panel("Cooldown HR recovery")
+        if (value.recovery.isEmpty()) recoveryPanel.addView(label("No supported cooldown readings.", 14f))
+        for ((context, points) in value.recovery) {
+            recoveryPanel.addView(label(context, 15f))
+            recoveryPanel.addView(label("${points.size} dates · latest ${number(points.last().value)} BPM drop", 16f))
+            chart(recoveryPanel, points.map { HistoricalChartMark(it.date, it.value) }, "BPM")
+        }
+        recoveryPanel.addView(label("Active-clock drops, not a clinical recovery test. Raw, trace, recorded and inferred cooldowns remain separate.", 13f))
+        val details = panel("Evidence coverage")
+        details.addView(label("${value.matchedWindows} settled historical windows · ${HistoricalProgressionPolicy.algorithm}", 14f))
+        details.addView(label("Machine selection is reported metadata, not verified physical continuity. Historical power is controller-reported, not calibrated. No prescription authority.", 13f))
+        if (value.reasons.isNotEmpty()) {
+            val reasons = label(value.reasons.entries.joinToString("\n") { "${it.key}: ${it.value}" }, 13f)
+            reasons.visibility = View.GONE
+            details.addView(Button(this).apply {
+                text = "Show exclusions ▾"
+                setOnClickListener {
+                    val expanded = reasons.visibility == View.VISIBLE
+                    reasons.visibility = if (expanded) View.GONE else View.VISIBLE
+                    text = if (expanded) "Show exclusions ▾" else "Hide exclusions ▴"
+                }
+            })
+            details.addView(reasons)
+        }
     }
 
     private fun renderInventory(value: ProfileEvidenceInventory, comparison: HistoricalWorkloadComparison) {
@@ -468,6 +602,7 @@ class AthleteProfileActivity : Activity() {
     }
 
     private fun loadEvidence(includeHistory: Boolean) {
+        if (progressionLoading) resetProgression()
         evidenceTask?.cancel(true)
         val generation = ++evidenceGeneration
         evidenceBusy = true

@@ -247,6 +247,8 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         }
     }
 
+    fun historicalProgression(detailed: Boolean): HistoricalProgression = HistoricalProgressionReader(readableDatabase).read(detailed)
+
     fun historicalProfileOverview(): HistoricalProfileOverview = HistoricalProfileOverviewReader(readableDatabase).read()
 
     fun profileEvidenceInventory(): ProfileEvidenceInventory = ProfileEvidenceReader(readableDatabase).read()
