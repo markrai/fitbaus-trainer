@@ -49,6 +49,7 @@ internal class NativeWorkoutRuntime(
         val watts: WorkoutMetricReading?,
         val resistance: WorkoutMetricReading?,
         val continuity: Long = 0L,
+        val actualResistance: WorkoutMetricReading? = null,
     )
     private val bike = AtomicReference(BikeReadings(null, null, null))
     private val database = NativeWorkoutDatabase(context)
@@ -223,15 +224,18 @@ internal class NativeWorkoutRuntime(
         }
     }
 
-    fun observeBike(rpm: Int?, watts: Int?, resistance: Int?, resistancePolled: Boolean) {
+    fun observeBike(rpm: Int?, watts: Int?, resistance: Int?, resistancePolled: Boolean,
+        actual: Int? = null, actualPolled: Boolean = false) {
         if (closed || latest.session?.status != WorkoutStatus.RUNNING || !latest.ready) return
         val now = SystemClock.elapsedRealtime()
-        val id = "$epoch-${sequence.incrementAndGet()}"
         val old = bike.get()
+        val id = "$epoch:${old.continuity}:${sequence.incrementAndGet()}"
         bike.compareAndSet(old, BikeReadings(rpm?.let { WorkoutMetricReading(it, id, now, WorkoutEvidenceSource.CONTROLLER_CADENCE) },
             watts?.let { WorkoutMetricReading(it, id, now, WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS) },
             if (resistancePolled) resistance?.let { WorkoutMetricReading(it, id, now, WorkoutEvidenceSource.CONTROLLER_REQUESTED_LEVEL_READBACK) } else old.resistance,
-            old.continuity))
+            old.continuity,
+            if (actualPolled) actual?.let { WorkoutMetricReading(it, id, now, WorkoutEvidenceSource.CONTROLLER_ACTUAL_LEVEL_READBACK) }
+            else old.actualResistance))
     }
 
     fun clearBike() {
@@ -430,6 +434,7 @@ internal class NativeWorkoutRuntime(
         observations.rpm?.let { database.observe(session, WorkoutMetric.RPM, it, now) }
         observations.watts?.let { database.observe(session, WorkoutMetric.WATTS, it, now) }
         observations.resistance?.let { database.observe(session, WorkoutMetric.RESISTANCE, it, now) }
+        observations.actualResistance?.let { database.observe(session, WorkoutMetric.ACTUAL_RESISTANCE, it, now) }
         readHeartRate()?.let {
             database.observe(session, WorkoutMetric.HR,
                 WorkoutMetricReading(it.bpm, it.sourceSampleId, it.receivedElapsedMs, WorkoutEvidenceSource.DIRECT_HR), now)

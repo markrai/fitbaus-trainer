@@ -102,7 +102,7 @@ internal class NativeUsbSession(
     private val resistanceTransmitWaitMs: Long = HostConstants.RESISTANCE_TRANSMIT_WAIT_MS,
     private val onCyclingReading: (Int?, Int?) -> Unit = { _, _ -> },
     private val workerOwnership: NativeUsbWorkerOwnership = NativeUsbWorkerOwnership.process,
-    private val onWorkoutReading: (Int?, Int?, Int?, Boolean) -> Unit = { _, _, _, _ -> },
+    private val onWorkoutReading: (Int?, Int?, Int?, Boolean, Int?, Boolean) -> Unit = { _, _, _, _, _, _ -> },
     private val onManualHoldPoll: (Int?, Int?, Boolean) -> ManualHoldWrite? = { _, _, _ -> null },
     private val manualHoldPolling: () -> Boolean = { false },
     private val equipmentStateObservation: () -> Boolean = { false },
@@ -629,7 +629,10 @@ internal class NativeUsbSession(
                 localControl.sample(localGeneration, localReceivedMs, rpm.takeIf { watts != null },
                     resistancePolled, observed, actualPolled, actual)
             }
-            onWorkoutReading(rpm, watts, observed, resistancePolled)
+            val actualPolled = BikeField.ACTUAL_RESISTANCE in fields
+            val actualForEvidence = if (qualifiedWorkout != null && actualPolled)
+                snapshot.get().actualResistance.takeIf { it.current }?.value else null
+            onWorkoutReading(rpm, watts, observed, resistancePolled, actualForEvidence, actualPolled)
             val hold = if (externalResistanceEnabled && controllerWorkout == null) onManualHoldPoll(rpm, observed, resistancePolled) else null
             if (hold != null) {
                 val local = PendingResistanceWrite(hold.level, manualHold = hold)

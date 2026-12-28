@@ -3,6 +3,7 @@
 package com.fitbaus.bikebridge.host
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
 import android.graphics.Color
 import android.text.InputType
@@ -26,6 +27,8 @@ class AthleteProfileActivity : Activity() {
     private lateinit var vo2: EditText
     private lateinit var save: Button
     private lateinit var refresh: Button
+    private lateinit var equipment: Button
+    private lateinit var sameBike: TextView
     private lateinit var status: TextView
     private lateinit var fitness: TextView
     private lateinit var inventory: TextView
@@ -70,6 +73,11 @@ class AthleteProfileActivity : Activity() {
         content.addView(label("Fitness", 20f))
         fitness = label("No qualified native assessment or fitness projection yet.", 16f)
         content.addView(fitness)
+        content.addView(label("Same-bike cardiovascular progression", 20f))
+        sameBike = label("Loading comparison…", 16f)
+        content.addView(sameBike)
+        equipment = Button(this).apply { text = "Confirm bike configuration"; setOnClickListener { confirmEquipment() } }
+        content.addView(equipment)
         content.addView(label("Historical evidence", 20f))
         refresh = Button(this).apply { text = "Refresh evidence"; setOnClickListener { loadInventory() } }
         content.addView(refresh)
@@ -96,7 +104,7 @@ class AthleteProfileActivity : Activity() {
 
     private fun controls() {
         val enabled = loaded && !busy
-        for (view in listOf(age, mass, height, sex, vo2, save, refresh)) view.isEnabled = enabled
+        for (view in listOf(age, mass, height, sex, vo2, save, refresh, equipment)) view.isEnabled = enabled
     }
 
     private fun <T> runDatabase(task: (NativeWorkoutDatabase) -> T, done: (Result<T>) -> Unit) {
@@ -154,12 +162,58 @@ class AthleteProfileActivity : Activity() {
         }
     }
 
+    private fun confirmEquipment() {
+        if (!loaded || busy) return
+        AlertDialog.Builder(this)
+            .setTitle("Start a new same-bike comparison?")
+            .setMessage("Confirm that this is your ProForm Smart Power 10.0. Future qualifying rides will be compared only within this equipment period. Start a new period if the bike, brake, controller, firmware or configuration changes. This resets the comparison, not workout history. Physical power accuracy is not verified.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Confirm") { _, _ ->
+                sameBike.text = "Starting new equipment period…"
+                runDatabase({ it.confirmSameBikeConfiguration() }) { result ->
+                    result.onSuccess { loadInventory() }.onFailure {
+                        sameBike.text = "Unable to change equipment period. Finish any active workout and refresh evidence."
+                    }
+                }
+            }.show()
+    }
+
+    private fun showSameBike(value: SameBikeComparison) {
+        val epoch = value.epoch
+        equipment.text = if (epoch == null) "Confirm bike configuration" else "Start new equipment period"
+        sameBike.text = buildString {
+            if (epoch == null) {
+                append("Confirm this bike to begin collecting comparable future rides. Older rides are not retroactively linked.")
+                return@buildString
+            }
+            append("Equipment period: ${HistoryPresentation.date(epoch.confirmedMs)} · Owner-confirmed; not a hardware serial verification")
+            append("\nQualifying rides: ${value.qualifiedRides} / ${value.rides} · Settled windows: ${value.windows}")
+            append("\nComparable UTC dates: ${value.bestComparableDates} / 6 minimum")
+            val trend = value.trend
+            if (trend == null) {
+                append("\nInsufficient matched evidence for a comparison.")
+            } else {
+                append("\nR${trend.resistance} · 70 RPM median · ${trend.reportedWatts} W controller-reported")
+                append("\nBaseline HR: ${HistoryPresentation.number(trend.baselineHr)} BPM · Recent HR: ${HistoryPresentation.number(trend.recentHr)} BPM")
+                append("\nChange: ${HistoryPresentation.number(trend.changeBpm)} BPM")
+                append(if (trend.meaningfulChange) "\nConsistent descriptive change above the comparison threshold."
+                    else "\nChange does not exceed the consistency and variability thresholds.")
+                append("\n${trend.days.first().date} to ${trend.days.last().date} · ${trend.days.size} independent dates")
+                append("\nAlgorithm: ${trend.algorithm}")
+            }
+            for ((reason, count) in value.rejected) append("\n$reason: $count")
+            append("\nComparable controller workload, not measured power or a VO₂ estimate. Sleep, heat, medication and other factors can affect HR. No workout targets are changed.")
+        }
+    }
+
     private fun loadInventory() {
         if (busy) return
         inventory.text = "Reading workout evidence…"
         fitness.text = "Rebuilding fitness evidence…"
-        runDatabase({ it.profileEvidenceInventory() to it.historicalWorkloadComparison() }) { result ->
-            result.onSuccess { (value, comparison) ->
+        sameBike.text = "Rebuilding same-bike comparison…"
+        runDatabase({ Triple(it.profileEvidenceInventory(), it.historicalWorkloadComparison(), it.sameBikeComparison()) }) { result ->
+            result.onSuccess { (value, comparison, sameBikeComparison) ->
+                showSameBike(sameBikeComparison)
                 val reported = value.latestReportedVo2
                 val saved = profile
                 fitness.text = buildString {
@@ -212,6 +266,7 @@ class AthleteProfileActivity : Activity() {
                     append("\n\nInventory only. No workout is approved for personalization by this screen.")
                 }
             }.onFailure {
+                sameBike.text = "Same-bike comparison unavailable. Refresh to rebuild."
                 fitness.text = "Fitness evidence unavailable. Refresh to rebuild."
                 inventory.text = "Unable to read evidence. Tap Refresh evidence to retry."
             }

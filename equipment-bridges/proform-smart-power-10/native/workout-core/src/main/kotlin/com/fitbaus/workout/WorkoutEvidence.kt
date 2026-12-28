@@ -2,7 +2,7 @@
 
 package com.fitbaus.workout
 
-public enum class WorkoutMetric { HR, RPM, WATTS, RESISTANCE }
+public enum class WorkoutMetric { HR, RPM, WATTS, RESISTANCE, ACTUAL_RESISTANCE }
 
 public data class WorkoutMetricReading(
     public val value: Int,
@@ -37,6 +37,7 @@ public class WorkoutEvidenceBuffer {
             WorkoutMetric.RPM -> reading.value in 0..250
             WorkoutMetric.WATTS -> reading.value in 0..5000
             WorkoutMetric.RESISTANCE -> reading.value in 0..255
+            WorkoutMetric.ACTUAL_RESISTANCE -> reading.value in 0..22
         }
         if (!valid) return false
         if (owner != session.id) {
