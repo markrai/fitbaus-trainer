@@ -157,12 +157,28 @@ class AthleteProfileActivity : Activity() {
     private fun loadInventory() {
         if (busy) return
         inventory.text = "Reading workout evidence…"
-        runDatabase({ it.profileEvidenceInventory() }) { result ->
-            result.onSuccess { value ->
+        fitness.text = "Rebuilding fitness evidence…"
+        runDatabase({ it.profileEvidenceInventory() to it.historicalWorkloadComparison() }) { result ->
+            result.onSuccess { (value, comparison) ->
                 val reported = value.latestReportedVo2
                 val saved = profile
                 fitness.text = buildString {
-                    append("No qualified native assessment or passive fitness projection yet.")
+                    append("No qualified native assessment or verified fitness progression yet.")
+                    append("\n\nHistorical workload comparison")
+                    val trend = comparison.trend
+                    if (trend == null) {
+                        append("\nInsufficient comparable historical evidence.")
+                    } else {
+                        append("\n${HistoryPresentation.label(trend.intensity)} · ${trend.hrMin}–<${trend.hrMin + 2} BPM")
+                        append("\nBaseline: ${HistoryPresentation.number(trend.baselineWatts)} W · Guarded trend: ${HistoryPresentation.number(trend.guardedWatts)} W")
+                        append("\nChange: ${HistoryPresentation.number(trend.changePercent)}% · ${trend.sampleCount} sessions across ${trend.distinctDates} dates")
+                        append("\n${trend.firstAt.take(10)} to ${trend.lastAt.take(10)} · ${comparison.machine}")
+                        append("\nAlgorithm: ${trend.algorithm} · Reported-data quality: ${trend.quality} · Evidence digest: ${trend.digest}")
+                        append("\nReported controller workload only. Same physical machine and power accuracy are not verified.")
+                    }
+                    append("\nPhone-policy candidates: ${comparison.policyCandidates} · Raw-reconciled: ${comparison.reconciledCandidates}")
+                    append("\nNative workouts excluded pending workload provenance qualification: ${comparison.nativeCount}")
+                    append("\nDescriptive only; no automatic workout changes.")
                     if (saved != null) saved.demographics.userVo2?.let {
                         append("\nUser-entered VO₂: ${HistoryPresentation.number(it)} mL/kg/min · Unverified · ${HistoryPresentation.date(saved.vo2ObservedMs)}")
                     }
@@ -187,9 +203,13 @@ class AthleteProfileActivity : Activity() {
                     group("Reported phase kinds", value.phaseKinds)
                     group("Reported workload provenance", value.workloadSources)
                     group("Preliminary evidence screening", value.screeningReasons)
+                    group("Historical comparison exclusion reasons", comparison.rejected)
                     append("\n\nInventory only. No workout is approved for personalization by this screen.")
                 }
-            }.onFailure { inventory.text = "Unable to read evidence. Tap Refresh evidence to retry." }
+            }.onFailure {
+                fitness.text = "Fitness evidence unavailable. Refresh to rebuild."
+                inventory.text = "Unable to read evidence. Tap Refresh evidence to retry."
+            }
         }
     }
 
