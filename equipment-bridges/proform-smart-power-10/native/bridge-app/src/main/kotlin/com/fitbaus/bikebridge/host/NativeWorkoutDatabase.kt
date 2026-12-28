@@ -21,7 +21,7 @@ import com.fitbaus.workout.WorkoutSummary
 import java.util.UUID
 
 internal class NativeWorkoutDatabase(context: Context, databaseName: String = "fitbaus-workouts.db") :
-    SQLiteOpenHelper(context.applicationContext, databaseName, null, 5), WorkoutRepository {
+    SQLiteOpenHelper(context.applicationContext, databaseName, null, 6), WorkoutRepository {
     private val filesDir = context.applicationContext.filesDir
     private val evidence = WorkoutEvidenceBuffer()
 
@@ -44,6 +44,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         addStructuredColumns(db)
         createImportedHistory(db)
         createHistoryPreviews(db)
+        createAthleteProfile(db)
     }
 
     private fun createImportedHistory(db: SQLiteDatabase) {
@@ -81,13 +82,78 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..4 && newVersion == 5) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
+        check(oldVersion in 1..5 && newVersion == 6) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
         if (oldVersion < 2) createEvidence(db)
         if (oldVersion < 3) addStructuredColumns(db)
         if (oldVersion < 4) createImportedHistory(db)
-        createHistoryPreviews(db)
-        backfillHistoryPreviews(db)
+        if (oldVersion < 5) {
+            createHistoryPreviews(db)
+            backfillHistoryPreviews(db)
+        }
+        createAthleteProfile(db)
     }
+
+    private fun createAthleteProfile(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE athlete_profile (athlete_id TEXT PRIMARY KEY NOT NULL REFERENCES athlete_identity(athlete_id), " +
+            "schema_version INTEGER NOT NULL CHECK(schema_version=1), age_years REAL, body_mass_lbs REAL, height_inches REAL, " +
+            "sex TEXT CHECK(sex IN ('male','female')), user_vo2 REAL, created_ms INTEGER NOT NULL CHECK(created_ms>0), " +
+            "updated_ms INTEGER NOT NULL CHECK(updated_ms>=created_ms), vo2_observed_ms INTEGER, " +
+            "CHECK((user_vo2 IS NULL AND vo2_observed_ms IS NULL) OR (user_vo2 IS NOT NULL AND " +
+            "vo2_observed_ms IS NOT NULL AND vo2_observed_ms BETWEEN created_ms AND updated_ms)))")
+    }
+
+    private fun readProfile(db: SQLiteDatabase, id: String): NativeAthleteProfile? =
+        db.rawQuery("SELECT schema_version,age_years,body_mass_lbs,height_inches,sex,user_vo2,created_ms,updated_ms," +
+            "vo2_observed_ms FROM athlete_profile WHERE athlete_id=?", arrayOf(id)).use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            check(cursor.getInt(0) == 1)
+            fun number(index: Int): Double? = if (cursor.isNull(index)) null else cursor.getDouble(index)
+            NativeAthleteProfile(id, AthleteDemographics(number(1), number(2), number(3),
+                if (cursor.isNull(4)) null else cursor.getString(4), number(5)),
+                cursor.getLong(6), cursor.getLong(7), if (cursor.isNull(8)) null else cursor.getLong(8))
+        }
+
+    fun loadAthleteProfile(): NativeAthleteProfile? {
+        val db = readableDatabase
+        val id = db.rawQuery("SELECT athlete_id FROM athlete_identity WHERE slot=1", null).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: return null
+        return readProfile(db, id)
+    }
+
+    fun saveAthleteProfile(values: AthleteDemographics): NativeAthleteProfile {
+        val id = athleteId()
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val existing = readProfile(db, id)
+            val now = System.currentTimeMillis().coerceAtLeast(1)
+            val profile = existing?.edited(values, now)
+                ?: NativeAthleteProfile(id, values, now, now, now.takeIf { values.userVo2 != null })
+            if (profile != existing) {
+                val data = ContentValues().apply {
+                    put("athlete_id", id)
+                    put("schema_version", 1)
+                    put("age_years", values.ageYears)
+                    put("body_mass_lbs", values.bodyMassLbs)
+                    put("height_inches", values.heightInches)
+                    put("sex", values.sex)
+                    put("user_vo2", values.userVo2)
+                    put("created_ms", profile.createdMs)
+                    put("updated_ms", profile.updatedMs)
+                    put("vo2_observed_ms", profile.vo2ObservedMs)
+                }
+                if (existing == null) db.insertOrThrow("athlete_profile", null, data)
+                else check(db.update("athlete_profile", data, "athlete_id=?", arrayOf(id)) == 1)
+            }
+            db.setTransactionSuccessful()
+            return profile
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun profileEvidenceInventory(): ProfileEvidenceInventory = ProfileEvidenceReader(readableDatabase).read()
 
     fun clearPending() = evidence.clear()
 
