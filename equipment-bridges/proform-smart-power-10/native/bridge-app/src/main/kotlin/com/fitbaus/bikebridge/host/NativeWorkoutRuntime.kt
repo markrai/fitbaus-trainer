@@ -9,6 +9,7 @@ import android.util.Log
 import com.fitbaus.workout.NativeHeartRateObservation
 import com.fitbaus.workout.NativeWorkoutCatalog
 import com.fitbaus.workout.NativeWorkoutPlan
+import com.fitbaus.workout.AdaptiveWorkoutPrescription
 import com.fitbaus.workout.FrozenWorkoutPlan
 import com.fitbaus.workout.WorkoutClock
 import com.fitbaus.workout.WorkoutHistoryEntry
@@ -57,6 +58,7 @@ internal class NativeWorkoutRuntime(
     private val preferences = AthleteWorkoutPreferences(context)
     private val recommendationLoader = WorkoutRecommendationLoader(context)
     @Volatile private var preferredWorkout: AthleteWorkoutPreference? = null
+    @Volatile private var adaptivePreference: Pair<String, Boolean>? = null
     private val importDirectory = context.applicationContext.cacheDir
     private val importState = AtomicReference(HistoryImportStatus())
     private val capacityAvailable = { StatFs(context.filesDir.absolutePath).availableBytes >= ConsoleStorageMonitor.LOW_BYTES }
@@ -100,6 +102,37 @@ internal class NativeWorkoutRuntime(
 
     fun preferredPlanId(athleteId: String): String? = preferredWorkout?.takeIf { it.athleteId == athleteId }?.planId
 
+    fun adaptiveEnabled(): Boolean = adaptivePreference?.let {
+        it.first == athleteScope()?.athleteId && it.second
+    } == true
+
+    fun setAdaptiveEnabled(scope: AthleteScope, enabled: Boolean, onResult: (WorkoutResult) -> Unit) {
+        if (closed) { onResult(WorkoutResult.STORAGE_FAILED); return }
+        worker.execute {
+            val current = coordinator.view()
+            val result = if (closed || !current.ready || current.session?.terminal == false ||
+                importState.get().running || athleteScope() != scope) WorkoutResult.REJECTED
+            else try {
+                preferences.setAdaptiveEnabled(scope.athleteId, enabled)
+                adaptivePreference = scope.athleteId to enabled
+                invalidateRecommendation()
+                WorkoutResult.APPLIED
+            } catch (_: Exception) { WorkoutResult.STORAGE_FAILED }
+            try { onResult(result) } catch (_: Exception) { Log.w(TAG, "Adaptive setting callback failed") }
+        }
+    }
+
+    fun adaptivePreview(id: String): FrozenWorkoutPlan? {
+        val scope = athleteScope() ?: return null
+        val available = catalog ?: return null
+        if (!adaptiveEnabled() || available.plans.none { it.id == id }) return null
+        val evidence = recommendationLoader.adaptive(scope) ?: return null
+        if (evidence.failed) return null
+        return AdaptiveWorkoutPrescription.freeze(available.freeze(id), evidence.evidence)
+    }
+
+    fun adaptiveEvidenceReady(): Boolean = athleteScope()?.let(recommendationLoader::adaptive) != null
+
     fun recommendation(): RecommendationPublication? = athleteScope()?.let(recommendationLoader::current)
 
     fun invalidateRecommendation() = recommendationLoader.invalidate()
@@ -113,7 +146,7 @@ internal class NativeWorkoutRuntime(
             return !closed && athleteScope() == scope && current.ready && !current.storageError &&
                 current.session?.terminal != false && !importState.get().running
         }
-        if (eligible()) recommendationLoader.request(scope, available, ::eligible)
+        if (eligible()) recommendationLoader.request(scope, available, adaptiveEnabled(), ::eligible)
     }
 
     private fun publishAthlete(athlete: LocalAthlete, onlyAthlete: Boolean) {
@@ -121,6 +154,7 @@ internal class NativeWorkoutRuntime(
         if (previous != athlete.id) {
             invalidateRecommendation()
             preferredWorkout = runCatching { preferences.read(athlete.id) }.getOrNull()
+            adaptivePreference = athlete.id to runCatching { preferences.adaptiveEnabled(athlete.id) }.getOrDefault(false)
             database.clearPending()
             resetBikeReadings()
             advisoryEngine.reset()
@@ -393,12 +427,16 @@ internal class NativeWorkoutRuntime(
         if (selectedAthlete?.id != expectedAthlete) WorkoutResult.REJECTED else startControllerWorkout(null)
     }
 
-    fun startStructured(id: String, expectedAthlete: String, onResult: (WorkoutResult) -> Unit) = submit(onResult) {
+    fun startStructured(id: String, expectedAthlete: String, onResult: (WorkoutResult) -> Unit,
+        expectedPreview: FrozenWorkoutPlan? = null) = submit(onResult) {
         if (selectedAthlete?.id != expectedAthlete) return@submit WorkoutResult.REJECTED
         val plan: FrozenWorkoutPlan = catalog?.let { available ->
             if (available.plans.none { it.id == id }) null else available.freeze(id)
         } ?: return@submit WorkoutResult.REJECTED
-        startControllerWorkout(plan)
+        val preview = adaptivePreview(id)
+        if (expectedPreview?.adaptiveReceipt != null && preview != expectedPreview) return@submit WorkoutResult.REJECTED
+        val frozen = if (expectedPreview?.adaptiveReceipt != null) expectedPreview else plan
+        startControllerWorkout(frozen)
     }
 
     fun earlyCooldown(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult, preserveAutomatic = true) {
