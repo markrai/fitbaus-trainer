@@ -307,3 +307,57 @@ eligible native training evidence. A lack of enough comparable observations
 is a valid result. The replay foundation is implemented; native longitudinal
 fitness admission remains blocked by that evidence gap and must be
 addressed as part of the formal assessment/workload qualification work.
+
+
+## NW.8 — Formal assessment estimator foundation
+
+The pure Kotlin assessment kernel now supports the original estimator-v2
+mathematics for protocol v2 and v3, including sliding two-minute steady HR
+windows, stage eligibility, submaximal ceiling, increasing HR/workload
+checks, linear fit, extrapolation and estimate limits. It retains all
+attempted-stage reasons. Native admission additionally checks measured
+sample counts and median consistency, or verified cadence evidence;
+a claimed workload label alone is not accepted. Synthetic fixtures run
+against both the existing TypeScript and the Kotlin implementations.
+
+Historical History detail replays supported versioned assessment records
+using their original frozen age/weight and reported stage evidence.
+It reports agreement or disagreement, not a new physiological estimate
+or formal calibration. No legacy-v1 relabeling, profile substitution,
+or promotion of historical or user-entered values occurs.
+
+Profile exposes assessment prerequisites. Live assessment is deliberately
+not enabled in this PR: the current native WATTS source is controller
+reported and the level readback is not independent physical resistance.
+The phone's 70 RPM estimated-watt table is not independent validation
+of either. The code does not change recording or issue USB commands.
+
+### Required physical evidence and next implementation
+
+On TITAN, review retained hardware qualification and calibration records,
+the protocol field definitions and the actual installed console/controller
+identity first. Identify what the WATTS field represents, whether the
+existing 70 RPM table is applicable to this physical machine, and whether
+there is a documented independent reference supporting its accuracy.
+Reusing the same controller reading as its own reference is not
+qualification. If adequate evidence is absent, report that explicitly;
+do not manufacture a measured/calibrated source classification. Where
+a suitable reference is available, compare synchronized controller watts
+and reference watts at comfortable stable cadence and rider-selected
+loads, retaining freshness, requested and independently observed
+resistance, sample coverage, repeatability and error. Do not automatically
+change resistance for this investigation, force high HR, or run a new
+formal assessment. Keep raw device and athlete evidence private.
+
+After workload evidence is resolved, implement the dedicated native
+assessment runtime and durable evidence lifecycle using the existing
+controller ownership and pause/finish semantics. Preserve the current
+phone v3 adaptive selection policy (or obtain explicit agreement on a
+different protocol), frozen profile, stage timing, ceiling and stale-HR
+guards, bounded actuation, termination and cooldown. Validate against
+shared protocol fixtures, then qualify the live runtime on the physical
+console before allowing any assessment to become formal fitness state.
+Do not use ordinary VO2-intent interval workouts as a substitute.
+No schema change in the estimator-foundation PR; live collection and
+promotion remain outstanding. CI and real historical replay remain to
+be verified.
