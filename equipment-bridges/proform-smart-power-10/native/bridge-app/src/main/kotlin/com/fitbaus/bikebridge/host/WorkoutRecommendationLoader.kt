@@ -4,8 +4,9 @@ package com.fitbaus.bikebridge.host
 
 import android.content.Context
 import android.os.SystemClock
-import com.fitbaus.workout.NativeWorkoutPlan
-import com.fitbaus.workout.AdaptiveResponseEvidence
+import com.fitbaus.workout.NativeWorkoutCatalog
+import com.fitbaus.workout.FrozenWorkoutPlan
+import com.fitbaus.workout.AdaptiveWorkoutPrescription
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -23,7 +24,7 @@ internal data class AdaptiveEvidencePublication(
     val scope: AthleteScope,
     val revision: Long,
     val computedElapsedMs: Long,
-    val evidence: List<AdaptiveResponseEvidence>,
+    val plans: Map<String, FrozenWorkoutPlan>,
     val failed: Boolean,
 )
 
@@ -52,7 +53,7 @@ internal class WorkoutRecommendationLoader(context: Context) {
             SystemClock.elapsedRealtime() - it.computedElapsedMs in 0L..300_000L
     }
 
-    fun request(scope: AthleteScope, plans: List<NativeWorkoutPlan>, adaptiveEnabled: Boolean, eligible: () -> Boolean) {
+    fun request(scope: AthleteScope, catalog: NativeWorkoutCatalog, adaptiveEnabled: Boolean, eligible: () -> Boolean) {
         if (closed || (current(scope) != null && (!adaptiveEnabled || adaptive(scope) != null)) ||
             !inFlight.compareAndSet(false, true)) return
         val requestedRevision = revision.get()
@@ -64,7 +65,7 @@ internal class WorkoutRecommendationLoader(context: Context) {
                         val now = System.currentTimeMillis()
                         val db = NativeWorkoutDatabase(app)
                         try {
-                            WorkoutRecommendationPolicy.recommend(now, db.recommendationHistory(scope.athleteId, now), plans)
+                            WorkoutRecommendationPolicy.recommend(now, db.recommendationHistory(scope.athleteId, now), catalog.plans)
                         } finally { db.close() }
                     }
                     if (eligible() && !closed && revision.get() == requestedRevision) {
@@ -74,12 +75,17 @@ internal class WorkoutRecommendationLoader(context: Context) {
                     if (adaptiveEnabled && eligible() && !closed && revision.get() == requestedRevision) {
                         val adaptiveResult = runCatching {
                             val db = NativeWorkoutDatabase(app)
-                            try { db.adaptiveResponses(scope.athleteId, System.currentTimeMillis()) }
-                            finally { db.close() }
+                            try {
+                                val evidence = db.adaptiveResponses(scope.athleteId, System.currentTimeMillis())
+                                catalog.plans.mapNotNull { plan ->
+                                    val frozen = AdaptiveWorkoutPrescription.freeze(catalog.freeze(plan.id), evidence)
+                                    if (frozen.adaptiveReceipt == null) null else plan.id to frozen
+                                }.toMap()
+                            } finally { db.close() }
                         }
                         if (eligible() && !closed && revision.get() == requestedRevision) {
                             adaptivePublication = AdaptiveEvidencePublication(scope, requestedRevision,
-                                SystemClock.elapsedRealtime(), adaptiveResult.getOrDefault(emptyList()), adaptiveResult.isFailure)
+                                SystemClock.elapsedRealtime(), adaptiveResult.getOrDefault(emptyMap()), adaptiveResult.isFailure)
                         }
                     }
                 } finally { inFlight.set(false) }
