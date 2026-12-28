@@ -163,6 +163,37 @@ class WorkoutCoordinatorTest {
     }
 
     @Test
+    fun deletingLatestCompletedHistoryClearsCurrentAndAllowsNextStart() {
+        val c = start()
+        time(2500)
+        assertEquals(WorkoutResult.APPLIED, c.finish("session-1"))
+        assertEquals(WorkoutResult.APPLIED, c.deleteCompletedHistory("session-1") {
+            check(store.summaries.remove("session-1") != null)
+            store.row = null
+            true
+        })
+        assertNull(c.view().session)
+        assertTrue(store.summaries.isEmpty())
+        assertEquals(WorkoutResult.APPLIED, c.start())
+        assertEquals("session-2", store.row?.id)
+    }
+
+    @Test
+    fun deletingHistoryNeverRemovesActiveSessionOrClearsUnrelatedCurrent() {
+        val c = start()
+        assertEquals(WorkoutResult.REJECTED, c.deleteCompletedHistory("session-1") {
+            error("Active workout must not be deleted")
+        })
+        time(2500)
+        c.finish("session-1")
+        val current = c.view().session
+        assertEquals(WorkoutResult.NO_OP, c.deleteCompletedHistory("absent") { false })
+        assertEquals(WorkoutResult.APPLIED, c.deleteCompletedHistory("older") { true })
+        assertEquals(current, c.view().session)
+        assertEquals(current, store.row)
+    }
+
+    @Test
     fun monotonicReversalFailsClosedAtDurableCheckpoint() {
         val c = start()
         time(999)
