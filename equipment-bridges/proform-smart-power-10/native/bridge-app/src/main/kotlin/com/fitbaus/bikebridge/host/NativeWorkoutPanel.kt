@@ -34,6 +34,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val discard = Button(activity)
     private val history = Button(activity)
     private val profile = Button(activity)
+    private val switchAthlete = Button(activity)
     private val choose = Button(activity)
     private val cooldown = Button(activity)
     private val phase = label("", 16f, Color.rgb(250, 204, 21))
@@ -70,7 +71,17 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             row.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
         addView(row)
-        addView(profile, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val athleteRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        athleteRow.addView(profile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        switchAthlete.text = "Switch athlete"
+        switchAthlete.setOnClickListener {
+            if (hostResumed && !activity.isFinishing && !activity.isDestroyed) {
+                activity.startActivity(Intent(activity, AthleteProfileActivity::class.java)
+                    .putExtra(AthleteProfileActivity.EXTRA_SELECT_ATHLETE, true))
+            }
+        }
+        athleteRow.addView(switchAthlete, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(athleteRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         profile.text = "Profile"
         profile.setOnClickListener {
             if (hostResumed && !activity.isFinishing && !activity.isDestroyed) {
@@ -310,6 +321,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         history.isEnabled = ready && !busy
         profile.visibility = if (live) View.GONE else View.VISIBLE
         profile.isEnabled = ready && !busy && !importing
+        switchAthlete.visibility = profile.visibility
+        switchAthlete.isEnabled = profile.isEnabled
     }
 
     private fun runAction(target: NativeWorkoutRuntime, action: ((WorkoutResult) -> Unit) -> Unit) {
