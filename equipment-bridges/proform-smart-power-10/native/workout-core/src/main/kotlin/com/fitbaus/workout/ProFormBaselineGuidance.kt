@@ -70,10 +70,12 @@ public data class BaselineGuidanceInput(
     public val targetMax: Int?,
     public val recentHeartRates: List<GuidanceHrSample>,
     public val completedShortWork: CompletedShortGuidanceWork? = null,
+    public val initialWorkResistance: Int? = null,
 ) {
     init {
         require(phaseId.isNotBlank() && elapsedSeconds >= 0 && durationSeconds in 1..86_400)
         validateTarget(targetMin, targetMax)
+        require(initialWorkResistance == null || (kind == NativePhaseKind.WORK && durationSeconds >= 180 && initialWorkResistance in 7..9))
     }
 }
 
@@ -195,7 +197,7 @@ public object ProFormBaselineGuidance {
             }
             return result(resistance, 63, action(phaseState.currentResistance, resistance, changed), reason, phaseState, prior = prior)
         }
-        val fallback = if (duration <= 75) 11 else if (duration <= 150) 10 else 8
+        val fallback = input.initialWorkResistance ?: if (duration <= 75) 11 else if (duration <= 150) 10 else 8
         var resistance = if (changed) phaseState.nextWorkResistance ?: fallback
             else phaseState.currentResistance ?: phaseState.nextWorkResistance ?: fallback
         var direction = action(phaseState.currentResistance, resistance, changed)
