@@ -1,7 +1,6 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { qualifyWorkoutResponseForPassiveFitness } from "../dist/fitnessRefinement.js";
-import { parseWorkoutResponse } from "../dist/workoutResponse.js";
 import { parsePersonalizedPrescriptionEvaluation } from "../dist/personalizedPrescription.js";
 import { parsePersonalizedPrescriptionCharacterization } from "../dist/personalizedPrescriptionCharacterization.js";
 import { buildPersonalizationHistoryDetail } from "../dist/personalizationStatus.js";
@@ -55,8 +54,6 @@ for await (const line of createInterface({ input: createReadStream(process.argv[
     count("envelope_session_mismatch");
     continue;
   }
-  if (summary.workout_response === undefined) result.missingResponses++;
-  else if (!parseWorkoutResponse(summary.workout_response)) result.invalidResponses++;
   const shadow = parsePersonalizedPrescriptionEvaluation(summary.shadow_prescription_evaluation);
   const validShadow = shadow && shadow.athleteId === owner && shadow.workoutSelector === summary.day ? shadow : null;
   if (summary.shadow_prescription_evaluation !== undefined) result.e1Recorded++;
@@ -75,6 +72,10 @@ for await (const line of createInterface({ input: createReadStream(process.argv[
   if (qualified.qualified) result.phonePolicyQualified++;
   else {
     result.phonePolicyRejected++;
+    if (qualified.rejectionReasons.includes("invalid_response")) {
+      if (summary.workout_response === undefined) result.missingResponses++;
+      else result.invalidResponses++;
+    }
     for (const reason of qualified.rejectionReasons) count(reason);
   }
 }
