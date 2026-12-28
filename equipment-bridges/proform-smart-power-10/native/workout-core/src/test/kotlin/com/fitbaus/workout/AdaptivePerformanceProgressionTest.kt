@@ -98,6 +98,16 @@ class AdaptivePerformanceProgressionTest {
     }
 
     @Test
+    fun firstNativeResponseStillBootstrapsTargetsAndLoadWithoutExtending() {
+        val adapted = freeze(attempt("first", 1000, hr = 111.0, resistance = 6))
+        assertEquals(3600, adapted.plan.sustainSec)
+        assertEquals(-5, adapted.adaptiveReceipt?.targetShift)
+        assertEquals(7, adapted.adaptiveReceipt?.initialResistance)
+        val partial = freeze(attempt("partial", 2000, completed = 1800, hr = 122.0, resistance = 9))
+        assertEquals(8, partial.adaptiveReceipt?.initialResistance)
+    }
+
+    @Test
     fun historicalBootstrapAndV1ReceiptsRemainCompatible() {
         val prior = AdaptiveResponseEvidence("historical", 1000, "aerobic_base",
             AdaptiveEvidenceOrigin.HISTORICAL_REPORTED, 110.0, 6, 80.0)
