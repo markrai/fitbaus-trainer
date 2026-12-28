@@ -92,6 +92,7 @@ internal class HistoryDetailLoader(private val database: NativeWorkoutDatabase) 
                 lines.add("$name: $watts W · $bpm BPM · $eligibility")
             }
         }
+        HistoricalVo2Reader.replay(summary)?.let { lines.add(it.message) }
         val freestyle = summary["freestyle_ride_response"] as? Map<*, *>
         val workload = freestyle?.get("workload") as? Map<*, *>
         if (workload != null) {
