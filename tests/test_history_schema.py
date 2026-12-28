@@ -27,7 +27,8 @@ STRUCTURED = native_statements("private fun addStructuredColumns(", "private fun
 HISTORY = re.findall(r'"""(.*?)"""\.trimIndent\(\)', IMPORTED, re.S)
 PREVIEWS = native_statements("private fun createHistoryPreviews(", "private fun backfillHistoryPreviews(")
 PROFILE = native_statements("private fun createAthleteProfile(", "private fun addEvidenceProvenance(")
-PROVENANCE = native_statements("private fun addEvidenceProvenance(", "private fun readProfile(")
+PROVENANCE = native_statements("private fun addEvidenceProvenance(", "private fun createSameBikeEpoch(")
+SAME_BIKE = native_statements("private fun createSameBikeEpoch(", "fun confirmSameBikeConfiguration(")
 
 
 def execute(db, statements):
@@ -49,6 +50,8 @@ def initialize(db, version):
         execute(db, PROFILE)
     if version >= 7:
         execute(db, PROVENANCE)
+    if version >= 8:
+        execute(db, SAME_BIKE)
 
 
 def upgrade(db, version):
@@ -62,7 +65,9 @@ def upgrade(db, version):
         execute(db, PREVIEWS)
     if version < 6:
         execute(db, PROFILE)
-    execute(db, PROVENANCE)
+    if version < 7:
+        execute(db, PROVENANCE)
+    execute(db, SAME_BIKE)
 
 
 def receipt(db, archive=ARCHIVE):
@@ -119,13 +124,14 @@ class HistorySchemaTest(unittest.TestCase):
         self.assertEqual(1, len(PREVIEWS))
         self.assertEqual(1, len(PROFILE))
         self.assertEqual(1, len(PROVENANCE))
+        self.assertEqual(2, len(SAME_BIKE))
         self.assertIn('databaseName: String = "fitbaus-workouts.db"', NATIVE)
-        self.assertIn('databaseName, null, 7', NATIVE)
+        self.assertIn('databaseName, null, 8', NATIVE)
         create = NATIVE.split("override fun onCreate(", 1)[1].split("private fun createImportedHistory(", 1)[0]
         self.assertIn("createImportedHistory(db)", create)
         self.assertIn("ImportedHistorySchema.statements.forEach { db.execSQL(it) }", NATIVE)
         migration = NATIVE.split("override fun onUpgrade(", 1)[1].split("fun clearPending(", 1)[0]
-        self.assertIn("oldVersion in 1..6 && newVersion == 7", migration)
+        self.assertIn("oldVersion in 1..7 && newVersion == 8", migration)
         self.assertIn("if (oldVersion < 2) createEvidence(db)", migration)
         self.assertIn("if (oldVersion < 3) addStructuredColumns(db)", migration)
         self.assertIn("if (oldVersion < 4) createImportedHistory(db)", migration)
@@ -135,15 +141,17 @@ class HistorySchemaTest(unittest.TestCase):
         self.assertIn("if (oldVersion < 5)", migration)
         self.assertIn("createAthleteProfile(db)", create)
         self.assertIn("if (oldVersion < 6) createAthleteProfile(db)", migration)
-        self.assertIn("addEvidenceProvenance(db)", migration)
+        self.assertIn("if (oldVersion < 7) addEvidenceProvenance(db)", migration)
+        self.assertIn("createSameBikeEpoch(db)", create)
+        self.assertIn("createSameBikeEpoch(db)", migration)
         self.assertNotIn("DROP TABLE", NATIVE + IMPORTED)
 
     def test_upgrade_preserves_all_native_rows_and_matches_fresh_schema(self):
         fresh = self.database()
-        initialize(fresh, 7)
+        initialize(fresh, 8)
         expected_schema = fresh.execute(
             "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall()
-        for version in (1, 2, 3, 4, 5, 6):
+        for version in (1, 2, 3, 4, 5, 6, 7):
             with self.subTest(version=version):
                 db = self.database()
                 initialize(db, version)
@@ -166,6 +174,25 @@ class HistorySchemaTest(unittest.TestCase):
                     "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall())
                 self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
                 self.assertEqual((0,), db.execute("SELECT COUNT(*) FROM imported_workout").fetchone())
+
+    def test_v8_configuration_epochs_do_not_retroactively_bind_history(self):
+        db = self.database()
+        initialize(db, 7)
+        self.seed_native(db, 7)
+        before = db.execute("SELECT * FROM workout_sample").fetchall()
+        with db:
+            upgrade(db, 7)
+        self.assertEqual(before, db.execute("SELECT * FROM workout_sample").fetchall())
+        self.assertEqual([("active-native", None), ("old-native", None)], db.execute(
+            "SELECT id,same_bike_epoch FROM workout_session ORDER BY id").fetchall())
+        db.execute("INSERT INTO same_bike_epoch VALUES (1,'first',3000)")
+        db.execute("UPDATE workout_session SET same_bike_epoch='first' WHERE id='old-native'")
+        db.execute("INSERT OR REPLACE INTO same_bike_epoch VALUES (1,'second',4000)")
+        self.assertEqual(("first",), db.execute(
+            "SELECT same_bike_epoch FROM workout_session WHERE id='old-native'").fetchone())
+        self.assertEqual((0,), db.execute(
+            "SELECT COUNT(*) FROM workout_session w JOIN same_bike_epoch e ON e.epoch_id=w.same_bike_epoch").fetchone())
+        self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
 
     def test_v7_provenance_upgrade_keeps_old_samples_unknown_and_profile_unchanged(self):
         db = self.database()
