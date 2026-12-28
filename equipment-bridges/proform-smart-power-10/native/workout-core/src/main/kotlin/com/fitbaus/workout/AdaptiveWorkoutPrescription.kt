@@ -28,32 +28,46 @@ public data class AdaptivePrescriptionReceipt(
     public val originalMax: Int,
     public val targetShift: Int,
     public val initialResistance: Int,
+    public val progression: AdaptiveDurationProgression? = null,
 ) {
     init {
         require(originalMin in 30..250 && originalMax in originalMin..250)
         require(targetShift in -5..0 && originalMin + targetShift >= 30)
         require(initialResistance in 7..9)
         require(evidence.origin == AdaptiveEvidenceOrigin.NATIVE || initialResistance <= 8)
+        require(progression == null || evidence.origin == AdaptiveEvidenceOrigin.NATIVE)
+        require(progression?.corroboratingSessionId != evidence.sessionId)
     }
-    public val algorithm: String get() = "adaptive-response-v1"
+    public val algorithm: String get() = if (progression == null) "adaptive-response-v1" else "adaptive-performance-v2"
     public val min: Int get() = originalMin + targetShift
     public val max: Int get() = originalMax + targetShift
     public val explanation: String get() =
         "HR $originalMin–$originalMax → $min–$max BPM; initial R$initialResistance. " +
             "Previous ${if (evidence.origin == AdaptiveEvidenceOrigin.NATIVE) "native" else "historical reported"} " +
             "response: ${evidence.hr.roundToInt()} BPM at R${evidence.resistance}, " +
-            "${evidence.reportedWatts.roundToInt()} reported W."
-    internal fun encode(): String = listOf("A", algorithm, evidence.sessionId, evidence.endedMs,
-        evidence.intensity, evidence.origin.name, evidence.hr, evidence.resistance, evidence.reportedWatts,
-        originalMin, originalMax, targetShift, initialResistance).joinToString("\t")
+            "${evidence.reportedWatts.roundToInt()} reported W." +
+            (progression?.let { " ${it.explanation}. Completed ${it.completedSec / 60} of ${it.previousSec / 60} sustained min." } ?: "")
+    internal fun encode(): String {
+        val fields = listOf("A", algorithm, evidence.sessionId, evidence.endedMs,
+            evidence.intensity, evidence.origin.name, evidence.hr, evidence.resistance, evidence.reportedWatts,
+            originalMin, originalMax, targetShift, initialResistance)
+        val extra = progression?.let { listOf(it.previousSec, it.completedSec, it.catalogSec, it.nextSec,
+            it.previousMin, it.previousMax, it.decision.name, it.corroboratingSessionId ?: "-") }.orEmpty()
+        return (fields + extra).joinToString("\t")
+    }
 
     internal companion object {
         fun parse(row: String): AdaptivePrescriptionReceipt {
             val f = row.split('\t')
-            require(f.size == 13 && f[0] == "A" && f[1] == "adaptive-response-v1")
+            require(f.firstOrNull() == "A" &&
+                ((f.size == 13 && f[1] == "adaptive-response-v1") ||
+                    (f.size == 21 && f[1] == "adaptive-performance-v2")))
+            val progression = if (f.size == 21) AdaptiveDurationProgression(f[13].toInt(), f[14].toLong(),
+                f[15].toInt(), f[16].toInt(), f[17].toInt(), f[18].toInt(),
+                AdaptiveDurationDecision.valueOf(f[19]), f[20].takeUnless { it == "-" }) else null
             return AdaptivePrescriptionReceipt(AdaptiveResponseEvidence(f[2], f[3].toLong(), f[4],
                 AdaptiveEvidenceOrigin.valueOf(f[5]), f[6].toDouble(), f[7].toInt(), f[8].toDouble()),
-                f[9].toInt(), f[10].toInt(), f[11].toInt(), f[12].toInt())
+                f[9].toInt(), f[10].toInt(), f[11].toInt(), f[12].toInt(), progression)
         }
     }
 }
@@ -64,10 +78,15 @@ public object AdaptiveWorkoutPrescription {
             it.intensityId in setOf("aerobic_base", "threshold") && it.heartRate.min >= 35 &&
             plan.sustainSec >= 180 }
 
-    public fun freeze(base: FrozenWorkoutPlan, evidence: List<AdaptiveResponseEvidence>): FrozenWorkoutPlan {
+    public fun freeze(base: FrozenWorkoutPlan, evidence: List<AdaptiveResponseEvidence>,
+        attempts: List<AdaptiveTrainingAttempt> = emptyList()): FrozenWorkoutPlan {
         require(base.adaptiveReceipt == null)
         val phase = phase(base.plan) ?: return base
-        val observed = evidence.filter { it.intensity == phase.intensityId }
+        val latestAttempt = attempts.filter { it.planId == base.plan.id }
+            .sortedWith(compareByDescending<AdaptiveTrainingAttempt> { it.endedMs }.thenBy { it.sessionId }).firstOrNull()
+        val progression = AdaptivePerformanceProgression.decide(base.plan, attempts)
+        if (latestAttempt != null && progression == null) return base
+        val observed = latestAttempt?.response ?: evidence.filter { it.intensity == phase.intensityId }
             .sortedWith(compareByDescending<AdaptiveResponseEvidence> { it.origin == AdaptiveEvidenceOrigin.NATIVE }
                 .thenByDescending { it.endedMs }.thenBy { it.sessionId }).firstOrNull() ?: return base
         val target = phase.heartRate
@@ -79,10 +98,11 @@ public object AdaptiveWorkoutPrescription {
                 observed.hr in (target.min + shift).toDouble()..(target.max + shift).toDouble() -> 9
             else -> 8
         }
-        if (shift == 0 && initial == 8) return base
-        val receipt = AdaptivePrescriptionReceipt(observed, target.min, target.max, shift, initial)
+        if (shift == 0 && initial == 8 && progression == null) return base
+        val receipt = AdaptivePrescriptionReceipt(observed, target.min, target.max, shift, initial, progression)
         val rows = base.payload.trimEnd('\n').split('\n').map { line ->
             val f = line.split('\t').toMutableList()
+            if (f.first() == "W" && progression != null) f[7] = progression.nextSec.toString()
             if (f.first() == "P" && f[1] == phase.phaseId) {
                 f[8] = "${receipt.min}–${receipt.max}"
                 f[9] = receipt.min.toString()
