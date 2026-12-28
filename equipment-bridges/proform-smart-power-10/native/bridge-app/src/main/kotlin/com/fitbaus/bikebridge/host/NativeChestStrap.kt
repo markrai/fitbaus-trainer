@@ -44,9 +44,10 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
     private val epoch = UUID.randomUUID().toString()
     private val evidence = NativeHeartRateEvidence { epoch }
     private val retries = HeartRateReconnectBudget()
-    private var address = prefs.getString("address", null)
-    private var name = prefs.getString("name", null)
-    @Volatile private var hasSelection = address != null
+    @Volatile private var boundAthlete: String? = null
+    private var address: String? = null
+    private var name: String? = null
+    @Volatile private var hasSelection = false
     private var status = "No native strap selected"
     private var scanStatus: String? = null
     private var scanner: BluetoothLeScanner? = null
@@ -60,12 +61,45 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
     private var scanTimeout: Runnable? = null
     private var closed = false
 
-    init {
+    fun athleteId(): String? = boundAthlete
+
+    fun bindAthlete(athleteId: String, onlyAthlete: Boolean) {
+        if (closed || boundAthlete == athleteId) return
+        boundAthlete = null
+        stopScan()
+        devices.clear()
+        scanStatus = null
+        cancelRetry()
+        disconnectGatt()
+        retries.reset()
+        address = null
+        name = null
+        hasSelection = false
+        if (!prefs.getBoolean("athlete_scoping_initialized", false)) {
+            val editor = prefs.edit().putBoolean("athlete_scoping_initialized", true)
+            if (onlyAthlete) {
+                prefs.getString("address", null)?.let { editor.putString("address:$athleteId", it) }
+                prefs.getString("name", null)?.let { editor.putString("name:$athleteId", it) }
+            }
+            editor.apply()
+        }
+        address = prefs.getString("address:$athleteId", null)
+        name = prefs.getString("name:$athleteId", null)
+        hasSelection = address != null
+        status = "No native strap selected for this athlete"
+        boundAthlete = athleteId
         if (address != null) connect()
     }
 
-    fun selected(): Boolean = hasSelection
-    fun reading(): NativeHeartRateObservation? = evidence.fresh(SystemClock.elapsedRealtime())
+    fun selected(): Boolean = boundAthlete != null && hasSelection
+
+    fun readingFor(athleteId: String?): NativeHeartRateObservation? {
+        if (athleteId == null || boundAthlete != athleteId) return null
+        val observation = evidence.fresh(SystemClock.elapsedRealtime())
+        return observation?.takeIf { boundAthlete == athleteId }
+    }
+
+    fun reading(): NativeHeartRateObservation? = readingFor(boundAthlete)
 
     fun view(): ChestStrapView = ChestStrapView(
         if (address == null) null else name ?: "Remembered chest strap",
@@ -73,7 +107,7 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
     )
 
     fun scan() {
-        if (closed || scanCallback != null) return
+        if (closed || boundAthlete == null || scanCallback != null) return
         devices.clear()
         try {
             val radio = adapter
@@ -135,17 +169,18 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
 
     fun select(deviceAddress: String) {
         if (closed) return
+        val owner = boundAthlete ?: return
         val device = devices[deviceAddress] ?: return
         stopScan()
         address = device.address
         name = device.name
         hasSelection = true
-        prefs.edit().putString("address", address).putString("name", name).apply()
+        prefs.edit().putString("address:$owner", address).putString("name:$owner", name).apply()
         reconnect()
     }
 
     fun reconnect() {
-        if (closed || address == null) return
+        if (closed || boundAthlete == null || address == null) return
         cancelRetry()
         retries.reset()
         connect()
@@ -153,13 +188,14 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
 
     fun forget() {
         if (closed) return
+        val owner = boundAthlete ?: return
         stopScan()
         cancelRetry()
         disconnectGatt()
         address = null
         name = null
         hasSelection = false
-        prefs.edit().remove("address").remove("name").apply()
+        prefs.edit().remove("address:$owner").remove("name:$owner").apply()
         status = "No native strap selected"
     }
 
@@ -293,6 +329,7 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
     }
 
     override fun close() {
+        boundAthlete = null
         closed = true
         stopScan()
         cancelRetry()
