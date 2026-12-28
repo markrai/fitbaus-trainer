@@ -91,8 +91,13 @@ public object AdaptiveWorkoutPrescription {
                 .thenByDescending { it.endedMs }.thenBy { it.sessionId }).firstOrNull() ?: return base
         val target = phase.heartRate
         val midpoint = (target.min + target.max) / 2.0
-        val shift = (observed.hr - midpoint).roundToInt().coerceIn(-5, 0)
-        val initial = when {
+        val shift = if (progression != null) progression.previousMin - target.min
+            else (observed.hr - midpoint).roundToInt().coerceIn(-5, 0)
+        val initial = if (progression != null && latestAttempt != null) {
+            if (observed.hr >= latestAttempt.targetMax + 3 || observed.resistance < latestAttempt.initialResistance)
+                (latestAttempt.initialResistance - 1).coerceAtLeast(7)
+            else latestAttempt.initialResistance
+        } else when {
             observed.hr > target.max || observed.resistance < 8 -> 7
             observed.origin == AdaptiveEvidenceOrigin.NATIVE && observed.resistance >= 9 &&
                 observed.hr in (target.min + shift).toDouble()..(target.max + shift).toDouble() -> 9
