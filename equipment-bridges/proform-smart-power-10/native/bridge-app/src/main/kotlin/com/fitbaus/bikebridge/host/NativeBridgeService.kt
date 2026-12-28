@@ -105,14 +105,18 @@ class NativeBridgeService : Service() {
         )
         startHttpAndUsb()
         coreRetention = ConsoleCoreRetentionWorker.start(this)
-        workouts = NativeWorkoutRuntime(this, readHeartRate = { chestStrap?.reading() }, bikeReady = {
+        chestStrap = NativeChestStrap.create(this)
+        workouts = NativeWorkoutRuntime(this, readHeartRate = { chestStrap?.readingFor(workouts?.activeAthlete()?.id) }, bikeReady = {
             val current = session.snapshot()
             session.phase() == UsbPhase.Streaming && current.connected && current.initialized &&
                 controllerWorkout?.view()?.canResumeRecording == true &&
                 current.machine.maxResistanceLevel >= 15.0 &&
                 current.rpm.current && current.resistance.current
-        }, controllerWorkout = controllerWorkout, stagingControl = stagingControl)
-        chestStrap = NativeChestStrap.create(this)
+        }, controllerWorkout = controllerWorkout, stagingControl = stagingControl, onAthleteSelected = { athlete, onlyAthlete ->
+            handler.post {
+                if (workouts?.activeAthlete()?.id == athlete.id) chestStrap?.bindAthlete(athlete.id, onlyAthlete)
+            }
+        })
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -152,10 +156,14 @@ class NativeBridgeService : Service() {
 
     internal fun workoutRuntime(): NativeWorkoutRuntime? = workouts
 
-    internal fun chestStrap(): NativeChestStrap? = chestStrap
+    internal fun chestStrap(): NativeChestStrap? = chestStrap?.takeIf {
+        it.athleteId() != null && it.athleteId() == workouts?.activeAthlete()?.id
+    }
 
     internal fun displayedHeartRate(): HeartRateView? =
-        if (chestStrap?.selected() == true) chestStrap?.reading()?.let { HeartRateView(it.bpm, true) }
+        if (chestStrap != null && chestStrap()?.selected() == true)
+            chestStrap()?.readingFor(workouts?.activeAthlete()?.id)?.let { HeartRateView(it.bpm, true) }
+        else if (chestStrap != null && chestStrap() == null) null
         else BridgeProcess.heartRate().view()
 
     internal fun session(): NativeUsbSession? = usb
