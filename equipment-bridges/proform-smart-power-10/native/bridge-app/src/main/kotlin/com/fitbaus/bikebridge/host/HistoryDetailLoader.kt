@@ -65,6 +65,7 @@ internal class HistoryDetailLoader(private val database: NativeWorkoutDatabase) 
         lines.add("Reported duration: ${HistoryPresentation.number(entry.durationMinutes)} min")
         lines.add("Reported primary zone: ${HistoryPresentation.zone(summary)}")
         lines.add("Reported stress: ${HistoryPresentation.label(summary["stress_profile"] as? String)}")
+        lines.add("Local ownership: " + database.importedOwnershipLabel(entry.key))
         lines.add("Original athlete: " + if (HistoryQuality.string(summary["athlete_id"]) == null) "Unknown" else "Recorded")
         if (entry.cancelled == true) lines.add("Ended early")
         val zones = summary["zone_minutes"] as? Map<*, *>
