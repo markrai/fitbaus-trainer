@@ -69,7 +69,8 @@ public object AdaptivePerformanceProgression {
         val response = latest.response ?: return null
         val catalog = base.sustainSec
         if (latest.plannedSec !in AdaptiveDurationProgression.lower(catalog)..AdaptiveDurationProgression.upper(catalog) ||
-            response.intensity != phase.intensityId || latest.targetMax > phase.heartRate.max) return null
+            response.intensity != phase.intensityId || latest.targetMax - phase.heartRate.max !in -5..0 ||
+            latest.targetMin - phase.heartRate.min != latest.targetMax - phase.heartRate.max) return null
         fun successful(attempt: AdaptiveTrainingAttempt): Boolean {
             val observed = attempt.response ?: return false
             return observed.intensity == phase.intensityId &&
@@ -84,6 +85,7 @@ public object AdaptivePerformanceProgression {
             latest.endedMs - previous.endedMs <= 28L * 86_400_000 &&
             previous.plannedSec == latest.plannedSec && previous.targetMin == latest.targetMin &&
             previous.targetMax == latest.targetMax && previous.initialResistance == latest.initialResistance &&
+            previous.response?.resistance == response.resistance &&
             successful(previous) && successful(latest)
         val step = AdaptiveDurationProgression.step(catalog)
         val next = when {
