@@ -43,6 +43,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private var selectedPlanId: String? = null
     private var selectionDialog: AlertDialog? = null
     private var runtime: NativeWorkoutRuntime? = null
+    private var selectedAthleteId: String? = null
     private var busy = false
     private var request = 0L
     private var outcome = ""
@@ -177,7 +178,14 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             outcome = ""
         }
         val view = runtime?.view()
-        val session = view?.session
+        val athlete = runtime?.activeAthlete()
+        if (selectedAthleteId != athlete?.id) {
+            selectedAthleteId = athlete?.id
+            selectedPlanId = null
+            outcome = ""
+        }
+        setText(profile, athlete?.let { "Profile · ${it.name}" } ?: "Profile")
+        val session = view?.session?.takeIf { !it.terminal || athlete == null || it.athleteId == athlete.id }
         val ready = view?.ready == true
         val importing = runtime?.historyImportStatus()?.running == true
         val live = session != null && !session.terminal
