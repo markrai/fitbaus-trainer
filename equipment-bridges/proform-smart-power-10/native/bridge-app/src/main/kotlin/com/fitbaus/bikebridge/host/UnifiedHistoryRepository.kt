@@ -22,6 +22,7 @@ internal data class UnifiedHistoryListing(
     val cancelled: Boolean?,
     val qualityFlags: Long,
     val unknownGap: Boolean?,
+    val importedSubtitle: String? = null,
 )
 
 internal data class ImportedHistoryRecord(val key: HistoryRowKey, val qualityFlags: Long, val raw: ByteArray)
@@ -33,12 +34,12 @@ internal class UnifiedHistoryRepository(private val db: SQLiteDatabase) {
             SELECT * FROM (
                 SELECT 'NATIVE' AS origin, s.session_id AS sid, s.started_ms AS started, s.ended_ms AS ended,
                        w.frozen_plan AS plan, NULL AS intent, 'bike' AS activity, NULL AS duration,
-                       s.active_ms AS active, s.paused_ms AS paused, NULL AS cancelled, 0 AS flags, s.unknown_gap AS gap
+                       s.active_ms AS active, s.paused_ms AS paused, NULL AS cancelled, 0 AS flags, s.unknown_gap AS gap, NULL AS subtitle
                 FROM workout_summary s JOIN workout_session w ON w.id=s.session_id
                 UNION ALL
-                SELECT 'IMPORTED', session_id, started_ms, ended_ms, NULL, intent, activity, duration_minutes,
-                       active_ms, paused_ms, cancelled, quality_flags, NULL
-                FROM imported_workout
+                SELECT 'IMPORTED', w.session_id, w.started_ms, w.ended_ms, NULL, w.intent, w.activity, w.duration_minutes,
+                       w.active_ms, w.paused_ms, w.cancelled, w.quality_flags, NULL, p.subtitle
+                FROM imported_workout w LEFT JOIN imported_workout_preview p ON p.session_id=w.session_id
             )
             ORDER BY started DESC, origin ASC, sid DESC LIMIT ? OFFSET ?
         """.trimIndent()
@@ -53,7 +54,7 @@ internal class UnifiedHistoryRepository(private val db: SQLiteDatabase) {
                         HistoryKey(origin, cursor.getString(1)), cursor.optionalLong(2), cursor.optionalLong(3),
                         title, cursor.optionalString(6), cursor.optionalDouble(7), cursor.optionalLong(8),
                         cursor.optionalLong(9), cursor.optionalLong(10)?.let { it != 0L }, cursor.getLong(11),
-                        cursor.optionalLong(12)?.let { it != 0L },
+                        cursor.optionalLong(12)?.let { it != 0L }, cursor.optionalString(13),
                     ))
                 }
             }
