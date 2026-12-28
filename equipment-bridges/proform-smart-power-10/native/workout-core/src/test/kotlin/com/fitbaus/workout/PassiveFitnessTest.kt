@@ -23,7 +23,7 @@ class PassiveFitnessTest {
 
     @Test
     fun sharedPhoneFixtureMatchesGuardedTrendAndEvidenceDigest() {
-        val rows = requireNotNull(javaClass.getResourceAsStream("/replay.tsv"))
+        val rows = requireNotNull(javaClass.getResourceAsStream("/v2/replay.tsv"))
             .bufferedReader().use { it.readLines().drop(1) }
         for (row in rows) {
             val fields = row.split('\t')
