@@ -41,6 +41,9 @@ class WorkoutHistoryActivity : Activity() {
     private var preparingImport = false
     private var deleting = false
     private var resumed = false
+    private var openedScope: AthleteScope? = null
+    private var athleteName = "Athlete"
+    private fun scopeCurrent(): Boolean = openedScope != null && runtime()?.athleteScope() == openedScope
     private val importPoll = object : Runnable {
         override fun run() {
             if (!resumed) return
@@ -61,6 +64,9 @@ class WorkoutHistoryActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openedScope = runtime()?.athleteScope()
+        if (!scopeCurrent()) { finish(); return }
+        athleteName = runtime()?.activeAthlete()?.name ?: "Athlete"
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -69,7 +75,7 @@ class WorkoutHistoryActivity : Activity() {
         }
         val toolbar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         toolbar.addView(button("Back") { goBack() })
-        header = label("Workout History", 22f, Color.WHITE, true)
+        header = label("Workout History · $athleteName", 22f, Color.WHITE, true)
         toolbar.addView(header, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
             leftMargin = dp(12)
         })
@@ -93,6 +99,7 @@ class WorkoutHistoryActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!scopeCurrent()) { finish(); return }
         resumed = true
         main.removeCallbacks(importPoll)
         importPoll.run()
@@ -122,6 +129,7 @@ class WorkoutHistoryActivity : Activity() {
     private fun runtime(): NativeWorkoutRuntime? = NativeBridgeService.instance?.workoutRuntime()
 
     private fun refreshImport() {
+        if (!scopeCurrent()) { finish(); return }
         val runtime = runtime()
         val status = runtime?.historyImportStatus() ?: HistoryImportStatus()
         val previous = lastImportStatus
@@ -141,7 +149,7 @@ class WorkoutHistoryActivity : Activity() {
                 showingDetail = false
                 showingJson = false
                 detail = null
-                header.text = "Workout History"
+                header.text = "Workout History · $athleteName"
                 body.removeAllViews()
                 body.addView(label("New workouts are disabled until the import finishes.", 16f, Color.LTGRAY))
             }
@@ -170,7 +178,7 @@ class WorkoutHistoryActivity : Activity() {
                     AlertDialog.Builder(this)
                         .setTitle("Import workout history")
                         .setMessage("Verify this SHA-256 against your trusted backup:\n\n" + source.expectedSha +
-                            "\n\nChoose Import & link only if the phone and bike profiles belong to the same person." +
+                            "\n\nChoose Import & link only if the phone history belongs to $athleteName." +
                             "\nExisting workouts will be retained.")
                         .setNegativeButton("Cancel", null)
                         .setNeutralButton("Import only") { _, _ -> startImport(source, false) }
@@ -187,7 +195,9 @@ class WorkoutHistoryActivity : Activity() {
     }
 
     private fun startImport(source: HistoryImportSource, linkConfirmed: Boolean) {
-        if (runtime()?.importHistory(source, linkConfirmed) != true) {
+        val scope = openedScope ?: return
+        if (!scopeCurrent()) { finish(); return }
+        if (runtime()?.importHistory(source, linkConfirmed, scope) != true) {
             AlertDialog.Builder(this).setMessage("Import unavailable. Finish any current workout and try again.")
                 .setPositiveButton("OK", null).show()
         }
@@ -212,14 +222,18 @@ class WorkoutHistoryActivity : Activity() {
     }
 
     private fun <T> query(read: (HistoryDetailLoader) -> T, done: (Result<T>) -> Unit) {
+        val scope = openedScope ?: return
+        if (!scopeCurrent()) { finish(); return }
         val token = ++generation
         worker.execute {
             val result = runCatching {
                 val database = NativeWorkoutDatabase(applicationContext)
-                try { read(HistoryDetailLoader(database)) } finally { database.close() }
+                try { database.readForAthlete(scope.athleteId) { read(HistoryDetailLoader(database)) } } finally { database.close() }
             }
             main.post {
-                if (!isFinishing && !isDestroyed && generation == token) done(result)
+                if (!isFinishing && !isDestroyed && generation == token) {
+                    if (!scopeCurrent()) finish() else done(result)
+                }
             }
         }
     }
@@ -231,7 +245,7 @@ class WorkoutHistoryActivity : Activity() {
         }
         showingDetail = false
         showingJson = false
-        header.text = "Workout History"
+        header.text = "Workout History · $athleteName"
         body.removeAllViews()
         body.addView(label("Loading workouts…", 16f, Color.LTGRAY))
         query({ it.list(pageOffset, PAGE_SIZE + 1) }) { result ->
@@ -253,7 +267,7 @@ class WorkoutHistoryActivity : Activity() {
     }
 
     private fun renderList() {
-        header.text = "Workout History"
+        header.text = "Workout History · $athleteName"
         body.removeAllViews()
         if (rows.isEmpty()) {
             body.addView(label("No workouts recorded yet", 18f, Color.LTGRAY))
@@ -356,6 +370,8 @@ class WorkoutHistoryActivity : Activity() {
     }
 
     private fun deleteWorkout(key: HistoryKey) {
+        val scope = openedScope ?: return
+        if (!scopeCurrent()) { finish(); return }
         val target = runtime() ?: return
         if (deleting) return
         deleting = true
@@ -364,10 +380,11 @@ class WorkoutHistoryActivity : Activity() {
         body.removeAllViews()
         body.addView(label("Deleting workout…", 16f, Color.LTGRAY))
         refreshImport()
-        target.deleteHistory(key) { result ->
+        target.deleteHistory(key, scope) { result ->
             main.post {
                 deleting = false
                 if (isFinishing || isDestroyed || generation != token) return@post
+                if (!scopeCurrent()) { finish(); return@post }
                 refreshImport()
                 loadPage(page, afterDeletion = true)
                 if (result != WorkoutResult.APPLIED && result != WorkoutResult.NO_OP) {
