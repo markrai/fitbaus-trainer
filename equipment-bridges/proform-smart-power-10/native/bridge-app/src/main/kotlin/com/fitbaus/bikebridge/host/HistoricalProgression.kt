@@ -20,7 +20,7 @@ internal data class HistoricalPoint(val date: LocalDate, val value: Double)
 internal data class HistoricalSeries(val context: String, val points: List<HistoricalPoint>)
 internal data class HistoricalLoad(val second: Long, val rpm: Double, val resistance: Int, val watts: Double)
 internal data class HistoricalWindow(val date: LocalDate, val machine: String, val resistance: Int,
-    val watts: Int, val hr: Double, val drift: Double? = null)
+    val watts: Double, val hr: Double, val drift: Double? = null)
 
 internal data class HistoricalProgression(
     val rides: Int,
@@ -135,10 +135,11 @@ internal object HistoricalProgressionPolicy {
                 val first = paired(rows, start + 10, 30)
                 val last = paired(rows, start + 40, 30)
                 val observed = rows.filter { it.second >= start + 10 }
-                if (first != null && last != null && abs(first.average() - last.average()) <= 5 &&
+                if (first != null && last != null && median(observed.map { it.rpm }) == 70.0 &&
+                    abs(first.average() - last.average()) <= 5 &&
                     (first + last).let { it.maxOrNull()!! - it.minOrNull()!! <= 20 }) {
                     result.add(HistoricalWindow(date, machine, rows.first().resistance,
-                        median(observed.map { it.watts }).toInt(), median(first + last)))
+                        median(observed.map { it.watts }), median(first + last)))
                     start += 70
                     continue
                 }
@@ -154,7 +155,7 @@ internal object HistoricalProgressionPolicy {
                 val last = paired(rows, start + 310, 300)
                 if (first != null && last != null) {
                     result.add(HistoricalWindow(date, machine, rows.first().resistance,
-                        median(rows.map { it.watts }).toInt(), median(first), last.average() - first.average()))
+                        median(rows.map { it.watts }), median(first), last.average() - first.average()))
                     start += 610
                     continue
                 }
@@ -179,7 +180,7 @@ internal object HistoricalProgressionPolicy {
         val power = choose(settled, {
             val bin = floor(it.hr / 2).toInt() * 2
             "${it.machine} · $bin–<${bin + 2} BPM · 70 RPM"
-        }, { it.watts.toDouble() })
+        }, { it.watts })
         val drift = choose(windows.filter { it.drift != null },
             { "${it.machine} · R${it.resistance} · ${it.watts} reported W · 70 RPM" }, { requireNotNull(it.drift) })
         return Triple(hr, power, drift)
