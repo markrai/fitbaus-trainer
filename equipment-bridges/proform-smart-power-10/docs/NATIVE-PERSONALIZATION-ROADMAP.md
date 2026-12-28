@@ -544,3 +544,74 @@ history, fitness and preferences before HE.4 shadow recommendations.
 The existing single active athlete schema is not yet multi-profile;
 MP must preserve these claims and source links when expanding it.
 No automatic target or resistance changes.
+
+
+## HE.3 — Descriptive historical training and cardiovascular progression
+
+The HE.2 audit of the original archive found 0/75 known-owner workouts
+qualified by the original phone policy: 31 missing responses, 23
+cancelled, 16 low completion, 4 low HR coverage, and 1 low fresh
+workload coverage. There were 67 accepted E1 evaluations, 34 accepted
+E2 evaluations and no characterized candidates. These are original
+archive counts, not the current database counts. Do not weaken the
+original Phase D thresholds or substitute these diagnostic evaluations
+for actual calibration.
+
+HE.3 adds an opt-in Historical training & cardiovascular trends card
+in Profile. The separate background analysis reads currently assigned
+imported workouts (including explicitly claimed records), not every
+athlete's data. No raw scan on entry or after demographic save. Replay
+is read-only, checks the ownership/source set before publishing, and
+clears on claim. Closing Profile cancels the task. Existing current
+equipment progression and strict phone policy are unchanged. The chart
+shows available dated observations rather than interpolating gaps.
+The chart retains the latest 52 observed weeks or 120 observed dates;
+summary counts and comparisons use all admitted records.
+
+Metric-specific admission:
+* Weekly training: group by UTC start week (Monday). Require known,
+  ordered wall times under three hours and no invalid-timing,
+  long-session or overlap flag. Use positive known active time bounded
+  by wall time; otherwise keep positive plausible reported duration
+  in a separate series (never infer active time). Early finishes and
+  claimed records can contribute without an ordinary response.
+* Reported zones: retain finite nonnegative Z1–Z5 totals bounded by
+  admitted duration with a 0.05 min rounding tolerance, valid HR
+  evidence and no incomplete/unverified-zone flag. No reclassification
+  from the current profile and no imputation of missing HR time.
+* HR at matched reported load and reported load at matched HR: require
+  original owner and session identity, same selected ProForm profile
+  and version (legacy selection and frozen selection separate),
+  consistent active/wall timing and no recorded pause. Missing pause
+  metadata is a distinct cohort. Parse only fresh, unflagged raw bike
+  observations with matching per-metric freshness, unique source
+  sample IDs, reported watts, observed level and cadence. Pair valid
+  raw HR by active second. Exclude first 5 min, require 10 seconds of
+  settling then 60 seconds of comparable load: 69–71 RPM with median
+  70, constant R1–R15, median watts 30–600 with values within 3 W,
+  75% observations and bounded gaps. HR requires 75% coverage in
+  each half-minute, bounded gaps, means within 5 BPM, range at most
+  20 BPM. No trace substitution or commanded resistance substitution.
+* HR drift: separate 10-minute matched-load holds after settling;
+  compare second five-minute mean HR to first, with 75% paired HR
+  coverage in each minute and bounded gaps. Not a validated threshold
+  or aerobic decoupling test.
+* Cooldown recovery: reuse the existing recorded/inferred cooldown
+  reader; retain daily medians by one/two-minute target, raw versus
+  summary trace, recorded versus inferred boundary, and timing
+  caution. Do not combine these groups or interpret them as clinical
+  recovery scores. Only known active-time rides with eligible timing
+  and source evidence can contribute.
+
+For load/HR comparisons use one median per UTC date, select the cohort
+with the most distinct dates (deterministic lexical tie-break, never
+by apparent improvement). Match exact reported resistance and median
+watts for HR comparison or fixed 2 BPM HR bins for reported watt
+comparison. At least two dates for a chart; first/last up to three
+nonoverlapping daily medians only at four or more dates. All results
+are descriptive and historical machine selection is not verified
+physical continuity. Do not mix them with the prospective same-bike
+epoch or promote to fitness state. No database migration or live
+control changes. Actual eligibility counts and responsiveness require
+console validation. MP.1 is next, followed by MP.2 before shadow
+recommendations.
