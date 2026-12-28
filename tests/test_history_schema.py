@@ -179,6 +179,29 @@ class HistorySchemaTest(unittest.TestCase):
             db.execute("INSERT INTO imported_workout_preview VALUES ('missing','test')")
         self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
 
+    def test_unified_page_query_reads_previews_without_raw_json(self):
+        db = self.database()
+        initialize(db, 5)
+        self.seed_native(db, 5)
+        receipt(db)
+        insert_workout(db)
+        insert_workout(db, sid="old-phone")
+        db.execute("UPDATE imported_workout SET started_ms=500 WHERE session_id='old-phone'")
+        db.execute("INSERT INTO imported_workout_preview VALUES (?,?)", ("phone-ride", "preview"))
+        db.execute("INSERT INTO imported_workout_preview VALUES (?,?)", ("old-phone", "older preview"))
+        repository = (HOST / "UnifiedHistoryRepository.kt").read_text(encoding="utf-8")
+        query = re.search(r'val sql = """(.*?)"""\.trimIndent\(\)', repository, re.S).group(1)
+        self.assertNotIn("original_row_json", query)
+        rows = db.execute(query, (2, 0)).fetchall()
+        self.assertEqual([("IMPORTED", "phone-ride"), ("NATIVE", "old-native")],
+                         [(row[0], row[1]) for row in rows])
+        self.assertEqual("preview", rows[0][13])
+        self.assertIsNone(rows[1][13])
+        next_page = db.execute(query, (2, 2)).fetchall()
+        self.assertEqual(1, len(next_page))
+        self.assertEqual("old-phone", next_page[0][1])
+        self.assertEqual("older preview", next_page[0][13])
+
     def test_import_storage_preserves_unknowns_original_bytes_and_orphans(self):
         db = self.database()
         initialize(db, 4)
