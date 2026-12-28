@@ -6,7 +6,16 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.content.Context
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.AbsoluteSizeSpan
+import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
@@ -25,8 +34,18 @@ class AthleteProfileActivity : Activity() {
     private var evidenceTask: Future<*>? = null
     private var evidenceGeneration = 0L
     private var evidenceBusy = false
+    private var historicalOverview: HistoricalProfileOverview? = null
     private var historicalInventory: ProfileEvidenceInventory? = null
     private var historicalComparison: HistoricalWorkloadComparison? = null
+    private lateinit var edit: Button
+    private lateinit var editor: LinearLayout
+    private lateinit var demographics: TextView
+    private lateinit var historical: TextView
+    private lateinit var workload: TextView
+    private lateinit var fitnessDetails: TextView
+    private lateinit var sameBikeDetails: TextView
+    private lateinit var diagnostics: LinearLayout
+    private var editing = false
     private lateinit var age: EditText
     private lateinit var mass: EditText
     private lateinit var height: EditText
@@ -49,18 +68,24 @@ class AthleteProfileActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             isFocusableInTouchMode = true
             setPadding(dp(16), dp(8), dp(16), dp(8))
-            setBackgroundColor(Color.rgb(16, 16, 16))
+            setBackgroundColor(Color.rgb(18, 20, 23))
         }
         val toolbar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         toolbar.addView(Button(this).apply { text = "Back"; setOnClickListener { if (!busy) finish() } })
         toolbar.addView(label("Athlete Profile", 22f), LinearLayout.LayoutParams(0, -2, 1f))
-        save = Button(this).apply { text = "Save"; setOnClickListener { saveProfile() } }
+        edit = Button(this).apply { text = "Edit profile"; setOnClickListener { setEditing(!editing) } }
+        toolbar.addView(edit)
+        save = Button(this).apply { text = "Save"; visibility = View.GONE; setOnClickListener { saveProfile() } }
         toolbar.addView(save)
         root.addView(toolbar)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(ScrollView(this).apply { addView(content) }, LinearLayout.LayoutParams(-1, 0, 1f))
-        val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        content.addView(fields)
+        val profileCard = card(content, "Your profile")
+        demographics = label("Loading profile…", 18f)
+        profileCard.addView(demographics)
+        editor = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        profileCard.addView(editor)
+        val fields = editor
         age = field(fields, "Age (years)")
         mass = field(fields, "Weight (lb)")
         height = field(fields, "Height (in)")
@@ -75,26 +100,100 @@ class AthleteProfileActivity : Activity() {
         sexRow.addView(sex, LinearLayout.LayoutParams(0, -2, 1f))
         fields.addView(sexRow)
         vo2 = field(fields, "User-entered VO₂ (mL/kg/min)")
-        content.addView(label("All fields optional. User-entered values are unverified and do not change workout targets.", 13f))
+        editor.addView(label("All fields optional. User-entered values are unverified and do not change workout targets.", 13f))
         status = label("", 14f)
         content.addView(status)
-        content.addView(label("Fitness", 20f))
-        fitness = label("No qualified native assessment or fitness projection yet.", 16f)
-        content.addView(fitness)
-        content.addView(label("Same-bike cardiovascular progression", 20f))
-        sameBike = label("Loading comparison…", 16f)
-        content.addView(sameBike)
+        val fitnessRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        content.addView(fitnessRow)
+        val fitnessCard = card(fitnessRow, "Fitness", horizontal = true)
+        fitness = label("Loading fitness summary…", 17f)
+        fitnessCard.addView(fitness)
+        val progressionCard = card(fitnessRow, "Same-bike progression", horizontal = true)
+        sameBike = label("Loading comparison…", 17f)
+        progressionCard.addView(sameBike)
         equipment = Button(this).apply { text = "Confirm bike configuration"; setOnClickListener { confirmEquipment() } }
-        content.addView(equipment)
-        content.addView(label("Historical evidence", 20f))
+        progressionCard.addView(equipment)
+        val historyCard = card(content, "Historical evidence")
+        historical = label("Reading saved workout summaries…", 16f)
+        historyCard.addView(historical)
+        workload = label("Workload comparison: not analyzed", 16f)
+        historyCard.addView(workload)
+        val details = Button(this).apply {
+            text = "Diagnostics ▾"
+            setOnClickListener {
+                val expanded = diagnostics.visibility != View.VISIBLE
+                diagnostics.visibility = if (expanded) View.VISIBLE else View.GONE
+                text = if (expanded) "Diagnostics ▴" else "Diagnostics ▾"
+            }
+        }
+        content.addView(details)
+        diagnostics = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        content.addView(diagnostics)
+        fitnessDetails = label("", 14f)
+        diagnostics.addView(fitnessDetails)
+        sameBikeDetails = label("", 14f)
+        diagnostics.addView(sameBikeDetails)
         refresh = Button(this).apply { text = "Analyze historical evidence"; setOnClickListener { loadEvidence(includeHistory = true) } }
-        content.addView(refresh)
+        diagnostics.addView(refresh)
         inventory = label("Historical analysis is optional and may take time. Tap Analyze historical evidence to run it.", 14f)
-        content.addView(inventory)
+        diagnostics.addView(inventory)
         setContentView(root)
         root.requestFocus()
         controls()
         loadProfile()
+    }
+
+    private fun card(parent: LinearLayout, heading: String, horizontal: Boolean = false): LinearLayout {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(31, 35, 41))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.rgb(53, 60, 69))
+            }
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        val params = if (horizontal) LinearLayout.LayoutParams(0, -2, 1f) else LinearLayout.LayoutParams(-1, -2)
+        params.setMargins(dp(3), dp(4), dp(3), dp(4))
+        parent.addView(panel, params)
+        panel.addView(label(heading, 15f).apply {
+            setTextColor(Color.rgb(148, 190, 239))
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        return panel
+    }
+
+    private fun showDemographics() {
+        val values = profile?.demographics ?: AthleteDemographics()
+        fun display(value: Double?, unit: String): String =
+            value?.let { "${HistoryPresentation.number(it)} $unit" } ?: "Not set"
+        demographics.text = "Age: ${display(values.ageYears, "yr")}   ·   Weight: ${display(values.bodyMassLbs, "lb")}   ·   Height: ${display(values.heightInches, "in")}" +
+            "\nSex: ${values.sex?.let(HistoryPresentation::label) ?: "Not set"}"
+    }
+
+    private fun populateFields() {
+        val values = profile?.demographics ?: AthleteDemographics()
+        age.setText(values.ageYears?.toString().orEmpty())
+        mass.setText(values.bodyMassLbs?.toString().orEmpty())
+        height.setText(values.heightInches?.toString().orEmpty())
+        sex.setSelection(when (values.sex) { "male" -> 1; "female" -> 2; else -> 0 })
+        vo2.setText(values.userVo2?.toString().orEmpty())
+    }
+
+    private fun setEditing(value: Boolean) {
+        if (!loaded || busy) return
+        editing = value
+        editor.visibility = if (value) View.VISIBLE else View.GONE
+        save.visibility = if (value) View.VISIBLE else View.GONE
+        edit.text = if (value) "Cancel edit" else "Edit profile"
+        if (value) populateFields()
+        else {
+            val manager = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            currentFocus?.let { manager.hideSoftInputFromWindow(it.windowToken, 0) }
+            editor.clearFocus()
+            showDemographics()
+        }
+        controls()
     }
 
     private fun field(parent: LinearLayout, name: String): EditText {
@@ -114,6 +213,7 @@ class AthleteProfileActivity : Activity() {
     private fun controls() {
         val enabled = loaded && !busy
         for (view in listOf(age, mass, height, sex, vo2, save, equipment)) view.isEnabled = enabled
+        edit.isEnabled = enabled
         refresh.isEnabled = enabled && !evidenceBusy
     }
 
@@ -139,12 +239,8 @@ class AthleteProfileActivity : Activity() {
         runDatabase({ it.loadAthleteProfile() }) { result ->
             result.onSuccess {
                 profile = it
-                val values = it?.demographics ?: AthleteDemographics()
-                age.setText(values.ageYears?.toString().orEmpty())
-                mass.setText(values.bodyMassLbs?.toString().orEmpty())
-                height.setText(values.heightInches?.toString().orEmpty())
-                sex.setSelection(when (values.sex) { "male" -> 1; "female" -> 2; else -> 0 })
-                vo2.setText(values.userVo2?.toString().orEmpty())
+                populateFields()
+                showDemographics()
                 loaded = true
                 controls()
                 status.text = ""
@@ -168,6 +264,8 @@ class AthleteProfileActivity : Activity() {
             result.onSuccess {
                 profile = it
                 status.text = "Profile saved"
+                setEditing(false)
+                showDemographics()
                 renderFitness()
             }.onFailure { status.text = "Unable to save profile. Your previous saved values are unchanged." }
         }
@@ -192,13 +290,13 @@ class AthleteProfileActivity : Activity() {
     private fun showSameBike(value: SameBikeComparison) {
         val epoch = value.epoch
         equipment.text = if (epoch == null) "Confirm bike configuration" else "Start new equipment period"
-        sameBike.text = buildString {
+        sameBikeDetails.text = buildString {
             if (epoch == null) {
                 append("Confirm this bike to begin collecting comparable future rides. Older rides are not retroactively linked.")
                 return@buildString
             }
             append("Equipment period: ${HistoryPresentation.date(epoch.confirmedMs)} · Owner-confirmed; not a hardware serial verification")
-            append("\nQualifying rides: ${value.qualifiedRides} / ${value.rides} · Settled windows: ${value.windows}")
+            append("\nQualifying rides in current equipment period: ${value.qualifiedRides} / ${value.rides} · Settled windows: ${value.windows}")
             append("\nComparable UTC dates: ${value.bestComparableDates} / 6 minimum")
             val trend = value.trend
             if (trend == null) {
@@ -215,13 +313,31 @@ class AthleteProfileActivity : Activity() {
             for ((reason, count) in value.rejected) append("\n$reason: $count")
             append("\nComparable controller workload, not measured power or a VO₂ estimate. Sleep, heat, medication and other factors can affect HR. No workout targets are changed.")
         }
+        sameBike.text = buildString {
+            if (epoch == null) {
+                append("Confirm bike to start")
+                return@buildString
+            }
+            val trend = value.trend
+            if (trend == null) {
+                append("Collecting data")
+            } else {
+                append("${HistoryPresentation.number(trend.changeBpm)} BPM change")
+                append("\nBaseline ${HistoryPresentation.number(trend.baselineHr)} → recent ${HistoryPresentation.number(trend.recentHr)} BPM")
+                append("\nR${trend.resistance} · 70 RPM · controller-reported workload")
+                if (!trend.meaningfulChange) append("\nChange not yet consistent")
+            }
+            append("\nQualifying rides this equipment period: ${value.qualifiedRides}/${value.rides}")
+            append("\n${value.bestComparableDates}/6 comparable dates")
+        }
+        emphasizeHeadline(sameBike)
     }
 
     private fun renderFitness() {
         val saved = profile
         val comparison = historicalComparison
-        val reported = historicalInventory?.latestReportedVo2
-        fitness.text = buildString {
+        val reported = historicalOverview?.latestVo2 ?: historicalInventory?.latestReportedVo2
+        fitnessDetails.text = buildString {
             append("No qualified native assessment or verified fitness progression yet.")
             append("\n\nFormal VO₂ assessment readiness")
             append(if (saved?.demographics?.ageYears != null && saved.demographics.bodyMassLbs != null)
@@ -256,6 +372,38 @@ class AthleteProfileActivity : Activity() {
                 append("\nHistorical report only; not promoted to calibration.")
             }
         }
+        fitness.text = buildString {
+            if (reported != null) {
+                append("${HistoryPresentation.number(reported.value)} mL/kg/min")
+                append("\nHistorical VO₂ estimate · Reported fit: ${HistoryPresentation.label(reported.fitQuality)}")
+                append("\n${HistoryPresentation.date(reported.endedMs)}")
+            } else if (historicalOverview == null) {
+                append("Loading historical estimates…")
+            } else {
+                append("No historical VO₂ estimate")
+            }
+            if (saved != null) saved.demographics.userVo2?.let {
+                append("\nUser-entered VO₂: ${HistoryPresentation.number(it)} · Unverified")
+            }
+            append("\nFormal assessment not enabled")
+            append(if (saved?.demographics?.ageYears != null && saved.demographics.bodyMassLbs != null)
+                " · Profile ready" else " · Age and weight needed")
+        }
+        emphasizeHeadline(fitness)
+        workload.text = when {
+            comparison == null -> "Historical workload comparison: not analyzed"
+            comparison.trend == null -> "Historical workload comparison: insufficient comparable evidence"
+            else -> "Historical workload comparison: ${HistoryPresentation.number(comparison.trend.changePercent)}% reported workload change"
+        }
+    }
+
+    private fun renderHistoricalOverview(value: HistoricalProfileOverview) {
+        historicalOverview = value
+        historical.text = "${value.linkedWorkouts} linked historical workouts" +
+            "\n${value.evaluations} reported personalization evaluations · ${value.characterized} with characterized workload candidates" +
+            "\n${value.shadowEvaluations} reported shadow evaluations · ${value.unsupported} unsupported or mismatched records" +
+            "\nHistorical evidence only; no personalized control."
+        renderFitness()
     }
 
     private fun renderInventory(value: ProfileEvidenceInventory, comparison: HistoricalWorkloadComparison) {
@@ -285,6 +433,7 @@ class AthleteProfileActivity : Activity() {
         evidenceBusy = true
         controls()
         sameBike.text = "Updating same-bike comparison…"
+        historical.text = "Reading saved workout summaries…"
         if (includeHistory) {
             refresh.text = "Analyzing historical evidence…"
             historicalInventory = null
@@ -304,6 +453,19 @@ class AthleteProfileActivity : Activity() {
                 if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
                 sameBikeResult.onSuccess(::showSameBike).onFailure {
                     sameBike.text = "Same-bike comparison unavailable. Analyze historical evidence to retry."
+                }
+            }
+            if (Thread.currentThread().isInterrupted) return@submit
+            val overviewResult = runCatching {
+                val db = NativeWorkoutDatabase(applicationContext)
+                try { db.historicalProfileOverview() } finally { db.close() }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
+                overviewResult.onSuccess(::renderHistoricalOverview).onFailure {
+                    historicalOverview = null
+                    historical.text = "Historical summary unavailable. Refresh in Diagnostics."
+                    fitness.text = "Historical estimate unavailable. Refresh in Diagnostics."
                 }
                 if (!includeHistory) {
                     evidenceBusy = false
@@ -341,10 +503,20 @@ class AthleteProfileActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun emphasizeHeadline(view: TextView) {
+        val value = view.text.toString()
+        val end = value.indexOf('\n').let { if (it < 0) value.length else it }
+        if (end == 0) return
+        view.text = SpannableString(value).apply {
+            setSpan(AbsoluteSizeSpan(23, true), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(StyleSpan(Typeface.BOLD), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
     private fun label(text: String, size: Float): TextView = TextView(this).apply {
         this.text = text
         textSize = size
-        setTextColor(Color.LTGRAY)
+        setTextColor(Color.rgb(222, 227, 234))
         setPadding(0, dp(6), 0, dp(6))
     }
 

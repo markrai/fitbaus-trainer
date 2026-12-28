@@ -194,6 +194,8 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         }
     }
 
+    fun historicalProfileOverview(): HistoricalProfileOverview = HistoricalProfileOverviewReader(readableDatabase).read()
+
     fun profileEvidenceInventory(): ProfileEvidenceInventory = ProfileEvidenceReader(readableDatabase).read()
 
     fun historicalWorkloadComparison(): HistoricalWorkloadComparison = HistoricalWorkloadReader(readableDatabase).read()

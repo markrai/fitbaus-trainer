@@ -426,3 +426,36 @@ no formal calibration, and no changes to workout execution or
 prescription authority. Physical capture cadence and the availability of
 qualifying windows must be verified on the actual bike; the policy is
 intentionally conservative and may initially yield insufficient evidence.
+
+
+## HE — Historical evidence utilization
+
+Prioritize existing history before further adaptive control work:
+HE.1 Profile dashboard and historical E1/E2 visibility; HE.2 audit
+original phone and native eligibility against identical retained inputs;
+HE.3 descriptive historical cardiovascular and training progression;
+HE.4 shadow athlete recommendations; HE.5 prospective validation and
+bounded personalization subject to evidence and control qualification.
+NW.8.3 physical capture validation can continue independently.
+Absolute power and formal VO2 promotion remain gated.
+
+HE.1 replaces the long Profile report with a compact demographic summary,
+explicit Edit/Save/Cancel, fitness and current-equipment progression cards,
+historical evidence counts, and collapsed Diagnostics. The automatic
+background overview reads explicitly linked imported summaries, not raw
+telemetry. It checks original summary identity and supported E1/E2
+envelopes, source shadow linkage, response identity and corresponding
+phase candidate fields. It counts E1 records, E2 records and records
+reporting at least one characterized candidate. Missing, unsupported
+or mismatched evidence is not counted as characterized. Individual
+imported workout details show the corresponding reported status.
+
+This is a reported-metadata projection, not a port of the full strict
+Capacitor E1/E2 parser or scientific requalification. HE.2 will reconcile
+actual counts and parser parity on the retained archive. No original
+evidence is rewritten. Historical VO2 is separately labeled and not
+promoted. The current-equipment ride denominator remains prospective.
+Profile editing and saving do not wait for the overview, and deep
+historical replay remains opt-in under Diagnostics. No new schema or
+workout-control authority. Verify actual counts and visual layout on the
+API 22 console after deployment.
