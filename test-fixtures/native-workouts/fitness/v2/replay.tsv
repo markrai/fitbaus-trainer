@@ -1,0 +1,8 @@
+name	watts	source	baseline	guarded	change	quality	digest
+baseline	198,200,202,200	measured_watts	200	200	0	low	5bf6f60f
+improving	180,182,184,186,190,194,198,202	measured_watts	183	193.45	5.71	high	78231d57
+decline	200,200,200,200,180,178,176	measured_watts	200	198.5	-0.75	moderate	a22f5c18
+single-low	200,200,200,200,120	measured_watts	200	200	0	low	60169112
+calibrated-four	180,181,182,183	calibrated_watts	-	-	-	-	-
+calibrated-five	180,181,182,183,184	calibrated_watts	182	182	0	low	3ab9a42f
+rounding	30.031,30.031,30.031,30.031,40,40	measured_watts	30.031	30.481	1.498	moderate	5cf34f8f

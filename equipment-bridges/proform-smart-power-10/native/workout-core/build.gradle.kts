@@ -22,6 +22,7 @@ sourceSets.named("test") {
     resources.srcDir(rootProject.file("../../../test-fixtures/native-workouts/heart-rate/v1"))
     resources.srcDir(rootProject.file("../../../test-fixtures/native-workouts/guidance/v1"))
     resources.srcDir(rootProject.file("../../../test-fixtures/native-workouts/response/v1"))
+    resources.srcDir(rootProject.file("../../../test-fixtures/native-workouts/fitness"))
 }
 
 dependencies {
