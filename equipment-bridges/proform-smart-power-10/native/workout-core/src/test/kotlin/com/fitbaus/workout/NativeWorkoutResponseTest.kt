@@ -71,6 +71,47 @@ class NativeWorkoutResponseTest {
     }
 
     @Test
+    fun sharedPhoneIntervalFixtureMatchesNativeResponse() {
+        val rows = listOf(
+            listOf("FITBAUS_NATIVE_CATALOG", "1", "legacy-hr-target-resolver", "1", "0".repeat(64)),
+            listOf("W", "Tuesday", "Tuesday", "-", "Fixture", "vo2_primer", "6", "12", "6"),
+            listOf("P", "warmup", "warmup", "warmup_easy", "-", "-", "-", "-", "100-110", "100", "110"),
+            listOf("P", "cycle:0:0", "work", "vo2_short", "Work", "1", "6", "9", "150-160", "150", "160"),
+            listOf("P", "cycle:0:1", "recovery", "recovery", "Recovery", "1", "9", "12", "110-120", "110", "120"),
+            listOf("P", "cycle:1:0", "work", "vo2_short", "Work", "2", "12", "15", "150-160", "150", "160"),
+            listOf("P", "cycle:1:1", "recovery", "recovery", "Recovery", "2", "15", "18", "110-120", "110", "120"),
+            listOf("P", "cooldown", "cooldown", "cooldown", "-", "-", "-", "-", "95-105", "95", "105"),
+        )
+        val frozen = NativeWorkoutCatalog.parse(rows.joinToString("\n", postfix = "\n") { it.joinToString("\t") }).freeze("Tuesday")
+        val observed = sequence {
+            for (second in 0L until 22L) {
+                yield(ResponseObservation(second, WorkoutMetric.HR, 100.0 + second))
+                if (second in setOf(1L, 6L, 7L, 11L, 14L, 20L)) {
+                    yield(ResponseObservation(second, WorkoutMetric.WATTS, 120.0 + second))
+                }
+            }
+        }
+        val result = requireNotNull(NativeWorkoutResponseDeriver.derive(summary(frozen, 22000), observed))
+        val expected = requireNotNull(javaClass.getResourceAsStream("/phase-response.tsv"))
+            .bufferedReader().use { it.readLines().drop(1) }
+        fun number(value: Double): String = if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+        fun scalar(value: ResponseScalar?): List<String> = if (value == null) listOf("0", "-", "-", "-", "-", "-")
+            else listOf(value.sampleCount.toString(), number(value.mean), number(value.median), number(value.min),
+                number(value.max), number(value.end))
+        val actual = result.phases.map { phase ->
+            (listOf(phase.phase.phaseId, phase.activeStartSec.toString(), phase.activeEndSec.toString(),
+                phase.completedDurationSec.toString()) + scalar(phase.metrics[WorkoutMetric.HR]) +
+                scalar(phase.metrics[WorkoutMetric.WATTS])).joinToString("\t")
+        }
+        assertEquals(expected, actual)
+        for (phase in result.phases) {
+            for (metric in phase.metrics.values) {
+                assertEquals(metric.sampleCount.toDouble() / phase.completedDurationSec, metric.coverageRatio)
+            }
+        }
+    }
+
+    @Test
     fun freestyleHasNoFabricatedStructuredPhasePlan() {
         assertNull(NativeWorkoutResponseDeriver.derive(summary(null, 60000), emptySequence()))
     }
