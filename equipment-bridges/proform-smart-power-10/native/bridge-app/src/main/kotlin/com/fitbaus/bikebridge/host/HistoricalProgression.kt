@@ -38,7 +38,7 @@ internal data class HistoricalProgression(
 
 internal object HistoricalProgressionPolicy {
     const val algorithm = "historical-description-v1"
-    private const val UNSAFE_TIMING = HistoryQuality.INVALID_TIMING or HistoryQuality.LONG_SESSION or
+    private val UNSAFE_TIMING = HistoryQuality.INVALID_TIMING or HistoryQuality.LONG_SESSION or
         HistoryQuality.OVERLAPPING_SESSION
 
     fun date(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atOffset(ZoneOffset.UTC).toLocalDate()
@@ -122,10 +122,16 @@ internal object HistoricalProgressionPolicy {
             return rows
         }
         fun paired(rows: List<HistoricalLoad>, start: Long, length: Int): List<Double>? {
-            val values = rows.filter { it.second in start until start + length }.mapNotNull {
-                hr[it.second]?.takeIf { bpm -> bpm in 80.0..200.0 }
+            val paired = rows.filter { it.second in start until start + length }.mapNotNull { row ->
+                hr[row.second]?.takeIf { bpm -> bpm in 80.0..200.0 }?.let { row.second to it }
             }
-            return values.takeIf { it.size >= length * 0.75 }
+            if (paired.size < length * 0.75 || paired.first().first - start > 5 ||
+                start + length - 1 - paired.last().first > 5 ||
+                paired.zipWithNext().any { (a, b) -> b.first - a.first > 6 }) return null
+            if (length >= 60 && (start until start + length step 60).any { minute ->
+                    paired.count { it.first in minute until minOf(minute + 60, start + length) } < 45
+                }) return null
+            return paired.map { it.second }
         }
         var start = 300L
         while (start + 70 <= duration) {
