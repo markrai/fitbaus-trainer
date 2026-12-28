@@ -9,17 +9,16 @@ internal class ProfileEvidenceReader(private val db: SQLiteDatabase) {
         val builder = ProfileInventoryBuilder()
         db.rawQuery(
             "SELECT w.session_id,w.source_athlete_id,w.ended_ms,w.quality_flags,w.original_row_json," +
-                "EXISTS(SELECT 1 FROM history_athlete_link l JOIN athlete_identity a ON a.athlete_id=l.native_athlete_id " +
-                "WHERE a.slot=1 AND l.source_package=r.source_package AND l.source_athlete_id=w.source_athlete_id)," +
+                "EXISTS(SELECT 1 FROM athlete_identity a WHERE a.slot=1 AND a.athlete_id=o.native_athlete_id)," +
                 "(SELECT COUNT(*) FROM imported_hr_sample h WHERE h.session_id=w.session_id AND h.archive_sha256=w.archive_sha256 AND h.quality_flags=0)," +
-                "(SELECT COUNT(*) FROM imported_bike_telemetry b WHERE b.session_id=w.session_id AND b.archive_sha256=w.archive_sha256 AND b.quality_flags=0) " +
-                "FROM imported_workout w JOIN history_import_receipt r ON r.archive_sha256=w.archive_sha256 " +
+                "(SELECT COUNT(*) FROM imported_bike_telemetry b WHERE b.session_id=w.session_id AND b.archive_sha256=w.archive_sha256 AND b.quality_flags=0),o.claimed " +
+                "FROM imported_workout w JOIN imported_workout_ownership o ON o.session_id=w.session_id " +
                 "ORDER BY w.ended_ms,w.session_id", null).use { cursor ->
             while (cursor.moveToNext()) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 builder.add(cursor.getString(0), if (cursor.isNull(1)) null else cursor.getString(1),
                     cursor.getInt(5) != 0, if (cursor.isNull(2)) null else cursor.getLong(2),
-                    cursor.getLong(3), cursor.getBlob(4), cursor.getLong(6), cursor.getLong(7))
+                    cursor.getLong(3), cursor.getBlob(4), cursor.getLong(6), cursor.getLong(7), cursor.getInt(8) != 0)
             }
         }
         return db.rawQuery(
