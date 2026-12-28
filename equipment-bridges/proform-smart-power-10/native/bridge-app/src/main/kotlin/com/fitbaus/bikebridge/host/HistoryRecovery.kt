@@ -72,12 +72,13 @@ internal class RecoveryCollector(
 
     fun observe(metric: WorkoutMetric, second: Long, value: Double, trace: Boolean = false) {
         if ((boundary == null && !inferFreestyle) || second !in first..last || !value.isFinite()) return
-        when (metric) {
-            WorkoutMetric.HR -> if (value in 30.0..250.0) (if (trace) traceHr else rawHr).putIfAbsent(second, value)
-            WorkoutMetric.WATTS -> if (inferFreestyle && value in 0.0..5000.0) watts.putIfAbsent(second, value)
-            WorkoutMetric.RESISTANCE -> if (inferFreestyle && value in 0.0..255.0) resistance.putIfAbsent(second, value)
-            WorkoutMetric.RPM -> Unit
-        }
+        val target = when (metric) {
+            WorkoutMetric.HR -> if (value in 30.0..250.0) (if (trace) traceHr else rawHr) else null
+            WorkoutMetric.WATTS -> watts.takeIf { inferFreestyle && value in 0.0..5000.0 }
+            WorkoutMetric.RESISTANCE -> resistance.takeIf { inferFreestyle && value in 0.0..255.0 }
+            WorkoutMetric.RPM -> null
+        } ?: return
+        if (!target.containsKey(second)) target[second] = value
     }
 
     private fun medians(start: Long, end: Long): Pair<Double, Double>? {
@@ -86,7 +87,7 @@ internal class RecoveryCollector(
             val r = resistance[second] ?: return@mapNotNull null
             w to r
         }
-        if (end - start < 20 || pairs.size < (end - start) * 2 / 3) return null
+        if (end - start < 10 || pairs.size < (end - start) * 2 / 3) return null
         fun median(values: List<Double>): Double {
             val sorted = values.sorted()
             return (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2
@@ -104,8 +105,10 @@ internal class RecoveryCollector(
             if (before.first < 40 || before.second < 2) continue
             val after = medians(candidate, candidate + 30) ?: continue
             if (after.first > before.first * 0.7 || after.second > before.second - 1) continue
-            val previous = medians(candidate - 10, candidate)
-            if (previous != null && previous.first <= before.first * 0.7) continue
+            val previous = medians(candidate - 10, candidate) ?: continue
+            val immediate = medians(candidate, candidate + 10) ?: continue
+            if (previous.first < before.first * 0.85 || previous.second < before.second - 0.5 ||
+                immediate.first > before.first * 0.7 || immediate.second > before.second - 1) continue
             var cursor = candidate + 30
             var sustained = true
             while (cursor + 30 <= durationSec) {
@@ -116,7 +119,7 @@ internal class RecoveryCollector(
                 }
                 cursor += 30
             }
-            if (sustained && durationSec - cursor >= 20) {
+            if (sustained && durationSec - cursor >= 10) {
                 val tail = medians(cursor, durationSec)
                 sustained = tail != null && tail.first <= before.first * 0.7 && tail.second <= before.second - 1
             }
