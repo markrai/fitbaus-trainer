@@ -40,6 +40,7 @@ internal class NativeWorkoutRuntime(
     private val bikeReady: () -> Boolean = { false },
     private val controllerWorkout: ControllerWorkoutLifecycle? = null,
     private val stagingControl: StagingWorkoutControl? = null,
+    private val onAthleteSelected: (LocalAthlete, Boolean) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private val epoch = UUID.randomUUID().toString()
     private val sequence = AtomicLong()
@@ -53,6 +54,8 @@ internal class NativeWorkoutRuntime(
     )
     private val bike = AtomicReference(BikeReadings(null, null, null))
     private val database = NativeWorkoutDatabase(context)
+    private val preferences = AthleteWorkoutPreferences(context)
+    @Volatile private var preferredWorkout: AthleteWorkoutPreference? = null
     private val importDirectory = context.applicationContext.cacheDir
     private val importState = AtomicReference(HistoryImportStatus())
     private val capacityAvailable = { StatFs(context.filesDir.absolutePath).availableBytes >= ConsoleStorageMonitor.LOW_BYTES }
@@ -91,6 +94,42 @@ internal class NativeWorkoutRuntime(
 
     fun activeAthlete(): LocalAthlete? = selectedAthlete
 
+    fun preferredPlanId(athleteId: String): String? = preferredWorkout?.takeIf { it.athleteId == athleteId }?.planId
+
+    private fun publishAthlete(athlete: LocalAthlete, onlyAthlete: Boolean) {
+        val previous = selectedAthlete?.id
+        if (previous != athlete.id) {
+            preferredWorkout = runCatching { preferences.read(athlete.id) }.getOrNull()
+            database.clearPending()
+            resetBikeReadings()
+            advisoryEngine.reset()
+            recordingPolicy.clear()
+            lastAdvisoryTrace = null
+        }
+        selectedAthlete = athlete
+        if (previous != athlete.id) onAthleteSelected(athlete, onlyAthlete)
+    }
+
+    fun choosePreferredWorkout(expectedAthlete: String, planId: String?, onResult: (WorkoutResult) -> Unit) {
+        if (closed) {
+            onResult(WorkoutResult.STORAGE_FAILED)
+            return
+        }
+        worker.execute {
+            val current = coordinator.view()
+            val result = when {
+                closed || !current.ready -> WorkoutResult.STORAGE_FAILED
+                current.session?.terminal == false || importState.get().running || selectedAthlete?.id != expectedAthlete ||
+                    (planId != null && plans().none { it.id == planId }) -> WorkoutResult.REJECTED
+                else -> try {
+                    preferredWorkout = preferences.save(expectedAthlete, planId)
+                    WorkoutResult.APPLIED
+                } catch (_: Exception) { WorkoutResult.STORAGE_FAILED }
+            }
+            try { onResult(result) } catch (_: Exception) { Log.w(TAG, "Workout preference callback failed") }
+        }
+    }
+
     fun view(): WorkoutView = latest
 
     fun changeAthlete(expectedId: String, change: LocalAthleteChange, onResult: (Result<LocalAthlete>) -> Unit) {
@@ -109,8 +148,7 @@ internal class NativeWorkoutRuntime(
                     "End the bike session before switching athletes"
                 }
                 database.changeAthlete(expectedId, change).also {
-                    selectedAthlete = it
-                    database.clearPending()
+                    publishAthlete(it, onlyAthlete = false)
                 }
             }
             try { onResult(result) } catch (_: Exception) { Log.w(TAG, "Athlete selection callback failed") }
@@ -479,7 +517,10 @@ internal class NativeWorkoutRuntime(
         if (next.ready && next.session?.status == WorkoutStatus.PAUSED) stagingControl?.pauseAutomatic()
         latest = next
         if (next.ready && selectedAthlete == null) {
-            selectedAthlete = runCatching { database.localAthletes().single { it.active } }.getOrNull()
+            runCatching {
+                val athletes = database.localAthletes()
+                publishAthlete(athletes.single { it.active }, athletes.size == 1)
+            }.onFailure { Log.w(TAG, "Athlete publication unavailable") }
         }
         latestCue = cueTracker.update(latest, SystemClock.elapsedRealtime())
         updateAdvisory()
