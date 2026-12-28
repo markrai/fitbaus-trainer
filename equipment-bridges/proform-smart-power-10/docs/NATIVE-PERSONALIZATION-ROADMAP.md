@@ -259,3 +259,51 @@ and the private archive audit on TITAN. Until then, all native responses
 are explicitly non-prescriptive and imported responses remain historical
 evidence, not promoted fitness state. Existing workout targets are
 unchanged.
+
+
+## NW.7.3 implementation — passive fitness replay and historical comparison
+
+The Kotlin core ports the phone v2 Phase D gates, within-session weighted
+phase medians, first-eligible fixed 2 BPM window selection, minimum
+independent dates and measured/calibrated session counts, guarded
+improvement/decline, quality classification, formal-anchor filtering,
+rounding and FNV-1a evidence digest. Shared synthetic fixtures exercise the
+same TypeScript and Kotlin replay. The core accepts qualified observations;
+it does not turn an unverified controller value into measured power.
+
+Profile now performs a read-only historical comparison on its existing
+background worker. It screens linked phone response v1 records using the
+original policy, then requires known consistent active time, a matching
+frozen ProForm machine selection/profile version and measured-labelled
+source evidence. Raw HR and bike records must reconcile with the response
+coverage, provenance and phase statistics. Missing/malformed evidence,
+mixed/calibrated source without independent validation, and incompatible
+machine context are rejected with counts. Different reported machine
+profile versions are not combined. Raw reconciliation establishes
+consistency with retained observations, not independent physical accuracy
+or proof that two rides used the same physical bike.
+
+The resulting historical reported-workload comparison, if available, shows
+baseline, guarded trend, percentage change, HR interval, intensity,
+date range, evidence count and algorithm/digest. It is explicitly
+descriptive and never promoted to qualified fitness, formal calibration,
+or prescription authority. Native controller-reported watts and older
+unknown-provenance samples are not admitted to the v2 measured/calibrated
+source classes. The screen explicitly reports that exclusion.
+
+Instead of persisting a second projection cache, replay the versioned
+algorithm from the durable, current rows whenever Profile is opened or
+refreshed (including after profile save). Check imported source identity,
+links and row hashes before publishing; if the source set changed, fail
+closed and require refresh. Deletion removes the input, so replay cannot
+retain a now-unsupported trend. There is no schema change or work on
+the recording worker. No promoted formal anchor exists yet on native;
+the core supports an anchor for later NW.8 integration.
+
+Acceptance still requires CI, physical Profile performance, the private
+archive comparison on TITAN, and qualification of machine/workload
+provenance. Do not infer that historical policy candidates are actual
+eligible native training evidence. A lack of enough comparable observations
+is a valid result. The replay foundation is implemented; native longitudinal
+fitness admission remains blocked by that evidence gap and must be
+addressed as part of the formal assessment/workload qualification work.
