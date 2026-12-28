@@ -41,6 +41,7 @@ class AthleteProfileActivity : Activity() {
     private lateinit var editor: LinearLayout
     private lateinit var demographics: TextView
     private lateinit var historical: TextView
+    private lateinit var claimHistory: Button
     private lateinit var workload: TextView
     private lateinit var fitnessDetails: TextView
     private lateinit var sameBikeDetails: TextView
@@ -116,6 +117,12 @@ class AthleteProfileActivity : Activity() {
         val historyCard = card(content, "Historical evidence")
         historical = label("Reading saved workout summaries…", 16f)
         historyCard.addView(historical)
+        claimHistory = Button(this).apply {
+            text = "Claim unassigned workouts"
+            visibility = View.GONE
+            setOnClickListener { confirmHistoryClaim() }
+        }
+        historyCard.addView(claimHistory)
         workload = label("Workload comparison: not analyzed", 16f)
         historyCard.addView(workload)
         val details = Button(this).apply {
@@ -214,6 +221,7 @@ class AthleteProfileActivity : Activity() {
         val enabled = loaded && !busy
         for (view in listOf(age, mass, height, sex, vo2, save, equipment)) view.isEnabled = enabled
         edit.isEnabled = enabled
+        claimHistory.isEnabled = enabled && !evidenceBusy && (historicalOverview?.unassigned ?: 0) > 0
         refresh.isEnabled = enabled && !evidenceBusy
     }
 
@@ -400,9 +408,35 @@ class AthleteProfileActivity : Activity() {
         }
     }
 
+    private fun confirmHistoryClaim() {
+        if (!loaded || busy || evidenceBusy) return
+        val count = historicalOverview?.unassigned ?: return
+        if (count <= 0) return
+        AlertDialog.Builder(this)
+            .setTitle("Claim $count unassigned workouts?")
+            .setMessage("Assign all currently unassigned imported workouts to your profile. Existing assignments, original records and evidence quality are preserved. This does not validate fitness or power measurements.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Claim all") { _, _ ->
+                status.text = "Claiming workouts…"
+                runDatabase({ it.claimUnassignedHistory(count) }) { result ->
+                    historicalOverview = null
+                    historicalComparison = null
+                    historicalInventory = null
+                    claimHistory.visibility = View.GONE
+                    renderFitness()
+                    result.onSuccess { status.text = "$it workouts assigned to your profile" }
+                        .onFailure { status.text = "Unable to claim workouts. Finish any active workout, refresh and confirm again." }
+                    loadEvidence(includeHistory = false)
+                }
+            }.show()
+    }
+
     private fun renderHistoricalOverview(value: HistoricalProfileOverview) {
         historicalOverview = value
-        historical.text = "${value.linkedWorkouts} linked historical workouts" +
+        claimHistory.visibility = if (value.unassigned > 0) View.VISIBLE else View.GONE
+        claimHistory.text = "Claim ${value.unassigned} unassigned workouts"
+        historical.text = "${value.linkedWorkouts} historical workouts assigned to you" +
+            "\n${value.unassigned} unassigned · ${value.claimed} explicitly claimed" +
             "\n${value.evaluations} reported personalization evaluations · ${value.characterized} with characterized workload candidates" +
             "\n${value.shadowEvaluations} reported shadow evaluations · ${value.unsupported} unsupported or mismatched records" +
             "\nHistorical evidence only; no personalized control."
@@ -412,7 +446,9 @@ class AthleteProfileActivity : Activity() {
     private fun renderInventory(value: ProfileEvidenceInventory, comparison: HistoricalWorkloadComparison) {
         inventory.text = buildString {
             append("Bike workouts: ${value.nativeCount} · HR: ${value.nativeWithHr} · Power: ${value.nativeWithPower}")
-            append("\nImported workouts: ${value.importedCount} · Linked: ${value.linkedCount} · Unknown owner: ${value.unknownCount} · Unlinked: ${value.unlinkedCount}")
+            append("\nImported workouts: ${value.importedCount} · Assigned to current athlete: ${value.linkedCount} · Claimed: ${value.claimedCount}")
+            append("\nWithout original athlete identity: ${value.originalUnknownCount} (including claimed records)")
+            append("\nUnassigned with unknown original identity: ${value.unknownCount} · Other unlinked: ${value.unlinkedCount}")
             append("\nWith valid raw HR: ${value.importedWithHr} · Bike: ${value.importedWithBike}")
             append("\nValid raw rows: ${value.rawHrRows} HR · ${value.rawBikeRows} bike")
             fun group(title: String, counts: Map<String, Int>) {
@@ -468,6 +504,7 @@ class AthleteProfileActivity : Activity() {
                 if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
                 overviewResult.onSuccess(::renderHistoricalOverview).onFailure {
                     historicalOverview = null
+                    claimHistory.visibility = View.GONE
                     historical.text = "Historical summary unavailable. Refresh in Diagnostics."
                     fitness.text = "Historical estimate unavailable. Refresh in Diagnostics."
                 }

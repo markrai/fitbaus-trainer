@@ -509,3 +509,38 @@ current-console comparison are reviewed. No eligibility thresholds are
 relaxed, old provenance is not relabelled, and no workout control or
 database schema changes are made. HE.3 should use per-metric historical
 admission only after these results establish the available evidence.
+
+
+## HE.2.1 — Claim unassigned historical workouts
+
+Before HE.3, permit the current athlete to explicitly claim the
+currently unassigned imported workouts in one confirmed operation.
+Schema v9 adds a per-session ownership sidecar and an effective ownership
+view. Existing source-athlete links still resolve ownership; an explicit
+per-workout claim takes precedence over any subsequently added source
+link. The original archive rows, source athlete IDs, quality flags,
+hashes, receipts, telemetry, and existing native sessions are unchanged.
+
+Profile displays current local assignment and unassigned counts.
+The claim action is hidden when there are no unassigned records. A
+transaction checks that the confirmed count still matches, requires no
+active workout, and claims only currently unassigned rows. Repeat
+claims cannot overwrite existing assignments. Newly imported unassigned
+workouts require a separate explicit claim. Deleting a claimed workout
+also deletes its sidecar through a foreign-key cascade.
+
+Historical overview and diagnostic readers use effective local ownership,
+while the original athlete and response identities remain distinct.
+Claimed records without an original athlete ID count as the rider's
+history but do not acquire a fabricated response identity, calibration,
+or same-bike equipment epoch. The original phone-policy replay denominator
+does not change. Individual workout details show local ownership and
+original provenance separately. Claims clear previously displayed deep
+analysis and refresh the lightweight overview.
+
+Proceed with HE.3 per-metric descriptive historical progression next.
+Introduce MP.1 multiple local athlete profiles and MP.2 athlete-specific
+history, fitness and preferences before HE.4 shadow recommendations.
+The existing single active athlete schema is not yet multi-profile;
+MP must preserve these claims and source links when expanding it.
+No automatic target or resistance changes.

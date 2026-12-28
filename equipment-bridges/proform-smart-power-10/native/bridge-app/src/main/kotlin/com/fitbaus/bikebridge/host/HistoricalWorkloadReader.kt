@@ -77,9 +77,8 @@ internal class HistoricalWorkloadReader(private val db: SQLiteDatabase) {
         val archive: String, val hash: String, val flags: Long, val activeMs: Long?, val endedMs: Long?)
     private fun sources(): List<Source> = db.rawQuery(
         "SELECT w.session_id,w.source_athlete_id,w.archive_sha256,w.row_sha256,w.quality_flags,w.active_ms,w.ended_ms," +
-            "EXISTS(SELECT 1 FROM history_athlete_link l JOIN athlete_identity a ON a.athlete_id=l.native_athlete_id " +
-            "WHERE a.slot=1 AND l.source_package=r.source_package AND l.source_athlete_id=w.source_athlete_id) " +
-            "FROM imported_workout w JOIN history_import_receipt r ON r.archive_sha256=w.archive_sha256 ORDER BY w.session_id",
+            "EXISTS(SELECT 1 FROM athlete_identity a WHERE a.slot=1 AND a.athlete_id=o.native_athlete_id) " +
+            "FROM imported_workout w JOIN imported_workout_ownership o ON o.session_id=w.session_id ORDER BY w.session_id",
         null).use { cursor ->
         buildList {
             while (cursor.moveToNext()) {
@@ -102,7 +101,7 @@ internal class HistoricalWorkloadReader(private val db: SQLiteDatabase) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val owner = source.owner
             if (owner == null) {
-                reject("ownership_mismatch")
+                reject(if (source.linked) "assigned_without_original_athlete" else "ownership_mismatch")
                 continue
             }
             val record = UnifiedHistoryRepository(db).importedWorkout(HistoryKey(HistoryOrigin.IMPORTED, source.id))

@@ -52,6 +52,18 @@ class AthleteProfileResponsivenessTest {
     }
 
     @Test
+    fun ownershipClaimRequiresConfirmationAndRefreshesOnlySummary() {
+        val claim = activity.substringAfter("private fun confirmHistoryClaim()").substringBefore("private fun renderHistoricalOverview(")
+        assertTrue(claim.contains("historicalOverview?.unassigned"))
+        assertTrue(claim.indexOf(".setPositiveButton(\"Claim all\")") in 0 until claim.indexOf("it.claimUnassignedHistory(count)"))
+        assertTrue(claim.contains("historicalComparison = null"))
+        assertTrue(claim.contains("historicalInventory = null"))
+        assertTrue(claim.contains("loadEvidence(includeHistory = false)"))
+        assertFalse(claim.contains("loadEvidence(includeHistory = true)"))
+        assertTrue(activity.contains("claimHistory.visibility = if (value.unassigned > 0) View.VISIBLE else View.GONE"))
+    }
+
+    @Test
     fun keyboardIsNotOpenedAutomatically() {
         val manifest = File("src/main/AndroidManifest.xml").readText()
         assertTrue(activity.contains("isFocusableInTouchMode = true"))
