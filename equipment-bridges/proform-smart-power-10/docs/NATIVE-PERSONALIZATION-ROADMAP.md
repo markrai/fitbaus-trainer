@@ -662,3 +662,54 @@ lifecycle review, including device-global learning and settings where
 applicable, and qualify two-rider switching, new workout capture,
 imports, deletion and evidence replay on the console. No workout
 prescription or resistance-control changes in MP.1.
+
+
+## MP.2 — Athlete-scoped preferences and evidence lifecycle
+
+The explicit workout choice is remembered by stable athlete UUID in a
+private preference file. Freestyle is the default for new riders; a
+removed catalog plan is visibly unavailable and the displayed fallback
+is Freestyle. Choosing a workout persists only the selection, never
+starts a session or alters a frozen active plan. The service serializes
+preference writes with session operations and rejects stale owners.
+
+Native chest-strap selection is stored by athlete UUID. On a real rider
+change, reset pending workout evidence, bike readbacks, transient
+guidance and recording-policy state. The service switches BLE ownership
+on the main thread, cancels old scans/retries, disconnects the previous
+GATT connection, invalidates its measurement generation and reconnects
+only the selected rider's remembered strap. Runtime HR reads are
+withheld unless the strap binding matches the selected athlete.
+Pairing remains an explicit operator association, not proof of who is
+wearing the sensor. The legacy console-wide strap selection is adopted
+only on the first binding if exactly one athlete exists; otherwise the
+operator pairs each rider explicitly. Old global preference keys remain
+untouched and are not used after the scoping initialization.
+
+The runtime publishes a fresh selection token when the active athlete
+changes. Profile and History capture the token and discard delayed
+results or close stale screens, including after switching away and back.
+Database reads verify the expected owner before and after the operation.
+History import and deletion confirmations carry the captured token to
+the service worker. Profile saves, claims and equipment resets verify
+the expected owner. No long read transaction blocks routine writes.
+Existing fitness projections remain descriptive and rebuilt for the
+selected athlete; no global physiological state is introduced. The
+legacy Cycling Analytics panel remains device-wide because its historic
+aggregate samples have no athlete identities; label it as all-rider
+equipment usage and do not use it as an individual fitness metric.
+Hardware configuration and machine calibration remain shared.
+
+Qualification on the physical console: preserve the original profile,
+choose distinct workouts for two named athletes, select their straps
+(or explicitly leave one without a strap), switch repeatedly while
+Idle, restart and verify the remembered plan and strap; confirm that
+history and progression counts stay separate. Record and finish a
+short ride as each athlete, inspect its owner and HR source, then check
+that an unfinished ride rejects switching. Check that switching to an
+athlete with no remembered strap does not record the other athlete's
+HR. Verify same-bike equipment reset remains shared. No schema change
+or change to live prescription authority. The API 22 Bluetooth and
+two-rider capture tests require the actual console; CI source and
+pure-policy tests are not a substitute. HE.4 shadow recommendations
+are next after these checks.

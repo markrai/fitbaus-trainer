@@ -23,7 +23,7 @@ class NativeWorkoutPanelTest {
         assertTrue(activity.contains("dashboardContent.setWorkoutContent(workoutPanel)"))
         assertTrue(activity.contains("workoutPanel.bind(service?.workoutRuntime())"))
         assertTrue(activity.contains("workoutPanel.onHostPause()"))
-        assertTrue(service.contains("workouts = NativeWorkoutRuntime(this, readHeartRate = { chestStrap?.reading() }, bikeReady = {"))
+        assertTrue(service.contains("workouts = NativeWorkoutRuntime(this, readHeartRate = { chestStrap?.readingFor(workouts?.athleteScope()) }, bikeReady = {"))
         assertTrue(runtime.contains("ScheduledThreadPoolExecutor(1)"))
         for (name in listOf("Start", "Pause", "Resume", "Finish", "Discard", "Retry save", "History")) {
             assertTrue(panel.contains(name), name)

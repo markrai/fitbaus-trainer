@@ -160,14 +160,14 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private fun chooseWorkout() {
         val target = runtime ?: return
         if (busy || target.historyImportStatus().running || selectionDialog != null || !target.view().ready || target.view().session?.terminal == false) return
+        val owner = selectedAthleteId ?: return
         val plans = target.plans()
         val names = listOf("Freestyle · open-ended") + plans.map { it.name + " · " + it.totalSec / 60 + " min" }
         val dialog = AlertDialog.Builder(activity).setTitle("Choose workout")
             .setItems(names.toTypedArray()) { _, index ->
-                if (runtime === target && hostResumed && target.view().session?.terminal != false) {
-                    selectedPlanId = if (index == 0) null else plans[index - 1].id
-                    outcome = ""
-                    bind(target)
+                if (runtime === target && hostResumed && selectedAthleteId == owner && target.view().session?.terminal != false) {
+                    val planId = if (index == 0) null else plans[index - 1].id
+                    runAction(target) { target.choosePreferredWorkout(owner, planId, it) }
                 }
             }.setNegativeButton(android.R.string.cancel, null).create()
         selectionDialog = dialog
@@ -193,6 +193,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val athlete = runtime?.activeAthlete()
         if (selectedAthleteId != athlete?.id) {
             selectedAthleteId = athlete?.id
+            selectionDialog?.dismiss()
+            selectionDialog = null
             selectedPlanId = null
             outcome = ""
         }
@@ -215,7 +217,9 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         if (status.currentTextColor != statusColor) status.setTextColor(statusColor)
         val now = SystemClock.elapsedRealtime()
         val active = if (ready) session?.activeAt(now) ?: 0L else session?.activeMs ?: 0L
+        selectedPlanId = athlete?.let { runtime?.preferredPlanId(it.id) }
         val selected = runtime?.plans()?.firstOrNull { it.id == selectedPlanId }
+        val unavailablePreference = selectedPlanId != null && selected == null
         if (selected == null) selectedPlanId = null
         val name = if (live) session?.frozenPlan?.plan?.name ?: "Freestyle" else selected?.name ?: "Freestyle"
         setText(heading, if (live) "WORKOUTS · $name" else "WORKOUTS")
@@ -231,7 +235,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             "$prefix${phaseName(p)}  |  $remaining left  |  HR ${p.heartRate.display} BPM"
         } else if (!live && selected != null) {
             "${selected.totalSec / 60} min"
-        } else if (!live && ready && runtime?.plans().isNullOrEmpty()) "Structured workouts unavailable" else ""
+        } else if (!live && unavailablePreference) "Saved workout unavailable · choose a workout or start Freestyle"
+        else if (!live && ready && runtime?.plans().isNullOrEmpty()) "Structured workouts unavailable" else ""
         setText(phase, phaseText)
         phase.visibility = if (phaseText.isEmpty()) View.GONE else View.VISIBLE
         val phaseColor = if (cue) Color.WHITE else Color.rgb(250, 204, 21)
@@ -316,7 +321,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         cooldown.visibility = if (canCool) View.VISIBLE else View.GONE
         cooldown.isEnabled = !busy && canCool
         choose.visibility = if (live) View.GONE else View.VISIBLE
-        choose.isEnabled = ready && !busy && !importing && selectionDialog == null && runtime?.plans()?.isNotEmpty() == true
+        choose.isEnabled = ready && !busy && !importing && selectionDialog == null && athlete != null && runtime?.plans()?.isNotEmpty() == true
         setText(discard, "Discard")
         discard.visibility = if (ready && live) View.VISIBLE else View.GONE
         discard.isEnabled = !busy && ready && live

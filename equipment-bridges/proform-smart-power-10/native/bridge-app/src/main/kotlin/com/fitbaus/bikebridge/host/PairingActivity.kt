@@ -917,7 +917,7 @@ class PairingActivity : Activity() {
         root.addView(hrHeading, hrHeadingLp)
         strapStatus = label("Chest strap unavailable", 14f, Color.WHITE)
         root.addView(strapStatus, marginBottom(dp(8)))
-        root.addView(label("Connect directly to the bike. If selected, the strap is the native HR source; no phone is needed.", 12f, MUTE), marginBottom(dp(8)))
+        root.addView(label("Connect a strap for the selected athlete. Each athlete remembers their own strap; verify the rider is wearing it.", 12f, MUTE), marginBottom(dp(8)))
         val strapActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         strapScan = Button(this).apply {
             text = "Find straps"
@@ -981,12 +981,13 @@ class PairingActivity : Activity() {
 
     private fun chooseChestStrap() {
         val strap = NativeBridgeService.instance?.chestStrap() ?: return
+        val owner = strap.athleteScope() ?: return
         val devices = strap.view().devices
         if (devices.isEmpty()) return
         AlertDialog.Builder(this)
             .setTitle("Choose heart-rate chest strap")
             .setItems(devices.map { it.name + " (" + it.address + ")" }.toTypedArray()) { _, index ->
-                if (uiAlive(SettingsTab.Basic) && NativeBridgeService.instance?.chestStrap() === strap) {
+                if (uiAlive(SettingsTab.Basic) && NativeBridgeService.instance?.chestStrap() === strap && strap.athleteScope() == owner) {
                     strap.select(devices[index].address)
                     refreshChestStrap()
                 }

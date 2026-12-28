@@ -40,6 +40,7 @@ internal class NativeWorkoutRuntime(
     private val bikeReady: () -> Boolean = { false },
     private val controllerWorkout: ControllerWorkoutLifecycle? = null,
     private val stagingControl: StagingWorkoutControl? = null,
+    private val onAthleteSelected: (AthleteScope, Boolean) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private val epoch = UUID.randomUUID().toString()
     private val sequence = AtomicLong()
@@ -53,6 +54,8 @@ internal class NativeWorkoutRuntime(
     )
     private val bike = AtomicReference(BikeReadings(null, null, null))
     private val database = NativeWorkoutDatabase(context)
+    private val preferences = AthleteWorkoutPreferences(context)
+    @Volatile private var preferredWorkout: AthleteWorkoutPreference? = null
     private val importDirectory = context.applicationContext.cacheDir
     private val importState = AtomicReference(HistoryImportStatus())
     private val capacityAvailable = { StatFs(context.filesDir.absolutePath).availableBytes >= ConsoleStorageMonitor.LOW_BYTES }
@@ -61,7 +64,8 @@ internal class NativeWorkoutRuntime(
         clock = { WorkoutClock(SystemClock.elapsedRealtime(), System.currentTimeMillis()) },
         hasCapacity = capacityAvailable,
     )
-    @Volatile private var selectedAthlete: LocalAthlete? = null
+    @Volatile private var selection: AthleteSelection? = null
+    private val selectedAthlete: LocalAthlete? get() = selection?.athlete
     @Volatile private var closed = false
     @Volatile private var latest = WorkoutView(null, false, false)
     private var checkpoint: ScheduledFuture<*>? = null
@@ -91,6 +95,47 @@ internal class NativeWorkoutRuntime(
 
     fun activeAthlete(): LocalAthlete? = selectedAthlete
 
+    fun athleteScope(): AthleteScope? = selection?.scope
+
+    fun preferredPlanId(athleteId: String): String? = preferredWorkout?.takeIf { it.athleteId == athleteId }?.planId
+
+    private fun publishAthlete(athlete: LocalAthlete, onlyAthlete: Boolean) {
+        val previous = selectedAthlete?.id
+        if (previous != athlete.id) {
+            preferredWorkout = runCatching { preferences.read(athlete.id) }.getOrNull()
+            database.clearPending()
+            resetBikeReadings()
+            advisoryEngine.reset()
+            recordingPolicy.clear()
+            lastAdvisoryTrace = null
+        }
+        val scope = selection?.scope?.takeIf { it.athleteId == athlete.id }
+            ?: AthleteScope(athlete.id, UUID.randomUUID().toString())
+        selection = AthleteSelection(athlete, scope)
+        if (previous != athlete.id) runCatching { onAthleteSelected(scope, onlyAthlete) }
+            .onFailure { Log.w(TAG, "Athlete peripheral binding unavailable") }
+    }
+
+    fun choosePreferredWorkout(expectedAthlete: String, planId: String?, onResult: (WorkoutResult) -> Unit) {
+        if (closed) {
+            onResult(WorkoutResult.STORAGE_FAILED)
+            return
+        }
+        worker.execute {
+            val current = coordinator.view()
+            val result = when {
+                closed || !current.ready -> WorkoutResult.STORAGE_FAILED
+                current.session?.terminal == false || importState.get().running || selectedAthlete?.id != expectedAthlete ||
+                    (planId != null && plans().none { it.id == planId }) -> WorkoutResult.REJECTED
+                else -> try {
+                    preferredWorkout = preferences.save(expectedAthlete, planId)
+                    WorkoutResult.APPLIED
+                } catch (_: Exception) { WorkoutResult.STORAGE_FAILED }
+            }
+            try { onResult(result) } catch (_: Exception) { Log.w(TAG, "Workout preference callback failed") }
+        }
+    }
+
     fun view(): WorkoutView = latest
 
     fun changeAthlete(expectedId: String, change: LocalAthleteChange, onResult: (Result<LocalAthlete>) -> Unit) {
@@ -109,8 +154,7 @@ internal class NativeWorkoutRuntime(
                     "End the bike session before switching athletes"
                 }
                 database.changeAthlete(expectedId, change).also {
-                    selectedAthlete = it
-                    database.clearPending()
+                    publishAthlete(it, onlyAthlete = false)
                 }
             }
             try { onResult(result) } catch (_: Exception) { Log.w(TAG, "Athlete selection callback failed") }
@@ -119,10 +163,11 @@ internal class NativeWorkoutRuntime(
 
     fun historyImportStatus(): HistoryImportStatus = importState.get()
 
-    fun importHistory(source: HistoryImportSource, linkConfirmed: Boolean): Boolean {
+    fun importHistory(source: HistoryImportSource, linkConfirmed: Boolean, expectedScope: AthleteScope): Boolean {
         val current = view()
         if (closed || !current.ready || current.storageError || current.session?.terminal == false) return false
-        val expectedAthlete = selectedAthlete?.id ?: return false
+        if (athleteScope() != expectedScope) return false
+        val expectedAthlete = expectedScope.athleteId
         val previous = importState.get()
         if (previous.running || !importState.compareAndSet(previous,
                 HistoryImportStatus(running = true, message = "Verifying archive…"))) return false
@@ -132,7 +177,8 @@ internal class NativeWorkoutRuntime(
                 val durable = coordinator.view()
                 historyRequire(!closed && durable.ready && !durable.storageError && durable.session?.terminal != false,
                     "Finish or discard the current workout before importing")
-                historyRequire(database.athleteId() == expectedAthlete, "Selected athlete changed; confirm import again")
+                historyRequire(athleteScope() == expectedScope && database.athleteId() == expectedAthlete,
+                    "Selected athlete changed; confirm import again")
                 copy = source.privateCopy(importDirectory)
                 val result = database.importHistory(copy, source.expectedSha, linkConfirmed) { processed, total ->
                     importState.set(HistoryImportStatus(true, processed, total,
@@ -280,12 +326,13 @@ internal class NativeWorkoutRuntime(
         latestAdvisory = null
     }
 
-    fun deleteHistory(key: HistoryKey, onResult: (WorkoutResult) -> Unit) {
+    fun deleteHistory(key: HistoryKey, expectedScope: AthleteScope, onResult: (WorkoutResult) -> Unit) {
         worker.execute {
             val current = coordinator.view()
             val result = when {
                 closed || !current.ready -> WorkoutResult.STORAGE_FAILED
                 importState.get().running || current.session?.terminal == false -> WorkoutResult.REJECTED
+                athleteScope() != expectedScope -> WorkoutResult.REJECTED
                 key.origin == HistoryOrigin.NATIVE -> coordinator.deleteCompletedHistory(key.sessionId) {
                     database.deleteHistory(key)
                 }.also { publish() }
@@ -479,7 +526,10 @@ internal class NativeWorkoutRuntime(
         if (next.ready && next.session?.status == WorkoutStatus.PAUSED) stagingControl?.pauseAutomatic()
         latest = next
         if (next.ready && selectedAthlete == null) {
-            selectedAthlete = runCatching { database.localAthletes().single { it.active } }.getOrNull()
+            runCatching {
+                val athletes = database.localAthletes()
+                publishAthlete(athletes.single { it.active }, athletes.size == 1)
+            }.onFailure { Log.w(TAG, "Athlete publication unavailable") }
         }
         latestCue = cueTracker.update(latest, SystemClock.elapsedRealtime())
         updateAdvisory()
