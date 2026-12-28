@@ -40,7 +40,7 @@ internal class NativeWorkoutRuntime(
     private val bikeReady: () -> Boolean = { false },
     private val controllerWorkout: ControllerWorkoutLifecycle? = null,
     private val stagingControl: StagingWorkoutControl? = null,
-    private val onAthleteSelected: (LocalAthlete, Boolean) -> Unit = { _, _ -> },
+    private val onAthleteSelected: (AthleteScope, Boolean) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     private val epoch = UUID.randomUUID().toString()
     private val sequence = AtomicLong()
@@ -112,7 +112,7 @@ internal class NativeWorkoutRuntime(
         val scope = selection?.scope?.takeIf { it.athleteId == athlete.id }
             ?: AthleteScope(athlete.id, UUID.randomUUID().toString())
         selection = AthleteSelection(athlete, scope)
-        if (previous != athlete.id) runCatching { onAthleteSelected(athlete, onlyAthlete) }
+        if (previous != athlete.id) runCatching { onAthleteSelected(scope, onlyAthlete) }
             .onFailure { Log.w(TAG, "Athlete peripheral binding unavailable") }
     }
 
