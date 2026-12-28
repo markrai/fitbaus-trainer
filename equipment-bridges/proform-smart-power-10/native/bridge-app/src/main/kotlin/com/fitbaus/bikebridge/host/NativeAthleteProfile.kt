@@ -134,7 +134,7 @@ internal class ProfileInventoryBuilder {
         if (linked && ownerMatches && endedMs != null) {
             val assessment = summary["vo2_assessment"] as? Map<*, *>
             val value = (assessment?.get("estimate_ml_kg_min") as? Number)?.toDouble()
-            if (assessment?.get("status") == "estimated" && value != null && value in 10.0..100.0 &&
+            if (assessment != null && assessment["status"] == "estimated" && value != null && value in 10.0..100.0 &&
                 (latest == null || endedMs > requireNotNull(latest).endedMs)) {
                 val fit = (assessment["fit_quality"] as? String)?.take(40)
                 latest = ReportedVo2(value, endedMs, fit)
@@ -156,8 +156,8 @@ internal class ProfileInventoryBuilder {
         }
         val reason = when {
             !linked || !ownerMatches -> "Unlinked or mismatched owner"
-            version != 1L -> "Missing or unsupported response"
-            response?.get("athleteId") != originalOwner || response["sessionId"] != sessionId -> "Response ownership mismatch"
+            response == null || version != 1L -> "Missing or unsupported response"
+            response["athleteId"] != originalOwner || response["sessionId"] != sessionId -> "Response ownership mismatch"
             summary["activity"] != "bike" -> "Not cycling"
             summary["cancelled"] == true || (response["completion"] as? Map<*, *>)?.get("cancelled") == true -> "Cancelled"
             flags and (HistoryQuality.INVALID_TIMING or HistoryQuality.UNKNOWN_ACTIVE_TIME or
