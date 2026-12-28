@@ -13,6 +13,7 @@ import com.fitbaus.workout.FrozenWorkoutPlan
 import com.fitbaus.workout.WorkoutClock
 import com.fitbaus.workout.WorkoutHistoryEntry
 import com.fitbaus.workout.WorkoutMetric
+import com.fitbaus.workout.WorkoutEvidenceSource
 import com.fitbaus.workout.WorkoutMetricReading
 import com.fitbaus.workout.WorkoutCoordinator
 import com.fitbaus.workout.WorkoutResult
@@ -227,9 +228,9 @@ internal class NativeWorkoutRuntime(
         val now = SystemClock.elapsedRealtime()
         val id = "$epoch-${sequence.incrementAndGet()}"
         val old = bike.get()
-        bike.compareAndSet(old, BikeReadings(rpm?.let { WorkoutMetricReading(it, id, now) },
-            watts?.let { WorkoutMetricReading(it, id, now) },
-            if (resistancePolled) resistance?.let { WorkoutMetricReading(it, id, now) } else old.resistance,
+        bike.compareAndSet(old, BikeReadings(rpm?.let { WorkoutMetricReading(it, id, now, WorkoutEvidenceSource.CONTROLLER_CADENCE) },
+            watts?.let { WorkoutMetricReading(it, id, now, WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS) },
+            if (resistancePolled) resistance?.let { WorkoutMetricReading(it, id, now, WorkoutEvidenceSource.CONTROLLER_REQUESTED_LEVEL_READBACK) } else old.resistance,
             old.continuity))
     }
 
@@ -431,7 +432,7 @@ internal class NativeWorkoutRuntime(
         observations.resistance?.let { database.observe(session, WorkoutMetric.RESISTANCE, it, now) }
         readHeartRate()?.let {
             database.observe(session, WorkoutMetric.HR,
-                WorkoutMetricReading(it.bpm, it.sourceSampleId, it.receivedElapsedMs), now)
+                WorkoutMetricReading(it.bpm, it.sourceSampleId, it.receivedElapsedMs, WorkoutEvidenceSource.DIRECT_HR), now)
         }
     }
 
