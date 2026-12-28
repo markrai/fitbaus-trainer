@@ -65,7 +65,6 @@ class NativeAthleteProfileTest {
         assertEquals(2, result.responseVersions["v1"])
         assertEquals(2, result.workloadSources["measured_watts"])
         assertEquals(2, result.phaseKinds["work"])
-        assertEquals(1, result.screeningReasons["Requires strict response and provenance qualification"])
-        assertEquals(1, result.screeningReasons["Timing or evidence warning"])
+        assertEquals(2, result.screeningReasons["Invalid response contract"])
     }
 }

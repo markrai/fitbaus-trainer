@@ -217,3 +217,45 @@ promote state. Compare the on-bike inventory against the current database,
 test save/reopen/clear of profile fields, and confirm normal workout
 operation. Keep the original archive and any report with actual athlete
 data outside Git. No extra migration phase is required.
+
+
+## NW.7.2 implementation — native workout response foundation
+
+The native response v1 derives independent metric distributions and coverage
+from durable completed-workout samples and the original frozen plan. It
+retains distinct warm-up subsections, work/recovery intervals, early
+cooldown, completion fraction, pauses and interruption evidence. A
+fractional-second early cooldown leaves the ambiguous second out of
+phase statistics. Freestyle does not invent structured phases.
+
+The producer audit found that NativeUsbSession passes the controller's
+WATTS field and the RESISTANCE (field 2) requested-level readback into
+NativeWorkoutRuntime. Field 2 is not the independent actual-resistance
+field 18 or a measured physical load. Schema v7 adds a nullable
+evidence_source column to workout_sample, recording the actual producer
+class for future observations. Existing records remain unknown. The
+controller-reported power is not relabelled as calibrated or measured
+power; no verified per-machine calibration identity is claimed. No polling,
+actuation or freshness rule changes.
+
+The versioned native response is replayed on demand from committed rows,
+not stored as a second mutable copy. This deliberately avoids analytics on
+the recording worker, migration-time bulk calculations and stale cached
+responses following deletion. History detail shows phase-level averages
+and coverage. The pure derivation is also available for subsequent
+passive fitness projection.
+
+HistoricalResponseReader checks the phone v1 response's identity, version,
+completion, contiguous phase bounds, scalar validity, coverage ratios and
+reported workload provenance without changing the original row. A valid
+contract alone does not prove raw sample equality, machine comparability,
+or Phase D admission. Profile screening now distinguishes invalid response
+contracts from structurally valid ones still awaiting those checks.
+
+Remaining qualification before NW.7.3 can admit real observations:
+compare historical response statistics against retained raw samples,
+verify machine/power provenance, and run cross-language golden fixtures
+and the private archive audit on TITAN. Until then, all native responses
+are explicitly non-prescriptive and imported responses remain historical
+evidence, not promoted fitness state. Existing workout targets are
+unchanged.

@@ -158,13 +158,14 @@ internal class ProfileInventoryBuilder {
             !linked || !ownerMatches -> "Unlinked or mismatched owner"
             response == null || version != 1L -> "Missing or unsupported response"
             response["athleteId"] != originalOwner || response["sessionId"] != sessionId -> "Response ownership mismatch"
+            !HistoricalResponseReader.valid(response, requireNotNull(originalOwner), sessionId) -> "Invalid response contract"
             summary["activity"] != "bike" -> "Not cycling"
             summary["cancelled"] == true || (response["completion"] as? Map<*, *>)?.get("cancelled") == true -> "Cancelled"
             flags and (HistoryQuality.INVALID_TIMING or HistoryQuality.UNKNOWN_ACTIVE_TIME or
                 HistoryQuality.OVERLAPPING_SESSION or HistoryQuality.INCOMPLETE_EVIDENCE or HistoryQuality.ATHLETE_MISMATCH) != 0L -> "Timing or evidence warning"
             hrRows == 0L || bikeRows == 0L -> "Missing valid raw HR or bike observations"
             phases.none { it["kind"] == "work" && it["intensityId"] in setOf("aerobic_base", "threshold") } -> "No supported work phase"
-            else -> "Requires strict response and provenance qualification"
+            else -> "Valid response; raw consistency and machine provenance unverified"
         }
         increment(reasons, reason)
     }
