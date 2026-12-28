@@ -3,8 +3,20 @@
 package com.fitbaus.workout
 
 public data class FrozenWorkoutPlan(public val payload: String) {
-    private val catalog = NativeWorkoutCatalog.parse(payload)
+    private val rows = payload.trimEnd('\n').split('\n')
+    public val adaptiveReceipt: AdaptivePrescriptionReceipt? = rows.last().takeIf { it.startsWith("A\t") }
+        ?.let(AdaptivePrescriptionReceipt::parse)
+    private val catalog = NativeWorkoutCatalog.parse(if (adaptiveReceipt == null) payload else
+        rows.dropLast(1).joinToString("\n", postfix = "\n"))
     public val plan: NativeWorkoutPlan = catalog.plans.single()
+    init {
+        adaptiveReceipt?.let { receipt ->
+            val phase = requireNotNull(AdaptiveWorkoutPrescription.phase(plan))
+            require(phase.intensityId == receipt.evidence.intensity &&
+                phase.heartRate.min == receipt.min && phase.heartRate.max == receipt.max &&
+                phase.heartRate.display == "${receipt.min}–${receipt.max}")
+        }
+    }
     public val sourceSha256: String get() = catalog.sourceSha256
     public val scheduledCooldownMs: Long get() = (plan.warmSec + plan.sustainSec) * 1000L
 
