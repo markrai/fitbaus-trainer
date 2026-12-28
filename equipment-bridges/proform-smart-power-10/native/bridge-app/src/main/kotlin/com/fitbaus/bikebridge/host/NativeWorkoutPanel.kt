@@ -219,6 +219,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val active = if (ready) session?.activeAt(now) ?: 0L else session?.activeMs ?: 0L
         selectedPlanId = athlete?.let { runtime?.preferredPlanId(it.id) }
         val selected = runtime?.plans()?.firstOrNull { it.id == selectedPlanId }
+        val unavailablePreference = selectedPlanId != null && selected == null
         if (selected == null) selectedPlanId = null
         val name = if (live) session?.frozenPlan?.plan?.name ?: "Freestyle" else selected?.name ?: "Freestyle"
         setText(heading, if (live) "WORKOUTS · $name" else "WORKOUTS")
@@ -234,7 +235,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             "$prefix${phaseName(p)}  |  $remaining left  |  HR ${p.heartRate.display} BPM"
         } else if (!live && selected != null) {
             "${selected.totalSec / 60} min"
-        } else if (!live && ready && runtime?.plans().isNullOrEmpty()) "Structured workouts unavailable" else ""
+        } else if (!live && unavailablePreference) "Saved workout unavailable · choose a workout or start Freestyle"
+        else if (!live && ready && runtime?.plans().isNullOrEmpty()) "Structured workouts unavailable" else ""
         setText(phase, phaseText)
         phase.visibility = if (phaseText.isEmpty()) View.GONE else View.VISIBLE
         val phaseColor = if (cue) Color.WHITE else Color.rgb(250, 204, 21)
