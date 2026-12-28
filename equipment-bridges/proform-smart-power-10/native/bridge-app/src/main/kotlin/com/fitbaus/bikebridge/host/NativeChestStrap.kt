@@ -77,14 +77,14 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
         hasSelection = false
         if (!prefs.getBoolean("athlete_scoping_initialized", false)) {
             val editor = prefs.edit().putBoolean("athlete_scoping_initialized", true)
-            if (onlyAthlete) {
-                prefs.getString("address", null)?.let { editor.putString("address:$athleteId", it) }
-                prefs.getString("name", null)?.let { editor.putString("name:$athleteId", it) }
+            if (AthletePreferenceKeys.adoptLegacyStrap(false, onlyAthlete)) {
+                prefs.getString("address", null)?.let { editor.putString(AthletePreferenceKeys.strapAddress(athleteId), it) }
+                prefs.getString("name", null)?.let { editor.putString(AthletePreferenceKeys.strapName(athleteId), it) }
             }
             editor.apply()
         }
-        address = prefs.getString("address:$athleteId", null)
-        name = prefs.getString("name:$athleteId", null)
+        address = prefs.getString(AthletePreferenceKeys.strapAddress(athleteId), null)
+        name = prefs.getString(AthletePreferenceKeys.strapName(athleteId), null)
         hasSelection = address != null
         status = "No native strap selected for this athlete"
         boundAthlete = athleteId
@@ -175,7 +175,7 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
         address = device.address
         name = device.name
         hasSelection = true
-        prefs.edit().putString("address:$owner", address).putString("name:$owner", name).apply()
+        prefs.edit().putString(AthletePreferenceKeys.strapAddress(owner), address).putString(AthletePreferenceKeys.strapName(owner), name).apply()
         reconnect()
     }
 
@@ -195,7 +195,7 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
         address = null
         name = null
         hasSelection = false
-        prefs.edit().remove("address:$owner").remove("name:$owner").apply()
+        prefs.edit().remove(AthletePreferenceKeys.strapAddress(owner)).remove(AthletePreferenceKeys.strapName(owner)).apply()
         status = "No native strap selected"
     }
 
