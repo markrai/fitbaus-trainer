@@ -17,9 +17,16 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 class AthleteProfileActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
+    private val evidenceWorker = Executors.newSingleThreadExecutor()
+    private var evidenceTask: Future<*>? = null
+    private var evidenceGeneration = 0L
+    private var evidenceBusy = false
+    private var historicalInventory: ProfileEvidenceInventory? = null
+    private var historicalComparison: HistoricalWorkloadComparison? = null
     private lateinit var age: EditText
     private lateinit var mass: EditText
     private lateinit var height: EditText
@@ -40,6 +47,7 @@ class AthleteProfileActivity : Activity() {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            isFocusableInTouchMode = true
             setPadding(dp(16), dp(8), dp(16), dp(8))
             setBackgroundColor(Color.rgb(16, 16, 16))
         }
@@ -79,11 +87,12 @@ class AthleteProfileActivity : Activity() {
         equipment = Button(this).apply { text = "Confirm bike configuration"; setOnClickListener { confirmEquipment() } }
         content.addView(equipment)
         content.addView(label("Historical evidence", 20f))
-        refresh = Button(this).apply { text = "Refresh evidence"; setOnClickListener { loadInventory() } }
+        refresh = Button(this).apply { text = "Analyze historical evidence"; setOnClickListener { loadEvidence(includeHistory = true) } }
         content.addView(refresh)
-        inventory = label("", 14f)
+        inventory = label("Historical analysis is optional and may take time. Tap Analyze historical evidence to run it.", 14f)
         content.addView(inventory)
         setContentView(root)
+        root.requestFocus()
         controls()
         loadProfile()
     }
@@ -104,7 +113,8 @@ class AthleteProfileActivity : Activity() {
 
     private fun controls() {
         val enabled = loaded && !busy
-        for (view in listOf(age, mass, height, sex, vo2, save, refresh, equipment)) view.isEnabled = enabled
+        for (view in listOf(age, mass, height, sex, vo2, save, equipment)) view.isEnabled = enabled
+        refresh.isEnabled = enabled && !evidenceBusy
     }
 
     private fun <T> runDatabase(task: (NativeWorkoutDatabase) -> T, done: (Result<T>) -> Unit) {
@@ -138,7 +148,8 @@ class AthleteProfileActivity : Activity() {
                 loaded = true
                 controls()
                 status.text = ""
-                loadInventory()
+                renderFitness()
+                loadEvidence(includeHistory = false)
             }.onFailure { status.text = "Unable to load profile. Reopen Profile to retry." }
         }
     }
@@ -157,7 +168,7 @@ class AthleteProfileActivity : Activity() {
             result.onSuccess {
                 profile = it
                 status.text = "Profile saved"
-                loadInventory()
+                renderFitness()
             }.onFailure { status.text = "Unable to save profile. Your previous saved values are unchanged." }
         }
     }
@@ -171,7 +182,7 @@ class AthleteProfileActivity : Activity() {
             .setPositiveButton("Confirm") { _, _ ->
                 sameBike.text = "Starting new equipment period…"
                 runDatabase({ it.confirmSameBikeConfiguration() }) { result ->
-                    result.onSuccess { loadInventory() }.onFailure {
+                    result.onSuccess { loadEvidence(includeHistory = false) }.onFailure {
                         sameBike.text = "Unable to change equipment period. Finish any active workout and refresh evidence."
                     }
                 }
@@ -206,74 +217,123 @@ class AthleteProfileActivity : Activity() {
         }
     }
 
-    private fun loadInventory() {
-        if (busy) return
-        inventory.text = "Reading workout evidence…"
-        fitness.text = "Rebuilding fitness evidence…"
-        sameBike.text = "Rebuilding same-bike comparison…"
-        runDatabase({ Triple(it.profileEvidenceInventory(), it.historicalWorkloadComparison(), it.sameBikeComparison()) }) { result ->
-            result.onSuccess { (value, comparison, sameBikeComparison) ->
-                showSameBike(sameBikeComparison)
-                val reported = value.latestReportedVo2
-                val saved = profile
-                fitness.text = buildString {
-                    append("No qualified native assessment or verified fitness progression yet.")
-                    append("\n\nFormal VO₂ assessment readiness")
-                    append(if (saved?.demographics?.ageYears != null && saved.demographics.bodyMassLbs != null)
-                        "\nAge and weight: saved" else "\nAge and weight: enter both in Profile")
-                    append("\nLive assessment: not enabled. Native workload provenance and assessment control require physical qualification.")
-                    append("\nHistorical assessment replay is available in History; it does not establish new calibration.")
-                    append("\n\nHistorical workload comparison")
-                    val trend = comparison.trend
-                    if (trend == null) {
-                        append("\nInsufficient comparable historical evidence.")
-                    } else {
-                        append("\n${HistoryPresentation.label(trend.intensity)} · ${trend.hrMin}–<${trend.hrMin + 2} BPM")
-                        append("\nBaseline: ${HistoryPresentation.number(trend.baselineWatts)} W · Guarded trend: ${HistoryPresentation.number(trend.guardedWatts)} W")
-                        append("\nChange: ${HistoryPresentation.number(trend.changePercent)}% · ${trend.sampleCount} sessions across ${trend.distinctDates} dates")
-                        append("\n${trend.firstAt.take(10)} to ${trend.lastAt.take(10)} · ${comparison.machine}")
-                        append("\nAlgorithm: ${trend.algorithm} · Reported-data quality: ${trend.quality} · Evidence digest: ${trend.digest}")
-                        append("\nReported controller workload only. Same physical machine and power accuracy are not verified.")
-                    }
-                    append("\nPhone-policy candidates: ${comparison.policyCandidates} · Raw-reconciled: ${comparison.reconciledCandidates}")
-                    append("\nNative workouts excluded pending workload provenance qualification: ${comparison.nativeCount}")
-                    append("\nDescriptive only; no automatic workout changes.")
-                    if (saved != null) saved.demographics.userVo2?.let {
-                        append("\nUser-entered VO₂: ${HistoryPresentation.number(it)} mL/kg/min · Unverified · ${HistoryPresentation.date(saved.vo2ObservedMs)}")
-                    }
-                    if (reported != null) {
-                        append("\nHistorical reported VO₂: ${HistoryPresentation.number(reported.value)} mL/kg/min")
-                        append("\nReported fit: ${HistoryPresentation.label(reported.fitQuality)} · ${HistoryPresentation.date(reported.endedMs)}")
-                        append("\nHistorical report only; not promoted to calibration.")
-                    }
+    private fun renderFitness() {
+        val saved = profile
+        val comparison = historicalComparison
+        val reported = historicalInventory?.latestReportedVo2
+        fitness.text = buildString {
+            append("No qualified native assessment or verified fitness progression yet.")
+            append("\n\nFormal VO₂ assessment readiness")
+            append(if (saved?.demographics?.ageYears != null && saved.demographics.bodyMassLbs != null)
+                "\nAge and weight: saved" else "\nAge and weight: enter both in Profile")
+            append("\nLive assessment: not enabled. Native workload provenance and assessment control require physical qualification.")
+            append("\nHistorical assessment replay is available in History; it does not establish new calibration.")
+            append("\n\nHistorical workload comparison")
+            if (comparison == null) {
+                append("\nHistorical analysis has not been loaded. Use Analyze historical evidence below.")
+            } else {
+            val trend = comparison.trend
+            if (trend == null) {
+                append("\nInsufficient comparable historical evidence.")
+            } else {
+                append("\n${HistoryPresentation.label(trend.intensity)} · ${trend.hrMin}–<${trend.hrMin + 2} BPM")
+                append("\nBaseline: ${HistoryPresentation.number(trend.baselineWatts)} W · Guarded trend: ${HistoryPresentation.number(trend.guardedWatts)} W")
+                append("\nChange: ${HistoryPresentation.number(trend.changePercent)}% · ${trend.sampleCount} sessions across ${trend.distinctDates} dates")
+                append("\n${trend.firstAt.take(10)} to ${trend.lastAt.take(10)} · ${comparison.machine}")
+                append("\nAlgorithm: ${trend.algorithm} · Reported-data quality: ${trend.quality} · Evidence digest: ${trend.digest}")
+                append("\nReported controller workload only. Same physical machine and power accuracy are not verified.")
+            }
+            append("\nPhone-policy candidates: ${comparison.policyCandidates} · Raw-reconciled: ${comparison.reconciledCandidates}")
+            append("\nNative workouts excluded pending workload provenance qualification: ${comparison.nativeCount}")
+            append("\nDescriptive only; no automatic workout changes.")
+            }
+            if (saved != null) saved.demographics.userVo2?.let {
+                append("\nUser-entered VO₂: ${HistoryPresentation.number(it)} mL/kg/min · Unverified · ${HistoryPresentation.date(saved.vo2ObservedMs)}")
+            }
+            if (reported != null) {
+                append("\nHistorical reported VO₂: ${HistoryPresentation.number(reported.value)} mL/kg/min")
+                append("\nReported fit: ${HistoryPresentation.label(reported.fitQuality)} · ${HistoryPresentation.date(reported.endedMs)}")
+                append("\nHistorical report only; not promoted to calibration.")
+            }
+        }
+    }
+
+    private fun renderInventory(value: ProfileEvidenceInventory, comparison: HistoricalWorkloadComparison) {
+        inventory.text = buildString {
+            append("Bike workouts: ${value.nativeCount} · HR: ${value.nativeWithHr} · Power: ${value.nativeWithPower}")
+            append("\nImported workouts: ${value.importedCount} · Linked: ${value.linkedCount} · Unknown owner: ${value.unknownCount} · Unlinked: ${value.unlinkedCount}")
+            append("\nWith valid raw HR: ${value.importedWithHr} · Bike: ${value.importedWithBike}")
+            append("\nValid raw rows: ${value.rawHrRows} HR · ${value.rawBikeRows} bike")
+            fun group(title: String, counts: Map<String, Int>) {
+                append("\n\n$title")
+                if (counts.isEmpty()) append("\nNone") else counts.forEach { (key, count) ->
+                    append("\n${HistoryPresentation.label(key)}: $count")
                 }
-                inventory.text = buildString {
-                    append("Bike workouts: ${value.nativeCount} · HR: ${value.nativeWithHr} · Power: ${value.nativeWithPower}")
-                    append("\nImported workouts: ${value.importedCount} · Linked: ${value.linkedCount} · Unknown owner: ${value.unknownCount} · Unlinked: ${value.unlinkedCount}")
-                    append("\nWith valid raw HR: ${value.importedWithHr} · Bike: ${value.importedWithBike}")
-                    append("\nValid raw rows: ${value.rawHrRows} HR · ${value.rawBikeRows} bike")
-                    fun group(title: String, counts: Map<String, Int>) {
-                        append("\n\n$title")
-                        if (counts.isEmpty()) append("\nNone") else counts.forEach { (key, count) ->
-                            append("\n${HistoryPresentation.label(key)}: $count")
-                        }
-                    }
-                    group("Reported response versions (not strict validation)", value.responseVersions)
-                    group("Reported phase kinds", value.phaseKinds)
-                    group("Reported workload provenance", value.workloadSources)
-                    group("Preliminary evidence screening", value.screeningReasons)
-                    group("Historical comparison exclusion reasons", comparison.rejected)
-                    append("\n\nInventory only. No workout is approved for personalization by this screen.")
+            }
+            group("Reported response versions (not strict validation)", value.responseVersions)
+            group("Reported phase kinds", value.phaseKinds)
+            group("Reported workload provenance", value.workloadSources)
+            group("Preliminary evidence screening", value.screeningReasons)
+            group("Historical comparison exclusion reasons", comparison.rejected)
+            append("\n\nInventory only. No workout is approved for personalization by this screen.")
+        }
+    }
+
+    private fun loadEvidence(includeHistory: Boolean) {
+        evidenceTask?.cancel(true)
+        val generation = ++evidenceGeneration
+        evidenceBusy = true
+        controls()
+        sameBike.text = "Updating same-bike comparison…"
+        if (includeHistory) {
+            historicalInventory = null
+            historicalComparison = null
+            renderFitness()
+            inventory.text = "Reading historical workout evidence… You can edit, save or leave Profile."
+        } else if (historicalComparison == null) {
+            inventory.text = "Historical analysis is optional. Tap Analyze historical evidence to run it."
+        }
+        evidenceTask = evidenceWorker.submit {
+            val sameBikeResult = runCatching {
+                val db = NativeWorkoutDatabase(applicationContext)
+                try { db.sameBikeComparison() } finally { db.close() }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
+                sameBikeResult.onSuccess(::showSameBike).onFailure {
+                    sameBike.text = "Same-bike comparison unavailable. Analyze historical evidence to retry."
                 }
-            }.onFailure {
-                sameBike.text = "Same-bike comparison unavailable. Refresh to rebuild."
-                fitness.text = "Fitness evidence unavailable. Refresh to rebuild."
-                inventory.text = "Unable to read evidence. Tap Refresh evidence to retry."
+                if (!includeHistory) {
+                    evidenceBusy = false
+                    controls()
+                }
+            }
+            if (!includeHistory || Thread.currentThread().isInterrupted) return@submit
+            val historyResult = runCatching {
+                val db = NativeWorkoutDatabase(applicationContext)
+                try { db.profileEvidenceInventory() to db.historicalWorkloadComparison() } finally { db.close() }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
+                evidenceBusy = false
+                controls()
+                historyResult.onSuccess { (value, comparison) ->
+                    historicalInventory = value
+                    historicalComparison = comparison
+                    renderFitness()
+                    renderInventory(value, comparison)
+                    refresh.text = "Refresh evidence"
+                }.onFailure {
+                    inventory.text = "Unable to read historical evidence. Tap Analyze historical evidence to retry."
+                }
             }
         }
     }
 
     override fun onDestroy() {
+        evidenceGeneration++
+        evidenceTask?.cancel(true)
+        evidenceWorker.shutdownNow()
         worker.shutdownNow()
         super.onDestroy()
     }
