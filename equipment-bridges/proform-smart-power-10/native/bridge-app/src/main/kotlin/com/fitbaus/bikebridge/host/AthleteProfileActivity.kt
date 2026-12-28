@@ -164,6 +164,11 @@ class AthleteProfileActivity : Activity() {
                 val saved = profile
                 fitness.text = buildString {
                     append("No qualified native assessment or verified fitness progression yet.")
+                    append("\n\nFormal VO₂ assessment readiness")
+                    append(if (saved?.demographics?.ageYears != null && saved.demographics.bodyMassLbs != null)
+                        "\nAge and weight: saved" else "\nAge and weight: enter both in Profile")
+                    append("\nLive assessment: not enabled. Native workload provenance and assessment control require physical qualification.")
+                    append("\nHistorical assessment replay is available in History; it does not establish new calibration.")
                     append("\n\nHistorical workload comparison")
                     val trend = comparison.trend
                     if (trend == null) {
