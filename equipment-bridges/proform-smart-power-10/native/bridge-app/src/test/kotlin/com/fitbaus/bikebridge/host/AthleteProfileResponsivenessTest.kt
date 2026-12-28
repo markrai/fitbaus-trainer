@@ -38,6 +38,20 @@ class AthleteProfileResponsivenessTest {
     }
 
     @Test
+    fun dashboardKeepsEditorAndDiagnosticsCollapsedAndLoadsSummaryBeforeDeepAnalysis() {
+        assertTrue(activity.contains("card(fitnessRow, \"Fitness\", horizontal = true)"))
+        assertTrue(activity.contains("card(fitnessRow, \"Same-bike progression\", horizontal = true)"))
+        assertTrue(activity.contains("editor = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }"))
+        assertTrue(activity.contains("diagnostics = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }"))
+        assertTrue(activity.contains("Qualifying rides this equipment period:"))
+        val evidence = activity.substringAfter("private fun loadEvidence(").substringBefore("override fun onDestroy()")
+        assertTrue(evidence.indexOf("db.historicalProfileOverview()") in 0 until
+            evidence.indexOf("if (!includeHistory || Thread.currentThread().isInterrupted)"))
+        assertTrue(evidence.indexOf("db.profileEvidenceInventory()") >
+            evidence.indexOf("if (!includeHistory || Thread.currentThread().isInterrupted)"))
+    }
+
+    @Test
     fun keyboardIsNotOpenedAutomatically() {
         val manifest = File("src/main/AndroidManifest.xml").readText()
         assertTrue(activity.contains("isFocusableInTouchMode = true"))
