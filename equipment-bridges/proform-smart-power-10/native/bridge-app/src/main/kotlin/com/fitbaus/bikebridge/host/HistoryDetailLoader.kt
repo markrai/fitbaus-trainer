@@ -102,7 +102,7 @@ internal class HistoryDetailLoader(private val database: NativeWorkoutDatabase) 
             entry.startedMs >= 0 && entry.endedMs >= entry.startedMs) entry.endedMs - entry.startedMs else null
         val bound = listOfNotNull(entry.activeMs, wall).minOrNull()
         val seconds = bound?.let { it / 1000 + if (it % 1000 == 0L) 0 else 1 } ?: 0
-        val recoverySeconds = bound?.let { it / 1000 } ?: 0L
+        val recoverySeconds = if (entry.activeMs == null) 0L else bound?.let { it / 1000 } ?: 0L
         val traceInterval = ((summary["hr_trace"] as? Map<*, *>)?.get("sampling_interval_seconds") as? Number)
             ?.toLong()?.takeIf { it in 1L..60L } ?: 60L
         val recovery = RecoveryCollector(recoverySeconds,
