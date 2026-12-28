@@ -129,6 +129,8 @@ internal class NativeWorkoutRuntime(
 
     fun adaptiveEvidenceReady(): Boolean = athleteScope()?.let(recommendationLoader::adaptive) != null
 
+    fun adaptiveEvidenceFailed(): Boolean = athleteScope()?.let(recommendationLoader::adaptive)?.failed == true
+
     fun recommendation(): RecommendationPublication? = athleteScope()?.let(recommendationLoader::current)
 
     fun invalidateRecommendation() = recommendationLoader.invalidate()
