@@ -82,17 +82,18 @@ internal class RecoveryCollector(
     }
 
     private fun medians(start: Long, end: Long): Pair<Double, Double>? {
-        val pairs = (start until end).mapNotNull { second ->
-            val w = watts[second] ?: return@mapNotNull null
-            val r = resistance[second] ?: return@mapNotNull null
-            w to r
-        }
-        if (end - start < 10 || pairs.size < (end - start) * 2 / 3) return null
+        val length = end - start
+        if (length < 10) return null
+        val power = watts.entries.filter { it.key in start until end }
+        val load = resistance.entries.filter { it.key in start until end }
+        if (power.size < length * 2 / 3 || load.size < maxOf(2L, (length + 7) / 8)) return null
+        if (load.first().key - start > 8 || end - 1 - load.last().key > 8 ||
+            load.zipWithNext().any { (a, b) -> b.key - a.key > 10 }) return null
         fun median(values: List<Double>): Double {
             val sorted = values.sorted()
             return (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2
         }
-        return median(pairs.map { it.first }) to median(pairs.map { it.second })
+        return median(power.map { it.value }) to median(load.map { it.value })
     }
 
     private fun infer(): RecoveryBoundary? {
@@ -143,9 +144,10 @@ internal class RecoveryCollector(
             .minWithOrNull(compareBy<Map.Entry<Long, Double>> { abs(it.key - target) }.thenBy { it.key })
             ?.let { RecoveryObservation(it.key - start.second, it.value) }
         val baseline = nearest(start.second)
+        val used = hashSetOf<Long>()
         val readings = if (baseline == null) emptyList() else listOf(60L, 120L).mapNotNull { elapsed ->
             if (start.second + elapsed > durationSec) return@mapNotNull null
-            nearest(start.second + elapsed)?.takeIf { it.second > baseline.second }?.let {
+            nearest(start.second + elapsed)?.takeIf { it.second > baseline.second && used.add(it.second) }?.let {
                 RecoveryReading(elapsed, it, baseline.bpm - it.bpm)
             }
         }
