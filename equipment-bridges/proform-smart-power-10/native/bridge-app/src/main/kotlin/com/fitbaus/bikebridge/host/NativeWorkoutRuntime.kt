@@ -320,9 +320,12 @@ internal class NativeWorkoutRuntime(
 
     fun plans(): List<NativeWorkoutPlan> = catalog?.plans.orEmpty()
 
-    fun start(onResult: (WorkoutResult) -> Unit = {}) = submit(onResult) { startControllerWorkout(null) }
+    fun start(expectedAthlete: String, onResult: (WorkoutResult) -> Unit) = submit(onResult) {
+        if (selectedAthlete?.id != expectedAthlete) WorkoutResult.REJECTED else startControllerWorkout(null)
+    }
 
-    fun startStructured(id: String, onResult: (WorkoutResult) -> Unit) = submit(onResult) {
+    fun startStructured(id: String, expectedAthlete: String, onResult: (WorkoutResult) -> Unit) = submit(onResult) {
+        if (selectedAthlete?.id != expectedAthlete) return@submit WorkoutResult.REJECTED
         val plan: FrozenWorkoutPlan = catalog?.let { available ->
             if (available.plans.none { it.id == id }) null else available.freeze(id)
         } ?: return@submit WorkoutResult.REJECTED
