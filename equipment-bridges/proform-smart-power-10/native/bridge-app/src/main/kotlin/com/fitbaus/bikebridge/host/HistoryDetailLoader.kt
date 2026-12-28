@@ -37,6 +37,10 @@ internal class HistoryDetailLoader(private val database: NativeWorkoutDatabase) 
                 FinishReason.USER_FINISHED -> "Finished by rider"
                 FinishReason.INTERRUPTED_FINISHED -> "Finished after interruption"
             })
+            native.summary.frozenPlan?.adaptiveReceipt?.let { receipt ->
+                lines.add("Adaptive prescription (${receipt.algorithm}): ${receipt.explanation}")
+                lines.add("Evidence ended: ${HistoryPresentation.date(receipt.evidence.endedMs)}")
+            }
             lines.add("Observed work: " + (native.observedWorkKj?.let { HistoryPresentation.number(it) + " kJ" } ?: "Unknown"))
             database.nativeWorkoutResponse(native.summary)?.let { response ->
                 lines.add("Workout response v${response.schemaVersion}: ${HistoryPresentation.number(response.completionFraction * 100)}% of planned active time")
