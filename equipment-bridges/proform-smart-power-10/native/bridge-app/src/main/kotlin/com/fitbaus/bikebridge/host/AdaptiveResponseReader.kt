@@ -5,6 +5,8 @@ package com.fitbaus.bikebridge.host
 import android.database.sqlite.SQLiteDatabase
 import com.fitbaus.workout.AdaptiveEvidenceOrigin
 import com.fitbaus.workout.AdaptiveResponseEvidence
+import com.fitbaus.workout.AdaptiveResponseKind
+import com.fitbaus.workout.NativePhaseResponse
 import com.fitbaus.workout.AdaptiveTrainingAttempt
 import com.fitbaus.workout.NativePhaseKind
 import com.fitbaus.workout.ResponseScalar
@@ -28,11 +30,46 @@ internal object AdaptiveResponsePolicy {
         return runCatching { AdaptiveResponseEvidence(session, ended, intensity, origin, hr.median,
             resistance.median.toInt(), watts.median) }.getOrNull()
     }
+    data class ToleranceResult(val evidence: AdaptiveResponseEvidence?, val reason: String)
+
+    fun tolerance(session: String, ended: Long, phase: NativePhaseResponse, targetMax: Int): ToleranceResult {
+        fun reject(reason: String) = ToleranceResult(null, reason)
+        if (phase.completedDurationSec < 180) return reject("Less than 3 min of sustained work")
+        if (phase.phase.kind != NativePhaseKind.WORK || phase.phase.phaseId != "sustain" ||
+            phase.phase.intensityId !in setOf("aerobic_base", "threshold")) return reject("Unsupported work phase")
+        val sources = phase.sources
+        val metrics = phase.metrics
+        fun scalar(metric: WorkoutMetric, source: WorkoutEvidenceSource, minimum: Double): ResponseScalar? =
+            metrics[metric]?.takeIf {
+                sources[metric] == setOf(source) && it.coverageRatio >= minimum &&
+                    it.sampleCount >= phase.completedDurationSec * minimum &&
+                    it.mean.isFinite() && it.min.isFinite() && it.max.isFinite() && it.mean in it.min..it.max
+            }
+        val hr = scalar(WorkoutMetric.HR, WorkoutEvidenceSource.DIRECT_HR, 0.8)
+            ?: return reject("Insufficient direct HR coverage (80% required)")
+        val rpm = scalar(WorkoutMetric.RPM, WorkoutEvidenceSource.CONTROLLER_CADENCE, 0.8)
+            ?: return reject("Insufficient cadence coverage (80% required)")
+        val watts = scalar(WorkoutMetric.WATTS, WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS, 0.8)
+            ?: return reject("Insufficient reported power coverage (80% required)")
+        if (hr.mean !in 80.0..200.0 || rpm.mean !in 45.0..100.0 || watts.mean !in 30.0..600.0)
+            return reject("Work-phase averages outside supported ranges")
+        if (hr.mean < targetMax + 3) return reject("No settled window and no elevated average HR supporting a reduction")
+        val actual = scalar(WorkoutMetric.ACTUAL_RESISTANCE, WorkoutEvidenceSource.CONTROLLER_ACTUAL_LEVEL_READBACK, 0.5)
+        val requested = scalar(WorkoutMetric.RESISTANCE, WorkoutEvidenceSource.CONTROLLER_REQUESTED_LEVEL_READBACK, 0.5)
+        val level = actual ?: requested ?: return reject("Insufficient controller level readback (50% required)")
+        if (level.min < 1 || level.max > 15 || level.mean !in 1.0..15.0)
+            return reject("Controller level outside supported R1–R15 range")
+        val kind = if (actual != null) AdaptiveResponseKind.ACTUAL_LEVEL_PHASE else AdaptiveResponseKind.REQUESTED_LEVEL_PHASE
+        val observation = runCatching { AdaptiveResponseEvidence(session, ended, phase.phase.intensityId,
+            AdaptiveEvidenceOrigin.NATIVE, hr.mean, level.mean.toInt(), watts.mean, kind) }.getOrNull()
+        return ToleranceResult(observation, if (observation != null) "Elevated HR in recorded work phase" else "Invalid response identity")
+    }
 }
 
 internal data class AdaptiveResponseSet(
     val responses: List<AdaptiveResponseEvidence>,
     val attempts: List<AdaptiveTrainingAttempt>,
+    val rejectionByPlan: Map<String, String> = emptyMap(),
 )
 
 internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabase, private val db: SQLiteDatabase) {
@@ -41,6 +78,7 @@ internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabas
         val args = arrayOf(owner, since.toString(), now.toString())
         val evidence = mutableListOf<AdaptiveResponseEvidence>()
         val attempts = mutableListOf<AdaptiveTrainingAttempt>()
+        val rejectionByPlan = linkedMapOf<String, String>()
         val nativeKeys = db.rawQuery("SELECT s.session_id FROM workout_summary s JOIN workout_session w ON w.id=s.session_id " +
             "WHERE s.athlete_id=? AND s.ended_ms>=? AND s.ended_ms<=? AND w.status='COMPLETED' " +
             "AND w.frozen_plan IS NOT NULL AND w.same_bike_epoch=(SELECT epoch_id FROM same_bike_epoch WHERE slot=1) " +
@@ -59,6 +97,13 @@ internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabas
                 summary.activeMs in 180000L..10800000L && summary.startedWallMs >= 0 &&
                 abs(summary.endedWallMs - summary.startedWallMs - summary.activeMs) <= 5000
             var observed: AdaptiveResponseEvidence? = null
+            var reason = when {
+                summary.unknownGap -> "Recording has an unknown gap"
+                summary.pausedMs != 0L -> "Ride includes recorded pauses"
+                !timingValid -> "Active and wall-clock timing not reconciled"
+                completed < 180 -> "Less than 3 min of sustained work"
+                else -> "No usable sustained-phase response"
+            }
             val response = if (timingValid) database.nativeWorkoutResponse(summary) else null
             for (phase in response?.phases.orEmpty()) {
                 if (phase.phase.kind != NativePhaseKind.WORK || phase.phase.phaseId != "sustain") continue
@@ -77,15 +122,21 @@ internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabas
                 ) AdaptiveResponsePolicy.observation(key, summary.endedWallMs, phase.phase.intensityId,
                     AdaptiveEvidenceOrigin.NATIVE, phase.completedDurationSec, phase.metrics[WorkoutMetric.HR],
                     phase.metrics[WorkoutMetric.RPM], phase.metrics[WorkoutMetric.WATTS], actual) else null
-                val observation = phaseObservation ?: SameBikeReader(db).windows(key, summary.activeMs)
+                val tolerance = AdaptiveResponsePolicy.tolerance(key, summary.endedWallMs, phase, target.heartRate.max)
+                reason = tolerance.reason
+                val lowerLoad = tolerance.evidence?.takeIf { it.resistance < 7 }
+                val observation = lowerLoad ?: phaseObservation ?: SameBikeReader(db).windows(key, summary.activeMs)
                     .lastOrNull { it.startSecond >= phase.activeStartSec + 10 &&
                         it.startSecond + 120 <= phase.activeStartSec + phase.completedDurationSec &&
                         it.reportedWatts in 30..600 }?.let {
                         AdaptiveResponseEvidence(key, summary.endedWallMs, phase.phase.intensityId,
                             AdaptiveEvidenceOrigin.NATIVE, it.steadyHr, it.resistance, it.reportedWatts.toDouble())
-                    }
+                    } ?: tolerance.evidence
                 observed = observation
                 observation?.let(evidence::add)
+            }
+            if (attempts.none { it.planId == plan.id }) {
+                rejectionByPlan[plan.id] = if (observed != null) "Latest response admitted; no applicable adjustment" else reason
             }
             attempts.add(AdaptiveTrainingAttempt(plan.id, key, summary.endedWallMs, plan.sustainSec, completed,
                 target.heartRate.min, target.heartRate.max, frozen.adaptiveReceipt?.initialResistance ?: 8, observed))
@@ -130,6 +181,6 @@ internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabas
                 }
             }
         }
-        return AdaptiveResponseSet(evidence, attempts)
+        return AdaptiveResponseSet(evidence, attempts, rejectionByPlan)
     }
 }
