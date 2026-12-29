@@ -46,7 +46,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val profile = iconButton(R.drawable.workout_user_round, "Athlete profile")
     private val choose = iconButton(R.drawable.workout_person_cycling, "Choose workout")
     private val useRecommendation = iconButton(R.drawable.workout_wand_sparkles, "Review recommended workout")
-    private val cooldown = Button(activity)
+    private val cooldown = iconButton(R.drawable.workout_trending_down, "Cool down")
     private val phase = label("", 16f, Color.rgb(250, 204, 21))
     private val nextPhase = label("", 13f, Color.LTGRAY)
     private val advisoryLine = label("", 13f, Color.rgb(180, 210, 255))
@@ -106,7 +106,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             runAction(target) { target.endBikeSession(it) }
         }
         choose.setOnClickListener { chooseWorkout() }
-        cooldown.text = "Cool down"
         cooldown.setOnClickListener {
             val target = runtime ?: return@setOnClickListener
             val session = target.view().session ?: return@setOnClickListener

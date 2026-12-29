@@ -117,7 +117,7 @@ class NativeWorkoutPanelTest {
     @Test
     fun activeWorkoutIconsPreserveActionAndRecoverySemantics() {
         val panel = source("NativeWorkoutPanel")
-        for (icon in listOf("books_pause", "workout_flag", "workout_trash")) {
+        for (icon in listOf("books_pause", "workout_flag", "workout_trash", "workout_trending_down")) {
             assertTrue(panel.contains("iconButton(R.drawable.$icon,"), icon)
         }
         assertTrue(panel.contains("pause.setOnClickListener(primaryAction)"))
@@ -130,6 +130,9 @@ class NativeWorkoutPanelTest {
         assertTrue(panel.contains("runAction(target) { target.discard(session.id, it) }"))
         assertFalse(panel.contains("setText(secondary,"))
         assertFalse(panel.contains("setText(discard,"))
+        assertFalse(panel.contains("cooldown.text ="))
+        assertTrue(panel.contains("runAction(target) { target.earlyCooldown(session.id, it) }"))
+        assertTrue(panel.contains("cooldown.isEnabled = !busy && canCool"))
         for (label in listOf("Keep paused", "Resume", "Retry save", "Recover", "Cool down")) {
             assertTrue(panel.contains(label), label)
         }

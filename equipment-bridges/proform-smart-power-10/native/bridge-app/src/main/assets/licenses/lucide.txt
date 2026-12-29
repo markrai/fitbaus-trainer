@@ -1,4 +1,4 @@
-Lucide play, pause, rotate-cw, rotate-ccw, square-library, person-cycling, user-round, wand-sparkles, flag and trash icons
+Lucide play, pause, rotate-cw, rotate-ccw, square-library, person-cycling, user-round, wand-sparkles, flag, trash and trending-down icons
 https://github.com/lucide-icons/lucide
 
 ISC License
