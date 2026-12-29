@@ -25,7 +25,7 @@ internal class WorkoutProgressView(context: Context) : LinearLayout(context) {
     init {
         orientation = VERTICAL
         visibility = GONE
-        addView(bar, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(12)))
+        addView(bar, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)))
         addView(legend, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(3) })
     }

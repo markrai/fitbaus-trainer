@@ -45,6 +45,7 @@ class NativeWorkoutPanelTest {
         assertTrue(panel.contains("Next:"))
         assertTrue(panel.contains("private val progress = WorkoutProgressView(activity)"))
         assertTrue(panel.contains("progress.bind(timeline)"))
+        assertTrue(source("WorkoutProgressView").contains("addView(bar, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)))"))
         assertFalse(panel.contains("ProgressBar(activity"))
         assertFalse(runtime.contains("ToneGenerator"))
         assertFalse(panel.contains("setResistance("))
