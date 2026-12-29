@@ -78,7 +78,7 @@ class AthleteIsolationTest {
         }
         assertTrue(panel.contains("start.setOnClickListener(primaryAction)"))
         assertTrue(panel.contains("start.isEnabled = primary.isEnabled"))
-        assertTrue(panel.contains("primary.visibility = if (showStart) View.GONE else View.VISIBLE"))
+        assertTrue(panel.contains("primary.visibility = if (showStart || showPause) View.GONE else View.VISIBLE"))
         assertTrue(panel.contains("setText(athleteName, athlete?.name.orEmpty())"))
         val profile = host.resolve("AthleteProfileActivity.kt").readText()
         assertTrue(profile.contains("changeAthlete(LocalAthleteChange.Select(choices[which].id))"))

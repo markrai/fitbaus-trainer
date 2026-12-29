@@ -39,8 +39,9 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val endBikeSession = Button(activity)
     private val primary = Button(activity)
     private val start = iconButton(R.drawable.books_play, "Start workout")
-    private val secondary = Button(activity)
-    private val discard = Button(activity)
+    private val pause = iconButton(R.drawable.books_pause, "Pause workout")
+    private val secondary = iconButton(R.drawable.workout_flag, "Finish workout")
+    private val discard = iconButton(R.drawable.workout_trash, "Discard workout")
     private val history = iconButton(R.drawable.workout_square_library, "Workout history")
     private val profile = iconButton(R.drawable.workout_user_round, "Athlete profile")
     private val choose = iconButton(R.drawable.workout_person_cycling, "Choose workout")
@@ -88,7 +89,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        for (button in listOf(useRecommendation, choose, start, primary, secondary, cooldown, discard, history, profile)) {
+        for (button in listOf(useRecommendation, choose, start, pause, primary, secondary, cooldown, discard, history, profile)) {
             val height = if (button is ImageButton) dp(48) else ViewGroup.LayoutParams.WRAP_CONTENT
             row.addView(button, LinearLayout.LayoutParams(0, height, 1f))
         }
@@ -141,6 +142,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         }
         primary.setOnClickListener(primaryAction)
         start.setOnClickListener(primaryAction)
+        pause.setOnClickListener(primaryAction)
         secondary.setOnClickListener {
             val target = runtime ?: return@setOnClickListener
             val session = target.view().session ?: return@setOnClickListener
@@ -404,8 +406,10 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val showStart = !live && !busy && !importing && view?.storageError != true
         start.visibility = if (showStart) View.VISIBLE else View.GONE
         start.isEnabled = primary.isEnabled
-        primary.visibility = if (showStart) View.GONE else View.VISIBLE
-        setText(secondary, "Finish")
+        val showPause = live && sessionStatus == WorkoutStatus.RUNNING && !importing && view?.storageError != true
+        pause.visibility = if (showPause) View.VISIBLE else View.GONE
+        pause.isEnabled = primary.isEnabled
+        primary.visibility = if (showStart || showPause) View.GONE else View.VISIBLE
         val canFinish = ready && live && sessionStatus in setOf(WorkoutStatus.RUNNING, WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED)
         secondary.visibility = if (canFinish) View.VISIBLE else View.GONE
         secondary.isEnabled = !busy && canFinish
@@ -415,7 +419,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         cooldown.isEnabled = !busy && canCool
         choose.visibility = if (live) View.GONE else View.VISIBLE
         choose.isEnabled = ready && !busy && !importing && selectionDialog == null && athlete != null && runtime?.plans()?.isNotEmpty() == true
-        setText(discard, "Discard")
         discard.visibility = if (ready && live) View.VISIBLE else View.GONE
         discard.isEnabled = !busy && ready && live
         history.isEnabled = ready && !busy
