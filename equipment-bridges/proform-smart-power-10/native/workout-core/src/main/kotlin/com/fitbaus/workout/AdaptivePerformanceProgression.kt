@@ -16,7 +16,7 @@ public data class AdaptiveTrainingAttempt(
     init {
         require(planId.isNotBlank() && sessionId.matches(Regex("[A-Za-z0-9._:-]{1,256}")) && endedMs > 0)
         require(plannedSec in 180..86400 && completedSec in 0L..plannedSec.toLong())
-        require(targetMin in 30..250 && targetMax in targetMin..250 && initialResistance in 7..9)
+        require(targetMin in 30..250 && targetMax in targetMin..250 && initialResistance in 1..9)
         require(response == null || (response.origin == AdaptiveEvidenceOrigin.NATIVE &&
             response.sessionId == sessionId && response.endedMs == endedMs))
     }
@@ -73,7 +73,7 @@ public object AdaptivePerformanceProgression {
             latest.targetMin - phase.heartRate.min != latest.targetMax - phase.heartRate.max) return null
         fun successful(attempt: AdaptiveTrainingAttempt): Boolean {
             val observed = attempt.response ?: return false
-            return observed.intensity == phase.intensityId &&
+            return observed.kind == AdaptiveResponseKind.STEADY && observed.intensity == phase.intensityId &&
                 attempt.completedSec * 100 >= attempt.plannedSec.toLong() * 95 &&
                 observed.hr in attempt.targetMin.toDouble()..attempt.targetMax.toDouble() &&
                 observed.resistance >= attempt.initialResistance
