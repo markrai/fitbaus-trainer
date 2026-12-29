@@ -88,6 +88,19 @@ class AthleteIsolationTest {
     }
 
     @Test
+    fun athleteProfilePlacesSexAlongsideHeightInSummaryAndEditor() {
+        val profile = host.resolve("AthleteProfileActivity.kt").readText()
+        assertTrue(profile.contains("height = field(heightColumn, \"Height (in)\")"))
+        assertTrue(profile.contains("heightSexRow.addView(heightColumn,"))
+        assertTrue(profile.contains("heightSexRow.addView(sexRow,"))
+        assertTrue(profile.contains("fields.addView(heightSexRow)"))
+        assertFalse(profile.contains("fields.addView(sexRow)"))
+        val summary = profile.substringAfter("private fun showDemographics()").substringBefore("private fun populateFields()")
+        assertTrue(summary.contains("   ·   Sex:"))
+        assertFalse(summary.contains("\\nSex:"))
+    }
+
+    @Test
     fun peripheralBindingAndHistoryActionsRejectPreviousRider() {
         val strap = host.resolve("NativeChestStrap.kt").readText()
         val bind = strap.substringAfter("fun bindAthlete(").substringBefore("fun selected()")

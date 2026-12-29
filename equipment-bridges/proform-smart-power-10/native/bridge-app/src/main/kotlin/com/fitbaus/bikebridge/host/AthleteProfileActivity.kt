@@ -103,7 +103,10 @@ class AthleteProfileActivity : Activity() {
         val fields = editor
         age = field(fields, "Age (years)")
         mass = field(fields, "Weight (lb)")
-        height = field(fields, "Height (in)")
+        val heightSexRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val heightColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        height = field(heightColumn, "Height (in)")
+        heightSexRow.addView(heightColumn, LinearLayout.LayoutParams(0, -2, 1f))
         val sexRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         sexRow.addView(label("Sex (optional)", 16f), LinearLayout.LayoutParams(0, -2, 1f))
         sex = Spinner(this).apply {
@@ -113,7 +116,8 @@ class AthleteProfileActivity : Activity() {
             }
         }
         sexRow.addView(sex, LinearLayout.LayoutParams(0, -2, 1f))
-        fields.addView(sexRow)
+        heightSexRow.addView(sexRow, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
+        fields.addView(heightSexRow)
         vo2 = field(fields, "User-entered VO₂ (mL/kg/min)")
         editor.addView(label("All fields optional. User-entered values are unverified and do not change workout targets.", 13f))
         status = label("", 14f)
@@ -202,7 +206,7 @@ class AthleteProfileActivity : Activity() {
         fun display(value: Double?, unit: String): String =
             value?.let { "${HistoryPresentation.number(it)} $unit" } ?: "Not set"
         demographics.text = "Age: ${display(values.ageYears, "yr")}   ·   Weight: ${display(values.bodyMassLbs, "lb")}   ·   Height: ${display(values.heightInches, "in")}" +
-            "\nSex: ${values.sex?.let(HistoryPresentation::label) ?: "Not set"}"
+            "   ·   Sex: ${values.sex?.let(HistoryPresentation::label) ?: "Not set"}"
     }
 
     private fun populateFields() {
