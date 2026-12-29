@@ -26,6 +26,7 @@ internal data class AdaptiveEvidencePublication(
     val computedElapsedMs: Long,
     val plans: Map<String, FrozenWorkoutPlan>,
     val failed: Boolean,
+    val reasons: Map<String, String> = emptyMap(),
 )
 
 internal class WorkoutRecommendationLoader(context: Context) {
@@ -80,12 +81,13 @@ internal class WorkoutRecommendationLoader(context: Context) {
                                 catalog.plans.mapNotNull { plan ->
                                     val frozen = AdaptiveWorkoutPrescription.freeze(catalog.freeze(plan.id), evidence.responses, evidence.attempts)
                                     if (frozen.adaptiveReceipt == null) null else plan.id to frozen
-                                }.toMap()
+                                }.toMap() to evidence.rejectionByPlan
                             } finally { db.close() }
                         }
                         if (eligible() && !closed && revision.get() == requestedRevision) {
                             adaptivePublication = AdaptiveEvidencePublication(scope, requestedRevision,
-                                SystemClock.elapsedRealtime(), adaptiveResult.getOrDefault(emptyMap()), adaptiveResult.isFailure)
+                                SystemClock.elapsedRealtime(), adaptiveResult.getOrNull()?.first.orEmpty(), adaptiveResult.isFailure,
+                                adaptiveResult.getOrNull()?.second.orEmpty())
                         }
                     }
                 } finally { inFlight.set(false) }
