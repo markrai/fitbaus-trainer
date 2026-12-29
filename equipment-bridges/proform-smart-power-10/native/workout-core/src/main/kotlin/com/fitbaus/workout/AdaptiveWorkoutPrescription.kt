@@ -94,7 +94,7 @@ public object AdaptiveWorkoutPrescription {
         val bootstrap = progression == null || (progression.decision == AdaptiveDurationDecision.HOLD &&
             progression.previousSec == base.plan.sustainSec && latestAttempt?.initialResistance == 8 &&
             progression.previousMin == target.min && progression.previousMax == target.max)
-        val shift = if (!bootstrap && progression != null) progression.previousMin - target.min
+        val shift = if (!bootstrap) progression.previousMin - target.min
             else (observed.hr - midpoint).roundToInt().coerceIn(-5, 0)
         val initial = if (!bootstrap && latestAttempt != null) {
             if (observed.hr >= latestAttempt.targetMax + 3 || observed.resistance < latestAttempt.initialResistance)
