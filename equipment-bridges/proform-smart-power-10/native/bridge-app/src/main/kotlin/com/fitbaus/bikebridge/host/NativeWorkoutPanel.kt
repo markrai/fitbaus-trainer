@@ -45,7 +45,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val choose = iconButton(R.drawable.workout_person_cycling, "Choose workout")
     private val recommendationLine = label("", 13f, Color.rgb(180, 210, 255))
     private val adaptiveLine = label("", 13f, Color.rgb(180, 210, 255))
-    private val useRecommendation = Button(activity)
+    private val useRecommendation = iconButton(R.drawable.workout_wand_sparkles, "Use recommended workout")
     private val cooldown = Button(activity)
     private val phase = label("", 16f, Color.rgb(250, 204, 21))
     private val nextPhase = label("", 13f, Color.LTGRAY)
@@ -85,7 +85,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         addView(message)
         addView(adaptiveLine)
         addView(recommendationLine)
-        useRecommendation.text = "Use recommended workout"
         useRecommendation.visibility = View.GONE
         useRecommendation.setOnClickListener {
             val target = runtime ?: return@setOnClickListener
@@ -97,12 +96,11 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                 target.choosePreferredWorkout(publication.scope.athleteId, recommendation.planId, callback, publication.scope)
             }
         }
-        addView(useRecommendation, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val row = LinearLayout(activity).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        for (button in listOf(choose, start, primary, secondary, cooldown, discard, history, profile)) {
+        for (button in listOf(useRecommendation, choose, start, primary, secondary, cooldown, discard, history, profile)) {
             val height = if (button is ImageButton) dp(48) else ViewGroup.LayoutParams.WRAP_CONTENT
             row.addView(button, LinearLayout.LayoutParams(0, height, 1f))
         }
@@ -399,7 +397,10 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         recommendationLine.visibility = if (recommendationText.isEmpty()) View.GONE else View.VISIBLE
         val alreadySelected = recommendedPlan != null && selectedPlanId == recommendedPlan.id
         useRecommendation.visibility = if (recommendedPlan != null) View.VISIBLE else View.GONE
-        setText(useRecommendation, if (alreadySelected) "Recommended workout selected" else "Use recommended workout")
+        val recommendationDescription = if (alreadySelected) "Recommended workout selected" else "Use recommended workout"
+        if (useRecommendation.contentDescription != recommendationDescription) {
+            useRecommendation.contentDescription = recommendationDescription
+        }
         useRecommendation.isEnabled = showRecommendation && !busy && selectionDialog == null &&
             recommendedPlan != null && !alreadySelected
     }
