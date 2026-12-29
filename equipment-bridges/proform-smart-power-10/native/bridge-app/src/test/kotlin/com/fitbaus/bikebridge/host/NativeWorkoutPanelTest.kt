@@ -115,6 +115,25 @@ class NativeWorkoutPanelTest {
     }
 
     @Test
+    fun bottomControlsUseTransparentOutlinedBackgrounds() {
+        val panel = source("NativeWorkoutPanel")
+        assertFalse(panel.contains("athleteName"))
+        val controls = panel.substringAfter("for (button in listOf(useRecommendation,").substringBefore("choose.setOnClickListener")
+        assertTrue(controls.contains("applyOutline(button)"))
+        assertTrue(controls.contains("applyOutline(endBikeSession)"))
+        assertTrue(controls.contains("setMargins(dp(3), dp(3), dp(3), dp(3))"))
+        val outline = panel.substringAfter("private fun applyOutline(").substringBefore("private fun iconButton(")
+        assertTrue(outline.contains("setColor(Color.TRANSPARENT)"))
+        assertTrue(outline.contains("setStroke(dp(width).coerceAtLeast(1), color)"))
+        assertTrue(outline.contains("width: Int = 1"))
+        assertTrue(outline.contains("addState(intArrayOf(), outline(Color.WHITE))"))
+        assertTrue(outline.contains("-android.R.attr.state_enabled"))
+        assertTrue(outline.contains("android.R.attr.state_pressed"))
+        assertTrue(outline.contains("android.R.attr.state_focused"))
+        assertTrue(outline.contains("button.backgroundTintList = null"))
+    }
+
+    @Test
     fun activeWorkoutIconsPreserveActionAndRecoverySemantics() {
         val panel = source("NativeWorkoutPanel")
         for (icon in listOf("books_pause", "workout_flag", "workout_trash", "workout_trending_down")) {

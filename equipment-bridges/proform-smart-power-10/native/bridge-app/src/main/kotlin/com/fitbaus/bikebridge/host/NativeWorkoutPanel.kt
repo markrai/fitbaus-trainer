@@ -12,7 +12,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.content.res.ColorStateList
-import android.text.TextUtils
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -31,7 +32,6 @@ import java.util.Locale
 
 internal class NativeWorkoutPanel(private val activity: Activity, private val onOpenSettings: () -> Unit) : LinearLayout(activity) {
     private val heading = label("", 12f, Color.LTGRAY)
-    private val athleteName = label("", 13f, Color.LTGRAY)
     private val timer = label("", 28f, Color.WHITE)
     private val message = label("", 13f, Color.LTGRAY)
     private val status = label("", 13f, Color.LTGRAY)
@@ -69,13 +69,7 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
         heading.visibility = View.GONE
         addView(heading)
         timer.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-        val titleRow = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
-        titleRow.addView(timer, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        athleteName.maxLines = 1
-        athleteName.ellipsize = TextUtils.TruncateAt.END
-        athleteName.maxWidth = dp(140)
-        titleRow.addView(athleteName)
-        addView(titleRow)
+        addView(timer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(status)
         addView(controllerStatus)
         addView(phase)
@@ -90,14 +84,19 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
             gravity = Gravity.CENTER_VERTICAL
         }
         for (button in listOf(useRecommendation, choose, start, pause, primary, secondary, cooldown, discard, history, settings)) {
-            val height = if (button is ImageButton) dp(48) else ViewGroup.LayoutParams.WRAP_CONTENT
-            row.addView(button, LinearLayout.LayoutParams(0, height, 1f))
+            applyOutline(button)
+            row.addView(button, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                setMargins(dp(3), dp(3), dp(3), dp(3))
+            })
         }
         addView(row)
         settings.setOnClickListener {
             if (hostResumed && !activity.isFinishing && !activity.isDestroyed) onOpenSettings()
         }
-        addView(endBikeSession, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        applyOutline(endBikeSession)
+        addView(endBikeSession, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply {
+            setMargins(dp(3), dp(3), dp(3), dp(3))
+        })
         endBikeSession.text = "End bike session"
         endBikeSession.setOnClickListener {
             val target = runtime ?: return@setOnClickListener
@@ -287,8 +286,6 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
             selectedPlanId = null
             outcome = ""
         }
-        setText(athleteName, athlete?.name.orEmpty())
-        athleteName.visibility = if (athlete == null) View.GONE else View.VISIBLE
         val session = view?.session?.takeIf { !it.terminal || athlete == null || it.athleteId == athlete.id }
         val ready = view?.ready == true
         val importing = runtime?.historyImportStatus()?.running == true
@@ -481,6 +478,32 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
         this.text = text
         textSize = size
         setTextColor(color)
+    }
+
+    private fun applyOutline(button: View) {
+        fun outline(color: Int, width: Int = 1) = GradientDrawable().apply {
+            setColor(Color.TRANSPARENT)
+            setStroke(dp(width).coerceAtLeast(1), color)
+            cornerRadius = dp(5).toFloat()
+        }
+        button.backgroundTintList = null
+        button.background = StateListDrawable().apply {
+            addState(intArrayOf(-android.R.attr.state_enabled), outline(0x66FFFFFF))
+            addState(intArrayOf(android.R.attr.state_pressed), outline(Color.WHITE, 2))
+            addState(intArrayOf(android.R.attr.state_focused), outline(Color.WHITE, 2))
+            addState(intArrayOf(), outline(Color.WHITE))
+        }
+        button.minimumHeight = dp(48)
+        button.minimumWidth = 0
+        button.setPadding(dp(6), 0, dp(6), 0)
+        if (button is Button) {
+            button.minWidth = 0
+            button.minHeight = dp(48)
+            button.setTextColor(ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                intArrayOf(Color.GRAY, Color.WHITE),
+            ))
+        }
     }
 
     private fun iconButton(resource: Int, description: String): ImageButton = ImageButton(activity).apply {
