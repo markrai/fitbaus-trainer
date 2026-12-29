@@ -58,7 +58,7 @@ internal class IdleAthletePicker(
         panel.addView(heading, LinearLayout.LayoutParams(-1, -2))
         val scroll = ScrollView(context).apply {
             isFillViewport = true
-            addView(grid, ScrollView.LayoutParams(-1, -2))
+            addView(grid, FrameLayout.LayoutParams(-1, -2))
         }
         panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(12) })
         panel.addView(cancel, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
