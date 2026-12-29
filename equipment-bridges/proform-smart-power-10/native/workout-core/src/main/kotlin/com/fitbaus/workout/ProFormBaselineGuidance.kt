@@ -75,7 +75,7 @@ public data class BaselineGuidanceInput(
     init {
         require(phaseId.isNotBlank() && elapsedSeconds >= 0 && durationSeconds in 1..86_400)
         validateTarget(targetMin, targetMax)
-        require(initialWorkResistance == null || (kind == NativePhaseKind.WORK && durationSeconds >= 180 && initialWorkResistance in 7..9))
+        require(initialWorkResistance == null || (kind == NativePhaseKind.WORK && durationSeconds >= 180 && initialWorkResistance in 1..9))
     }
 }
 

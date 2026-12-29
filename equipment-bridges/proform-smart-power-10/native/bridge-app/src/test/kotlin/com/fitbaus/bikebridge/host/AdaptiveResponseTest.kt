@@ -3,6 +3,14 @@
 package com.fitbaus.bikebridge.host
 
 import com.fitbaus.workout.AdaptiveEvidenceOrigin
+import com.fitbaus.workout.AdaptiveResponseKind
+import com.fitbaus.workout.AdaptiveTrainingAttempt
+import com.fitbaus.workout.AdaptiveWorkoutPrescription
+import com.fitbaus.workout.NativeWorkoutCatalog
+import com.fitbaus.workout.NativePhaseResponse
+import com.fitbaus.workout.WorkoutMetric
+import com.fitbaus.workout.WorkoutEvidenceSource
+import com.fitbaus.workout.FrozenWorkoutPlan
 import com.fitbaus.workout.ResponseScalar
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -38,6 +46,51 @@ class AdaptiveResponseTest {
         assertNull(observation(load = scalar(8.0, 1.0)))
         assertNull(observation(load = null))
         assertNotNull(observation(load = scalar(8.0, coverage = 0.1)))
+    }
+
+    @Test
+    fun december29ReportedAveragesSupportReductionWithoutSteadyStateEvidence() {
+        val base = NativeWorkoutCatalog.loadBundled().freeze("Tuesday:bike-aerobic-base-v1")
+        val target = requireNotNull(AdaptiveWorkoutPrescription.phase(base.plan))
+        val metrics = mapOf(
+            WorkoutMetric.HR to ResponseScalar(927, 927.0 / 929, 135.2, 135.0, 112.0, 153.0, 132.0),
+            WorkoutMetric.RPM to ResponseScalar(928, 928.0 / 929, 68.7, 69.0, 56.0, 82.0, 69.0),
+            WorkoutMetric.WATTS to ResponseScalar(928, 928.0 / 929, 75.1, 75.0, 43.0, 102.0, 70.0),
+            WorkoutMetric.RESISTANCE to ResponseScalar(712, 712.0 / 929, 3.9, 4.0, 2.0, 6.0, 3.0),
+        )
+        val sources = mapOf(
+            WorkoutMetric.HR to setOf(WorkoutEvidenceSource.DIRECT_HR),
+            WorkoutMetric.RPM to setOf(WorkoutEvidenceSource.CONTROLLER_CADENCE),
+            WorkoutMetric.WATTS to setOf(WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS),
+            WorkoutMetric.RESISTANCE to setOf(WorkoutEvidenceSource.CONTROLLER_REQUESTED_LEVEL_READBACK),
+        )
+        val phase = NativePhaseResponse("sustain@480-1409", target, 480, 1409, 929, metrics, sources)
+        val response = requireNotNull(AdaptiveResponsePolicy.tolerance("synthetic-ride", 2000, phase, 130).evidence)
+        assertEquals(AdaptiveResponseKind.REQUESTED_LEVEL_PHASE, response.kind)
+        assertEquals(135.2, response.hr)
+        assertEquals(3, response.resistance)
+        val attempt = AdaptiveTrainingAttempt(base.plan.id, "synthetic-ride", 2000, 3600, 929, 115, 130, 8, response)
+        val adapted = AdaptiveWorkoutPrescription.freeze(base, listOf(response), listOf(attempt))
+        val receipt = requireNotNull(adapted.adaptiveReceipt)
+        assertEquals(70 * 60, adapted.plan.totalSec)
+        assertEquals(3, receipt.initialResistance)
+        assertEquals(0, receipt.targetShift)
+        assertEquals("adaptive-tolerance-v3", receipt.algorithm)
+        assertTrue(receipt.explanation.contains("requested-level readback"))
+        assertEquals(adapted, FrozenWorkoutPlan(adapted.payload))
+        assertEquals(base, AdaptiveWorkoutPrescription.freeze(base, listOf(response)))
+        assertNull(AdaptiveResponsePolicy.tolerance("synthetic-ride", 2000, phase.copy(completedDurationSec = 179), 130).evidence)
+        val missingHr = phase.copy(sources = sources - WorkoutMetric.HR)
+        assertTrue(AdaptiveResponsePolicy.tolerance("synthetic-ride", 2000, missingHr, 130).reason.contains("HR coverage"))
+        val noLevel = phase.copy(metrics = metrics - WorkoutMetric.RESISTANCE)
+        assertTrue(AdaptiveResponsePolicy.tolerance("synthetic-ride", 2000, noLevel, 130).reason.contains("level readback"))
+        assertNull(AdaptiveResponsePolicy.tolerance("synthetic-ride", 2000, phase, 140).evidence)
+        val actual = phase.copy(metrics = metrics + (WorkoutMetric.ACTUAL_RESISTANCE to
+            ResponseScalar(712, 712.0 / 929, 4.8, 5.0, 2.0, 7.0, 4.0)),
+            sources = sources + (WorkoutMetric.ACTUAL_RESISTANCE to setOf(WorkoutEvidenceSource.CONTROLLER_ACTUAL_LEVEL_READBACK)))
+        val actualResponse = requireNotNull(AdaptiveResponsePolicy.tolerance("synthetic-ride", 2000, actual, 130).evidence)
+        assertEquals(AdaptiveResponseKind.ACTUAL_LEVEL_PHASE, actualResponse.kind)
+        assertEquals(4, actualResponse.resistance)
     }
 
     @Test
