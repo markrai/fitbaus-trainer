@@ -40,7 +40,8 @@ public data class AdaptivePrescriptionReceipt(
         require(initialResistance in 1..9)
         require(initialResistance >= 7 || progression != null)
         require(evidence.kind == AdaptiveResponseKind.STEADY || (progression != null && initialResistance <= 8 &&
-            progression.decision != AdaptiveDurationDecision.EXTEND && targetShift == progression.previousMin - originalMin))
+            progression.decision != AdaptiveDurationDecision.EXTEND && targetShift == progression.previousMin - originalMin &&
+            evidence.hr >= progression.previousMax + 3 && initialResistance <= evidence.resistance))
         require(evidence.origin == AdaptiveEvidenceOrigin.NATIVE || initialResistance <= 8)
         require(progression == null || evidence.origin == AdaptiveEvidenceOrigin.NATIVE)
         require(progression?.corroboratingSessionId != evidence.sessionId)
