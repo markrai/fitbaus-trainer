@@ -29,7 +29,7 @@ import com.fitbaus.workout.WorkoutResult
 import com.fitbaus.workout.WorkoutStatus
 import java.util.Locale
 
-internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout(activity) {
+internal class NativeWorkoutPanel(private val activity: Activity, private val onOpenSettings: () -> Unit) : LinearLayout(activity) {
     private val heading = label("", 12f, Color.LTGRAY)
     private val athleteName = label("", 13f, Color.LTGRAY)
     private val timer = label("", 28f, Color.WHITE)
@@ -43,7 +43,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     private val secondary = iconButton(R.drawable.workout_flag, "Finish workout")
     private val discard = iconButton(R.drawable.workout_trash, "Discard workout")
     private val history = iconButton(R.drawable.workout_square_library, "Workout history")
-    private val profile = iconButton(R.drawable.workout_user_round, "Athlete profile")
+    private val settings = iconButton(R.drawable.ic_settings, activity.getString(R.string.open_bike_bridge_settings))
     private val choose = iconButton(R.drawable.workout_person_cycling, "Choose workout")
     private val useRecommendation = iconButton(R.drawable.workout_wand_sparkles, "Review recommended workout")
     private val cooldown = iconButton(R.drawable.workout_trending_down, "Cool down")
@@ -89,15 +89,13 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        for (button in listOf(useRecommendation, choose, start, pause, primary, secondary, cooldown, discard, history, profile)) {
+        for (button in listOf(useRecommendation, choose, start, pause, primary, secondary, cooldown, discard, history, settings)) {
             val height = if (button is ImageButton) dp(48) else ViewGroup.LayoutParams.WRAP_CONTENT
             row.addView(button, LinearLayout.LayoutParams(0, height, 1f))
         }
         addView(row)
-        profile.setOnClickListener {
-            if (hostResumed && !activity.isFinishing && !activity.isDestroyed) {
-                activity.startActivity(Intent(activity, AthleteProfileActivity::class.java))
-            }
+        settings.setOnClickListener {
+            if (hostResumed && !activity.isFinishing && !activity.isDestroyed) onOpenSettings()
         }
         addView(endBikeSession, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         endBikeSession.text = "End bike session"
@@ -160,6 +158,10 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
     }
 
     fun idlePickerAvailable(): Boolean = hostResumed && !busy && selectionDialog == null
+
+    fun profileAvailable(target: NativeWorkoutRuntime?): Boolean =
+        idlePickerAvailable() && target?.activeAthlete() != null && target.view().ready &&
+            target.view().session?.terminal != false && !target.historyImportStatus().running
 
     fun onHostResume() {
         hostResumed = true
@@ -287,8 +289,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         }
         setText(athleteName, athlete?.name.orEmpty())
         athleteName.visibility = if (athlete == null) View.GONE else View.VISIBLE
-        val profileDescription = athlete?.let { "Athlete profile · ${it.name}" } ?: "Athlete profile"
-        if (profile.contentDescription != profileDescription) profile.contentDescription = profileDescription
         val session = view?.session?.takeIf { !it.terminal || athlete == null || it.athleteId == athlete.id }
         val ready = view?.ready == true
         val importing = runtime?.historyImportStatus()?.running == true
@@ -423,8 +423,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         discard.visibility = if (ready && live) View.VISIBLE else View.GONE
         discard.isEnabled = !busy && ready && live
         history.isEnabled = ready && !busy
-        profile.visibility = if (live) View.GONE else View.VISIBLE
-        profile.isEnabled = ready && !busy && !importing
+        settings.isEnabled = hostResumed
         val showRecommendation = hostResumed && ready && !live && !importing && athlete != null &&
             view?.storageError != true && runtime?.plans()?.isNotEmpty() == true
         if (showRecommendation) runtime?.requestRecommendation()

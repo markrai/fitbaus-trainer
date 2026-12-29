@@ -1,4 +1,4 @@
-Lucide play, pause, rotate-cw, rotate-ccw, square-library, person-cycling, user-round, wand-sparkles, flag, trash, trending-down, bird, bone, cat, dog, duck, egg, origami, panda, paw-print, rabbit, rat, snail, squirrel, turtle and worm icons
+Lucide play, pause, rotate-cw, rotate-ccw, square-library, person-cycling, user-round, wand-sparkles, flag, trash, trending-down, bird, bone, cat, dog, duck, egg, origami, panda, paw-print, rabbit, rat, snail, squirrel, turtle, worm and settings icons
 https://github.com/lucide-icons/lucide
 
 ISC License
