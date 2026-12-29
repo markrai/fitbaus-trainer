@@ -7,11 +7,11 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
-import android.widget.Button
+import android.widget.ImageView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -41,7 +41,7 @@ internal class IdleAthletePicker(
         gravity = Gravity.CENTER
     }
     private val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-    private val buttons = mutableListOf<Button>()
+    private val buttons = mutableListOf<View>()
     private var switching = false
     val isShowing: Boolean get() = visibility == View.VISIBLE
 
@@ -71,31 +71,47 @@ internal class IdleAthletePicker(
         grid.removeAllViews()
         buttons.clear()
         val columns = rows.maxOrNull() ?: return
+        val avatarSize = IdleAthleteLayout.avatarSizeDp(rows.size)
         var offset = 0
         for (count in rows) {
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             val sideWeight = (columns - count) / 2f
             if (sideWeight > 0) row.addView(View(context), LinearLayout.LayoutParams(0, 1, sideWeight))
             for (athlete in athletes.subList(offset, offset + count)) {
-                val button = Button(context).apply {
-                    text = athlete.name
-                    contentDescription = athlete.name
-                    setAllCaps(false)
-                    textSize = 22f
+                val button = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
-                    setCompoundDrawables(null, AthleteAvatarDrawable.circle(context, athlete.avatar, 64), null, null)
-                    compoundDrawablePadding = dp(6)
-                    setTextColor(Color.WHITE)
-                    maxLines = 3
-                    ellipsize = TextUtils.TruncateAt.END
-                    backgroundTintList = ColorStateList.valueOf(if (athlete.active) Color.rgb(38, 86, 129) else Color.rgb(53, 62, 73))
-                    setOnClickListener { onSelect(athlete) }
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                    contentDescription = athlete.name
+                    isFocusable = true
+                    isClickable = true
+                    val surface = GradientDrawable().apply {
+                        setColor(if (athlete.active) Color.rgb(38, 86, 129) else Color.rgb(53, 62, 73))
+                        cornerRadius = dp(12).toFloat()
+                    }
+                    background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), surface, null)
+                    addView(ImageView(context).apply {
+                        scaleType = ImageView.ScaleType.FIT_XY
+                        setImageDrawable(AthleteAvatarDrawable.circle(context, athlete.avatar, avatarSize))
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }, LinearLayout.LayoutParams(dp(avatarSize), dp(avatarSize)))
+                    addView(TextView(context).apply {
+                        text = athlete.name
+                        textSize = if (rows.size == 1) 28f else if (rows.size <= 3) 24f else 20f
+                        setTypeface(typeface, Typeface.BOLD)
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.WHITE)
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+                    setOnClickListener { if (!switching) onSelect(athlete) }
                 }
                 buttons.add(button)
                 row.addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
             }
             if (sideWeight > 0) row.addView(View(context), LinearLayout.LayoutParams(0, 1, sideWeight))
-            grid.addView(row, LinearLayout.LayoutParams(-1, dp(116), 1f))
+            grid.addView(row, LinearLayout.LayoutParams(-1, dp(avatarSize + 80), 1f))
             offset += count
         }
         setSwitching(false)
