@@ -67,6 +67,7 @@ internal class NativeWorkoutRuntime(
         hasCapacity = capacityAvailable,
     )
     @Volatile private var selection: AthleteSelection? = null
+    @Volatile private var localAthleteRoster: List<LocalAthlete> = emptyList()
     private val selectedAthlete: LocalAthlete? get() = selection?.athlete
     @Volatile private var closed = false
     @Volatile private var latest = WorkoutView(null, false, false)
@@ -96,6 +97,8 @@ internal class NativeWorkoutRuntime(
     }
 
     fun activeAthlete(): LocalAthlete? = selectedAthlete
+
+    fun athleteRoster(): List<LocalAthlete> = if (closed) emptyList() else localAthleteRoster
 
     fun athleteScope(): AthleteScope? = selection?.scope
 
@@ -193,7 +196,8 @@ internal class NativeWorkoutRuntime(
 
     fun view(): WorkoutView = latest
 
-    fun changeAthlete(expectedId: String, change: LocalAthleteChange, onResult: (Result<LocalAthlete>) -> Unit) {
+    fun changeAthlete(expectedId: String, change: LocalAthleteChange, expectedScope: AthleteScope? = null,
+        onResult: (Result<LocalAthlete>) -> Unit) {
         if (closed) {
             onResult(Result.failure(IllegalStateException("Workout service unavailable")))
             return
@@ -208,8 +212,10 @@ internal class NativeWorkoutRuntime(
                 check(controllerWorkout == null || controllerWorkout.view().canStart) {
                     "End the bike session before switching athletes"
                 }
+                check(expectedScope == null || athleteScope() == expectedScope) { "Selected athlete changed; try again" }
                 database.changeAthlete(expectedId, change).also {
                     publishAthlete(it, onlyAthlete = false)
+                    localAthleteRoster = runCatching { database.localAthletes() }.getOrDefault(emptyList())
                 }
             }
             try { onResult(result) } catch (_: Exception) { Log.w(TAG, "Athlete selection callback failed") }
@@ -592,6 +598,7 @@ internal class NativeWorkoutRuntime(
             runCatching {
                 val athletes = database.localAthletes()
                 publishAthlete(athletes.single { it.active }, athletes.size == 1)
+                localAthleteRoster = athletes
             }.onFailure { Log.w(TAG, "Athlete publication unavailable") }
         }
         latestCue = cueTracker.update(latest, SystemClock.elapsedRealtime())
