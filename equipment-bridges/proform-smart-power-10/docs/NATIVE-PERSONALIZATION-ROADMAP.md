@@ -879,3 +879,41 @@ responses qualify, duration transitions, manual guidance, responsiveness
 and rider-specific behavior. The initial thresholds and bounds are
 engineering heuristics, not measured physiological limits. No physical
 console testing has been performed in this PR.
+
+
+## HE.5.2 — Practical response admission
+
+A real early-cooldown aerobic ride had nearly complete HR/cadence/power
+coverage but no qualifying settled window. Keep the strict same-bike
+fitness comparison unchanged. For adaptive prescriptions only, add a
+reduction-only fallback from the actual recorded sustained phase of a
+recent, owned native current-epoch ride with reconciled, uninterrupted
+timing. Require at least 180 seconds, 80% direct HR/controller cadence/
+reported power coverage, mean HR 80–200 BPM, mean cadence 45–100 RPM,
+mean reported watts 30–600, and mean HR at least 3 BPM above the frozen
+upper target. Use actual level readbacks with at least 50% coverage,
+or explicitly labeled requested-level readbacks if actual observations
+are insufficient; neither is an independent power measurement. Require
+supported level range R1–R15. Round the observed mean level down and
+cap the next starting level at the lower of that level and one below
+the previous starting level (floor R1, ceiling R8). Prefer the fallback
+over a steady observation when the reported level is below R7, so a
+short steady window does not mask a low-load high-HR overall response.
+
+This observation is specific to the same catalog plan, cannot extend
+duration, cannot raise intensity, and keeps the previous HR band.
+The existing early-finish duration reduction and 80–110% duration
+bounds remain. The existing stable-response policy remains available;
+new lower native seeds can be replayed by subsequent attempts. Standard
+fallback remains when the latest exact-plan response is inconclusive.
+The v3 frozen receipt distinguishes phase averages from steady response
+and requested from actual level; v1/v2 remain readable. Older builds
+cannot parse v3. No schema change or new hardware-control authority.
+
+Dashboard now shows the latest exact-plan response rejection reason,
+rather than the generic unsupported-adjustment message. A synthetic
+regression fixture exercises the observed pattern of nearly complete
+coverage, variable load, elevated HR and early cooldown; raw private
+ride data is not included. Deploy and reselect Aerobic Base to replay
+the saved ride without another workout. The exact actual-level samples,
+source and resulting prescription remain unverified until that replay.
