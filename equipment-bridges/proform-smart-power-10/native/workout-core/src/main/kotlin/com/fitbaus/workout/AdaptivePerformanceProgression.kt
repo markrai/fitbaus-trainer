@@ -71,6 +71,7 @@ public object AdaptivePerformanceProgression {
         if (latest.plannedSec !in AdaptiveDurationProgression.lower(catalog)..AdaptiveDurationProgression.upper(catalog) ||
             response.intensity != phase.intensityId || latest.targetMax - phase.heartRate.max !in -5..0 ||
             latest.targetMin - phase.heartRate.min != latest.targetMax - phase.heartRate.max) return null
+        if (response.kind != AdaptiveResponseKind.STEADY && response.hr < latest.targetMax + 3) return null
         fun successful(attempt: AdaptiveTrainingAttempt): Boolean {
             val observed = attempt.response ?: return false
             return observed.kind == AdaptiveResponseKind.STEADY && observed.intensity == phase.intensityId &&
