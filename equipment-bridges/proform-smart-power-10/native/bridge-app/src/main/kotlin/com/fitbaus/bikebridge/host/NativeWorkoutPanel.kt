@@ -44,7 +44,8 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
     private val discard = iconButton(R.drawable.workout_trash, "Discard workout")
     private val history = iconButton(R.drawable.workout_square_library, "Workout history")
     private val settings = iconButton(R.drawable.ic_settings, activity.getString(R.string.open_bike_bridge_settings))
-    private val choose = iconButton(R.drawable.workout_person_cycling, "Choose workout")
+    private val previousWorkout = iconButton(R.drawable.workout_previous_triangle, "Previous workout")
+    private val nextWorkout = iconButton(R.drawable.workout_next_triangle, "Next workout")
     private val useRecommendation = iconButton(R.drawable.workout_wand_sparkles, "Review recommended workout")
     private val cooldown = iconButton(R.drawable.workout_trending_down, "Cool down")
     private val phase = label("", 16f, Color.rgb(250, 204, 21))
@@ -67,9 +68,23 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
         heading.setTypeface(Typeface.DEFAULT_BOLD, Typeface.BOLD)
         heading.letterSpacing = 0.12f
         heading.visibility = View.GONE
-        addView(heading)
+        heading.gravity = Gravity.CENTER
+        addView(heading, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         timer.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-        addView(timer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        timer.gravity = Gravity.CENTER
+        val titleRow = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+        for (arrow in listOf(previousWorkout, nextWorkout)) {
+            arrow.setBackgroundColor(Color.TRANSPARENT)
+            arrow.setPadding(0, 0, 0, 0)
+            arrow.minimumWidth = dp(48)
+        }
+        titleRow.addView(previousWorkout, LinearLayout.LayoutParams(dp(48), dp(48)))
+        titleRow.addView(timer, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        titleRow.addView(nextWorkout, LinearLayout.LayoutParams(dp(48), dp(48)))
+        addView(titleRow)
+        previousWorkout.setOnClickListener { cycleWorkout(-1) }
+        nextWorkout.setOnClickListener { cycleWorkout(1) }
+        timer.setOnClickListener { chooseWorkout() }
         addView(status)
         addView(controllerStatus)
         addView(phase)
@@ -83,7 +98,7 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        for (button in listOf(useRecommendation, choose, start, pause, primary, secondary, cooldown, discard, history, settings)) {
+        for (button in listOf(useRecommendation, start, pause, primary, secondary, cooldown, discard, history, settings)) {
             applyOutline(button)
             row.addView(button, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
                 setMargins(dp(3), dp(3), dp(3), dp(3))
@@ -102,7 +117,6 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
             val target = runtime ?: return@setOnClickListener
             runAction(target) { target.endBikeSession(it) }
         }
-        choose.setOnClickListener { chooseWorkout() }
         cooldown.setOnClickListener {
             val target = runtime ?: return@setOnClickListener
             val session = target.view().session ?: return@setOnClickListener
@@ -244,8 +258,9 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
 
     private fun chooseWorkout() {
         val target = runtime ?: return
-        if (busy || target.historyImportStatus().running || selectionDialog != null || !target.view().ready || target.view().session?.terminal == false) return
-        val owner = selectedAthleteId ?: return
+        if (!canSelectWorkout(target)) return
+        val scope = target.athleteScope() ?: return
+        val owner = scope.athleteId
         val plans = target.plans()
         val names = listOf("Freestyle · open-ended") + plans.map { plan ->
             val seconds = target.adaptivePreview(plan.id)?.plan?.totalSec ?: plan.totalSec
@@ -253,9 +268,13 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
         }
         val dialog = AlertDialog.Builder(activity).setTitle("Choose workout")
             .setItems(names.toTypedArray()) { _, index ->
-                if (runtime === target && hostResumed && selectedAthleteId == owner && target.view().session?.terminal != false) {
+                if (runtime === target && hostResumed && !busy && selectedAthleteId == owner &&
+                    target.athleteScope() == scope && target.view().ready && !target.view().storageError &&
+                    !target.historyImportStatus().running && target.view().session?.terminal != false) {
                     val planId = if (index == 0) null else plans[index - 1].id
-                    runAction(target) { target.choosePreferredWorkout(owner, planId, it) }
+                    if (target.preferredPlanId(owner) != planId) {
+                        runAction(target) { target.choosePreferredWorkout(owner, planId, it, scope) }
+                    }
                 }
             }.setNegativeButton(android.R.string.cancel, null).create()
         selectionDialog = dialog
@@ -265,6 +284,23 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
         }
         dialog.show()
         bind(target)
+    }
+
+    private fun canSelectWorkout(target: NativeWorkoutRuntime): Boolean =
+        hostResumed && !activity.isFinishing && !activity.isDestroyed && !busy &&
+            selectionDialog == null && target.view().ready && !target.view().storageError &&
+            target.view().session?.terminal != false && !target.historyImportStatus().running &&
+            selectedAthleteId != null && target.athleteScope()?.athleteId == selectedAthleteId &&
+            target.plans().isNotEmpty()
+
+    private fun cycleWorkout(direction: Int) {
+        val target = runtime ?: return
+        if (!canSelectWorkout(target)) return
+        val scope = target.athleteScope() ?: return
+        val current = target.preferredPlanId(scope.athleteId)
+        val planId = WorkoutSelectionCycle.next(target.plans().map { it.id }, current, direction)
+        if (planId == current) return
+        runAction(target) { target.choosePreferredWorkout(scope.athleteId, planId, it, scope) }
     }
 
     fun bind(nextRuntime: NativeWorkoutRuntime?) {
@@ -415,8 +451,14 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
             (sessionStatus == WorkoutStatus.RUNNING || (controller == null && sessionStatus == WorkoutStatus.PAUSED))
         cooldown.visibility = if (canCool) View.VISIBLE else View.GONE
         cooldown.isEnabled = !busy && canCool
-        choose.visibility = if (live) View.GONE else View.VISIBLE
-        choose.isEnabled = ready && !busy && !importing && selectionDialog == null && athlete != null && runtime?.plans()?.isNotEmpty() == true
+        val canChoose = runtime?.let(::canSelectWorkout) == true
+        previousWorkout.visibility = if (live) View.GONE else View.VISIBLE
+        nextWorkout.visibility = if (live) View.GONE else View.VISIBLE
+        previousWorkout.isEnabled = canChoose
+        nextWorkout.isEnabled = canChoose
+        timer.isClickable = canChoose
+        timer.isFocusable = canChoose
+        timer.contentDescription = if (live) null else "$name · Choose workout"
         discard.visibility = if (ready && live) View.VISIBLE else View.GONE
         discard.isEnabled = !busy && ready && live
         history.isEnabled = ready && !busy

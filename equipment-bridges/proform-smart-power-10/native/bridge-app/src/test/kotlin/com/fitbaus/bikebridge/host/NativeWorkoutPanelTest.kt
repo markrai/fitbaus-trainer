@@ -118,7 +118,7 @@ class NativeWorkoutPanelTest {
     fun bottomControlsUseTransparentOutlinedBackgrounds() {
         val panel = source("NativeWorkoutPanel")
         assertFalse(panel.contains("athleteName"))
-        val controls = panel.substringAfter("for (button in listOf(useRecommendation,").substringBefore("choose.setOnClickListener")
+        val controls = panel.substringAfter("for (button in listOf(useRecommendation,").substringBefore("cooldown.setOnClickListener")
         assertTrue(controls.contains("applyOutline(button)"))
         assertTrue(controls.contains("applyOutline(endBikeSession)"))
         assertTrue(controls.contains("setMargins(dp(3), dp(3), dp(3), dp(3))"))
@@ -144,6 +144,29 @@ class NativeWorkoutPanelTest {
         assertTrue(status.contains("Workout storage unavailable"))
         assertTrue(status.contains("Planned workout completed"))
         assertTrue(status.contains("requireNotNull(pauseNotice)"))
+    }
+
+    @Test
+    fun titleSelectionCyclesAllWorkoutsIncludingFreestyleAndWraps() {
+        val plans = listOf("aerobic", "threshold", "recovery")
+        assertEquals("aerobic", WorkoutSelectionCycle.next(plans, null, 1))
+        assertEquals("threshold", WorkoutSelectionCycle.next(plans, "aerobic", 1))
+        assertEquals("recovery", WorkoutSelectionCycle.next(plans, "threshold", 1))
+        assertNull(WorkoutSelectionCycle.next(plans, "recovery", 1))
+        assertEquals("recovery", WorkoutSelectionCycle.next(plans, null, -1))
+        assertNull(WorkoutSelectionCycle.next(plans, "aerobic", -1))
+        assertEquals("aerobic", WorkoutSelectionCycle.next(plans, "missing", 1))
+        assertNull(WorkoutSelectionCycle.next(emptyList(), null, 1))
+        val panel = source("NativeWorkoutPanel")
+        assertTrue(panel.contains("timer.gravity = Gravity.CENTER"))
+        assertTrue(panel.contains("heading.gravity = Gravity.CENTER"))
+        assertTrue(panel.contains("timer.setOnClickListener { chooseWorkout() }"))
+        assertTrue(panel.contains("previousWorkout.setOnClickListener { cycleWorkout(-1) }"))
+        assertTrue(panel.contains("nextWorkout.setOnClickListener { cycleWorkout(1) }"))
+        assertTrue(panel.contains("previousWorkout.visibility = if (live) View.GONE else View.VISIBLE"))
+        assertTrue(panel.contains("timer.isClickable = canChoose"))
+        assertTrue(panel.contains("target.choosePreferredWorkout(scope.athleteId, planId, it, scope)"))
+        assertFalse(panel.contains("R.drawable.workout_person_cycling"))
     }
 
     @Test

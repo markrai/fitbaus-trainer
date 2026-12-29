@@ -73,7 +73,7 @@ class AthleteIsolationTest {
         val panel = host.resolve("NativeWorkoutPanel.kt").readText()
         assertFalse(panel.contains("\"WORKOUTS\""))
         assertFalse(panel.contains("switchAthlete"))
-        for (icon in listOf("books_play", "workout_square_library", "workout_person_cycling", "ic_settings")) {
+        for (icon in listOf("books_play", "workout_square_library", "ic_settings", "workout_previous_triangle", "workout_next_triangle")) {
             assertTrue(panel.contains("iconButton(R.drawable.$icon,"), icon)
         }
         assertTrue(panel.contains("start.setOnClickListener(primaryAction)"))
@@ -91,6 +91,7 @@ class AthleteIsolationTest {
         assertTrue(activity.contains("NativeWorkoutPanel(this, ::openPairingSettings)"))
         assertTrue(panel.contains("cooldown, discard, history, settings))"))
         assertFalse(panel.contains("private val profile ="))
+        assertFalse(panel.contains("R.drawable.workout_person_cycling"))
         val profile = host.resolve("AthleteProfileActivity.kt").readText()
         assertTrue(profile.contains("changeAthlete(LocalAthleteChange.Select(choices[which].id))"))
         assertTrue(profile.contains("runtime.changeAthlete(current.id, change)"))

@@ -111,7 +111,7 @@ class WorkoutRecommendationTest {
         val accept = review.substringAfter(".setPositiveButton(\"Proceed\")")
         assertTrue(accept.contains("target.choosePreferredWorkout("))
         assertTrue(panel.contains("iconButton(R.drawable.workout_wand_sparkles,"))
-        assertTrue(panel.contains("listOf(useRecommendation, choose, start,"))
+        assertTrue(panel.contains("listOf(useRecommendation, start,"))
         assertFalse(panel.contains("addView(useRecommendation"))
         assertTrue(panel.contains("useRecommendation.visibility = if (recommendedPlan != null) View.VISIBLE else View.GONE"))
         assertTrue(panel.contains("useRecommendation.setOnClickListener { reviewRecommendation() }"))
