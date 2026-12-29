@@ -45,7 +45,7 @@ class AthleteAvatarTest {
         assertTrue(profile.contains("ListPopupWindow(this)"))
         assertTrue(profile.contains("runtime.setAthleteAvatar(scope, icon)"))
         val picker = host.resolve("IdleAthletePicker.kt").readText()
-        assertTrue(picker.contains("AthleteAvatarDrawable.circle(context, athlete.avatar, 64)"))
+        assertTrue(picker.contains("AthleteAvatarDrawable.circle(context, athlete.avatar, avatarSize)"))
         assertTrue(picker.contains("text = athlete.name"))
         for (icon in AthleteAvatarIcon.entries) {
             assertTrue(File("src/main/res/drawable/avatar_${icon.key.replace('-', '_')}.xml").isFile, icon.key)

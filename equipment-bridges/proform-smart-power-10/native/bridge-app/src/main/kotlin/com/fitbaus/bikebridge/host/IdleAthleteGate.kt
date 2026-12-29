@@ -24,6 +24,13 @@ internal class IdleAthleteGate {
 }
 
 internal object IdleAthleteLayout {
+    fun avatarSizeDp(rowCount: Int): Int = when (rowCount) {
+        1 -> 224
+        2 -> 160
+        3 -> 112
+        else -> 88
+    }
+
     fun rows(count: Int): List<Int> = when (count) {
         0, 1 -> emptyList()
         2 -> listOf(2)

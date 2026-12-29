@@ -36,6 +36,24 @@ class IdleAthletePickerTest {
     }
 
     @Test
+    fun avatarSizesScaleWithRowsAndAvatarAndNameShareCenteredTile() {
+        assertEquals(224, IdleAthleteLayout.avatarSizeDp(1))
+        assertEquals(160, IdleAthleteLayout.avatarSizeDp(2))
+        assertEquals(112, IdleAthleteLayout.avatarSizeDp(3))
+        assertEquals(88, IdleAthleteLayout.avatarSizeDp(4))
+        val picker = File("src/main/kotlin/com/fitbaus/bikebridge/host/IdleAthletePicker.kt").readText()
+        val tile = picker.substringAfter("val button = LinearLayout(context).apply").substringBefore("buttons.add(button)")
+        assertTrue(tile.contains("orientation = LinearLayout.VERTICAL"))
+        assertTrue(tile.contains("gravity = Gravity.CENTER"))
+        assertTrue(tile.contains("LinearLayout.LayoutParams(dp(avatarSize), dp(avatarSize))"))
+        assertTrue(tile.indexOf("addView(ImageView(context)") in 0 until tile.indexOf("addView(TextView(context)"))
+        assertTrue(tile.contains("topMargin = dp(12)"))
+        assertTrue(tile.contains("if (!switching) onSelect(athlete)"))
+        assertFalse(tile.contains("setCompoundDrawables"))
+        assertTrue(picker.contains("dp(avatarSize + 80)"))
+    }
+
+    @Test
     fun pickerShowsOnlyNamesAndCurrentAthleteDismissesWithoutSwitching() {
         val host = File("src/main/kotlin/com/fitbaus/bikebridge/host")
         val picker = host.resolve("IdleAthletePicker.kt").readText()
