@@ -88,16 +88,22 @@ class AthleteIsolationTest {
     }
 
     @Test
-    fun athleteProfilePlacesSexAlongsideHeightInSummaryAndEditor() {
+    fun athleteProfileUsesOneEditableDemographicsRow() {
         val profile = host.resolve("AthleteProfileActivity.kt").readText()
-        assertTrue(profile.contains("height = field(heightColumn, \"Height (in)\")"))
-        assertTrue(profile.contains("heightSexRow.addView(heightColumn,"))
-        assertTrue(profile.contains("heightSexRow.addView(sexRow,"))
-        assertTrue(profile.contains("fields.addView(heightSexRow)"))
-        assertFalse(profile.contains("fields.addView(sexRow)"))
-        val summary = profile.substringAfter("private fun showDemographics()").substringBefore("private fun populateFields()")
-        assertTrue(summary.contains("   ·   Sex:"))
-        assertFalse(summary.contains("\\nSex:"))
+        val row = profile.substringAfter("val demographicsRow =").substringBefore("status = label(")
+        val fields = listOf("Age", "Weight", "Height", "Sex", "VO₂")
+        var previous = -1
+        for (field in fields) {
+            val index = row.indexOf("demographicButton(demographicsRow, \"$field\")")
+            assertTrue(index > previous, field)
+            previous = index
+        }
+        assertFalse(profile.contains("toolbar.addView(edit)"))
+        assertFalse(profile.contains("toolbar.addView(save)"))
+        assertTrue(profile.contains("PopupMenu(this, sex)"))
+        assertTrue(profile.contains("values.copy(userVo2 = number)"))
+        assertTrue(profile.contains("it.saveAthleteProfile(values, owner)"))
+        assertTrue(profile.contains("if (!loaded || busy || !scopeCurrent()) return"))
     }
 
     @Test

@@ -9,8 +9,6 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.View
-import android.view.inputmethod.InputMethodManager
-import android.content.Context
 import android.text.InputType
 import android.text.SpannableString
 import android.text.Spanned
@@ -18,12 +16,13 @@ import android.text.style.AbsoluteSizeSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
+import android.view.WindowManager
+import android.text.TextUtils
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
+import android.widget.PopupMenu
 import android.widget.TextView
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -39,9 +38,6 @@ class AthleteProfileActivity : Activity() {
     private var historicalComparison: HistoricalWorkloadComparison? = null
     private lateinit var athleteSelector: Button
     private var athletes = emptyList<LocalAthlete>()
-    private lateinit var edit: Button
-    private lateinit var editor: LinearLayout
-    private lateinit var demographics: TextView
     private lateinit var historical: TextView
     private lateinit var claimHistory: Button
     private lateinit var workload: TextView
@@ -51,13 +47,11 @@ class AthleteProfileActivity : Activity() {
     private lateinit var fitnessDetails: TextView
     private lateinit var sameBikeDetails: TextView
     private lateinit var diagnostics: LinearLayout
-    private var editing = false
-    private lateinit var age: EditText
-    private lateinit var mass: EditText
-    private lateinit var height: EditText
-    private lateinit var sex: Spinner
-    private lateinit var vo2: EditText
-    private lateinit var save: Button
+    private lateinit var age: Button
+    private lateinit var mass: Button
+    private lateinit var height: Button
+    private lateinit var sex: Button
+    private lateinit var vo2: Button
     private lateinit var refresh: Button
     private lateinit var equipment: Button
     private lateinit var adaptiveToggle: Button
@@ -88,38 +82,29 @@ class AthleteProfileActivity : Activity() {
         toolbar.addView(label("Athlete Profile", 22f), LinearLayout.LayoutParams(0, -2, 1f))
         athleteSelector = Button(this).apply { text = "Athlete"; setOnClickListener { chooseAthlete() } }
         toolbar.addView(athleteSelector)
-        edit = Button(this).apply { text = "Edit profile"; setOnClickListener { setEditing(!editing) } }
-        toolbar.addView(edit)
-        save = Button(this).apply { text = "Save"; visibility = View.GONE; setOnClickListener { saveProfile() } }
-        toolbar.addView(save)
         root.addView(toolbar)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(ScrollView(this).apply { addView(content) }, LinearLayout.LayoutParams(-1, 0, 1f))
         val profileCard = card(content, "Your profile")
-        demographics = label("Loading profile…", 18f)
-        profileCard.addView(demographics)
-        editor = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        profileCard.addView(editor)
-        val fields = editor
-        age = field(fields, "Age (years)")
-        mass = field(fields, "Weight (lb)")
-        val heightSexRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val heightColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        height = field(heightColumn, "Height (in)")
-        heightSexRow.addView(heightColumn, LinearLayout.LayoutParams(0, -2, 1f))
-        val sexRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        sexRow.addView(label("Sex (optional)", 16f), LinearLayout.LayoutParams(0, -2, 1f))
-        sex = Spinner(this).apply {
-            adapter = ArrayAdapter(this@AthleteProfileActivity, android.R.layout.simple_spinner_item,
-                listOf("Not set", "Male", "Female")).apply {
-                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            }
+        val demographicsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        sexRow.addView(sex, LinearLayout.LayoutParams(0, -2, 1f))
-        heightSexRow.addView(sexRow, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
-        fields.addView(heightSexRow)
-        vo2 = field(fields, "User-entered VO₂ (mL/kg/min)")
-        editor.addView(label("All fields optional. User-entered values are unverified and do not change workout targets.", 13f))
+        profileCard.addView(demographicsRow)
+        age = demographicButton(demographicsRow, "Age") {
+            editNumber("Age (years)", currentDemographics().ageYears) { values, number -> values.copy(ageYears = number) }
+        }
+        mass = demographicButton(demographicsRow, "Weight") {
+            editNumber("Weight (lb)", currentDemographics().bodyMassLbs) { values, number -> values.copy(bodyMassLbs = number) }
+        }
+        height = demographicButton(demographicsRow, "Height") {
+            editNumber("Height (in)", currentDemographics().heightInches) { values, number -> values.copy(heightInches = number) }
+        }
+        sex = demographicButton(demographicsRow, "Sex") { chooseSex() }
+        vo2 = demographicButton(demographicsRow, "VO₂") {
+            editNumber("User-entered VO₂ (mL/kg/min)", currentDemographics().userVo2) { values, number -> values.copy(userVo2 = number) }
+        }
+        showDemographics()
         status = label("", 14f)
         content.addView(status)
         val adaptiveCard = card(content, "Workout personalization")
@@ -201,51 +186,100 @@ class AthleteProfileActivity : Activity() {
         return panel
     }
 
+    private fun currentDemographics(): AthleteDemographics = profile?.demographics ?: AthleteDemographics()
+
     private fun showDemographics() {
-        val values = profile?.demographics ?: AthleteDemographics()
+        val values = currentDemographics()
         fun display(value: Double?, unit: String): String =
             value?.let { "${HistoryPresentation.number(it)} $unit" } ?: "Not set"
-        demographics.text = "Age: ${display(values.ageYears, "yr")}   ·   Weight: ${display(values.bodyMassLbs, "lb")}   ·   Height: ${display(values.heightInches, "in")}" +
-            "   ·   Sex: ${values.sex?.let(HistoryPresentation::label) ?: "Not set"}"
-    }
-
-    private fun populateFields() {
-        val values = profile?.demographics ?: AthleteDemographics()
-        age.setText(values.ageYears?.toString().orEmpty())
-        mass.setText(values.bodyMassLbs?.toString().orEmpty())
-        height.setText(values.heightInches?.toString().orEmpty())
-        sex.setSelection(when (values.sex) { "male" -> 1; "female" -> 2; else -> 0 })
-        vo2.setText(values.userVo2?.toString().orEmpty())
-    }
-
-    private fun setEditing(value: Boolean) {
-        if (!loaded || busy) return
-        editing = value
-        editor.visibility = if (value) View.VISIBLE else View.GONE
-        save.visibility = if (value) View.VISIBLE else View.GONE
-        edit.text = if (value) "Cancel edit" else "Edit profile"
-        if (value) populateFields()
-        else {
-            val manager = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            currentFocus?.let { manager.hideSoftInputFromWindow(it.windowToken, 0) }
-            editor.clearFocus()
-            showDemographics()
+        fun update(button: Button, name: String, value: String) {
+            button.text = "$name: $value ▾"
+            button.contentDescription = "$name, $value. Tap to edit."
         }
-        controls()
+        update(age, "Age", display(values.ageYears, "yr"))
+        update(mass, "Weight", display(values.bodyMassLbs, "lb"))
+        update(height, "Height", display(values.heightInches, "in"))
+        update(sex, "Sex", values.sex?.let(HistoryPresentation::label) ?: "Not set")
+        update(vo2, "VO₂", values.userVo2?.let(HistoryPresentation::number) ?: "Not set")
+        vo2.contentDescription = "User-entered VO₂, ${display(values.userVo2, "mL/kg/min")}. Tap to edit."
     }
 
-    private fun field(parent: LinearLayout, name: String): EditText {
-        val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        row.addView(label(name, 16f), LinearLayout.LayoutParams(0, -2, 1f))
+    private fun demographicButton(parent: LinearLayout, name: String, action: () -> Unit): Button =
+        Button(this).apply {
+            text = "$name ▾"
+            setAllCaps(false)
+            textSize = 16f
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.END
+            minimumWidth = 0
+            minWidth = 0
+            minimumHeight = dp(48)
+            setPadding(dp(4), 0, dp(4), 0)
+            setOnClickListener {
+                if (loaded && !busy && scopeCurrent()) action()
+            }
+            parent.addView(this, LinearLayout.LayoutParams(0, dp(48), 1f))
+        }
+
+    private fun chooseSex() {
+        val choices = listOf(null, "male", "female")
+        val labels = listOf("Not set", "Male", "Female")
+        val menu = PopupMenu(this, sex)
+        for (index in choices.indices) {
+            menu.menu.add(0, index + 1, index, labels[index])
+                .setCheckable(true).setChecked(choices[index] == currentDemographics().sex)
+        }
+        menu.menu.setGroupCheckable(0, true, true)
+        menu.setOnMenuItemClickListener { item ->
+            if (loaded && !busy && scopeCurrent()) {
+                val selected = choices[item.itemId - 1]
+                saveProfile(currentDemographics().copy(sex = selected))
+            }
+            true
+        }
+        menu.show()
+    }
+
+    private fun editNumber(name: String, current: Double?, update: (AthleteDemographics, Double?) -> AthleteDemographics) {
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             setSingleLine(true)
             hint = "Not set"
             contentDescription = name
+            setText(current?.toString().orEmpty())
+            selectAll()
         }
-        row.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
-        parent.addView(row)
-        return input
+        val field = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), 0, dp(20), 0)
+            addView(input, LinearLayout.LayoutParams(-1, -2))
+            addView(label("Optional. User-entered values are unverified and do not change workout targets.", 13f))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(name).setView(field)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Clear") { _, _ ->
+                if (loaded && !busy && scopeCurrent()) saveProfile(update(currentDemographics(), null))
+            }
+            .setPositiveButton("Save", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (!loaded || busy || !scopeCurrent()) { dialog.dismiss(); return@setOnClickListener }
+                val value = try {
+                    val raw = input.text.toString().trim()
+                    val number = if (raw.isBlank()) null else raw.toDoubleOrNull()
+                    require(raw.isBlank() || (number != null && number.isFinite())) { "Enter a valid number" }
+                    update(currentDemographics(), number)
+                } catch (error: IllegalArgumentException) {
+                    input.error = error.message ?: "Invalid value"
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                saveProfile(value)
+            }
+        }
+        input.requestFocus()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        dialog.show()
     }
 
     override fun onResume() {
@@ -255,10 +289,9 @@ class AthleteProfileActivity : Activity() {
 
     private fun controls() {
         val enabled = loaded && !busy
-        for (view in listOf(age, mass, height, sex, vo2, save, equipment)) view.isEnabled = enabled
-        athleteSelector.isEnabled = enabled && !editing
-        edit.isEnabled = enabled
-        adaptiveToggle.isEnabled = enabled && !editing
+        for (view in listOf(age, mass, height, sex, vo2, equipment)) view.isEnabled = enabled
+        athleteSelector.isEnabled = enabled
+        adaptiveToggle.isEnabled = enabled
         claimHistory.isEnabled = enabled && !evidenceBusy && (historicalOverview?.unassigned ?: 0) > 0
         refresh.isEnabled = enabled && !evidenceBusy
         progressionAction.isEnabled = enabled && !evidenceBusy
@@ -299,7 +332,6 @@ class AthleteProfileActivity : Activity() {
                 athleteSelector.text = "${active.name} ▾"
                 athleteSelector.contentDescription = "Switch athlete · ${active.name}"
                 profile = saved
-                populateFields()
                 showDemographics()
                 loaded = true
                 controls()
@@ -319,7 +351,7 @@ class AthleteProfileActivity : Activity() {
     private fun toggleAdaptive() {
         val scope = openedScope ?: return
         val runtime = NativeBridgeService.instance?.workoutRuntime() ?: return
-        if (!loaded || busy || editing || !scopeCurrent()) return
+        if (!loaded || busy || !scopeCurrent()) return
         busy = true
         controls()
         runtime.setAdaptiveEnabled(scope, !runtime.adaptiveEnabled()) { result ->
@@ -336,7 +368,7 @@ class AthleteProfileActivity : Activity() {
     }
 
     private fun chooseAthlete() {
-        if (!loaded || busy || editing) return
+        if (!loaded || busy) return
         val current = athletes.singleOrNull { it.active } ?: return
         val choices = athletes.filterNot { it.active }
         val labels = choices.map { "Switch to ${it.name}" } + listOf("Add athlete", "Rename ${current.name}")
@@ -370,7 +402,7 @@ class AthleteProfileActivity : Activity() {
     }
 
     private fun changeAthlete(change: LocalAthleteChange) {
-        if (busy || editing || !loaded) return
+        if (busy || !loaded) return
         if (!scopeCurrent()) { finish(); return }
         val current = athletes.single { it.active }
         val runtime = NativeBridgeService.instance?.workoutRuntime()
@@ -404,22 +436,15 @@ class AthleteProfileActivity : Activity() {
         }
     }
 
-    private fun saveProfile() {
-        if (!loaded || busy) return
-        val values = try {
-            AthleteDemographics.parse(age.text.toString(), mass.text.toString(), height.text.toString(),
-                when (sex.selectedItemPosition) { 1 -> "male"; 2 -> "female"; else -> null }, vo2.text.toString())
-        } catch (error: IllegalArgumentException) {
-            status.text = error.message ?: "Invalid profile"
-            return
-        }
+    private fun saveProfile(values: AthleteDemographics) {
+        if (!loaded || busy || !scopeCurrent()) return
+        if (values == currentDemographics()) return
         status.text = "Saving…"
         val owner = athletes.single { it.active }.id
         runDatabase({ it.saveAthleteProfile(values, owner) }) { result ->
             result.onSuccess {
                 profile = it
                 status.text = "Profile saved"
-                setEditing(false)
                 showDemographics()
                 renderFitness()
             }.onFailure { status.text = "Unable to save profile. Your previous saved values are unchanged." }
@@ -610,7 +635,7 @@ class AthleteProfileActivity : Activity() {
         progressionLoading = true
         progressionAction.text = "Analyzing progression…"
         historicalProgression.removeAllViews()
-        historicalProgression.addView(label("Reading retained training and cardiovascular evidence. You can edit, save or leave Profile.", 14f))
+        historicalProgression.addView(label("Reading retained training and cardiovascular evidence. You can edit your profile or leave this screen.", 14f))
         controls()
         evidenceTask = evidenceWorker.submit {
             val result = runCatching {
@@ -755,7 +780,7 @@ class AthleteProfileActivity : Activity() {
             historicalInventory = null
             historicalComparison = null
             renderFitness()
-            inventory.text = "Reading historical workout evidence… You can edit, save or leave Profile."
+            inventory.text = "Reading historical workout evidence… You can edit your profile or leave this screen."
         } else if (historicalComparison == null) {
             refresh.text = "Analyze historical evidence"
             inventory.text = "Historical analysis is optional. Tap Analyze historical evidence to run it."
