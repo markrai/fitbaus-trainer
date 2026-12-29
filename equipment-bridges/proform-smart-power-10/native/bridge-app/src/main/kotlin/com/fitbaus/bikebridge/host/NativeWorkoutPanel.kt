@@ -185,7 +185,10 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         if (busy || target.historyImportStatus().running || selectionDialog != null || !target.view().ready || target.view().session?.terminal == false) return
         val owner = selectedAthleteId ?: return
         val plans = target.plans()
-        val names = listOf("Freestyle · open-ended") + plans.map { it.name + " · " + it.totalSec / 60 + " min" }
+        val names = listOf("Freestyle · open-ended") + plans.map { plan ->
+            val seconds = target.adaptivePreview(plan.id)?.plan?.totalSec ?: plan.totalSec
+            plan.name + " · " + seconds / 60 + " min"
+        }
         val dialog = AlertDialog.Builder(activity).setTitle("Choose workout")
             .setItems(names.toTypedArray()) { _, index ->
                 if (runtime === target && hostResumed && selectedAthleteId == owner && target.view().session?.terminal != false) {
@@ -258,7 +261,7 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             val remaining = duration(((phaseState.remainingMs + 999L) / 1000L) * 1000L)
             "$prefix${phaseName(p)}  |  $remaining left  |  HR ${p.heartRate.display} BPM"
         } else if (!live && selected != null) {
-            "${selected.totalSec / 60} min"
+            "${(displayedAdaptivePlan?.plan?.totalSec ?: selected.totalSec) / 60} min"
         } else if (!live && unavailablePreference) "Saved workout unavailable · choose a workout or start Freestyle"
         else if (!live && ready && runtime?.plans().isNullOrEmpty()) "Structured workouts unavailable" else ""
         setText(phase, phaseText)
@@ -360,12 +363,13 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         val publication = if (showRecommendation) runtime?.recommendation() else null
         val recommendation = publication?.recommendation
         val recommendedPlan = recommendation?.let { value -> runtime?.plans()?.firstOrNull { it.id == value.planId } }
+        val recommendedDuration = recommendedPlan?.let { runtime?.adaptivePreview(it.id)?.plan?.totalSec ?: it.totalSec }
         val recommendationText = when {
             !showRecommendation -> ""
             publication == null -> "Finding your next workout…"
             publication.failed -> "Recommendation unavailable. Choose any workout."
             recommendation == null || recommendedPlan == null -> "No recommendation available. Choose any workout."
-            else -> "Recommended: ${recommendedPlan.name} · ${recommendedPlan.totalSec / 60} min\n" +
+            else -> "Recommended: ${recommendedPlan.name} · ${requireNotNull(recommendedDuration) / 60} min\n" +
                 recommendation.reason + "\n" +
                 "Last 7 days: ${recommendation.recentRides} rides · ${recommendation.recentMinutes} min" +
                 (if (recommendation.reportedMinutes > 0) " (${recommendation.reportedMinutes} legacy reported)" else "")

@@ -15,6 +15,7 @@ public data class FrozenWorkoutPlan(public val payload: String) {
             require(phase.intensityId == receipt.evidence.intensity &&
                 phase.heartRate.min == receipt.min && phase.heartRate.max == receipt.max &&
                 phase.heartRate.display == "${receipt.min}–${receipt.max}")
+            receipt.progression?.let { require(plan.sustainSec == it.nextSec) }
         }
     }
     public val sourceSha256: String get() = catalog.sourceSha256

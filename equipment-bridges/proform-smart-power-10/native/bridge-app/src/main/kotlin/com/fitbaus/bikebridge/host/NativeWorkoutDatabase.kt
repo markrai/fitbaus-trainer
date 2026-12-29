@@ -353,7 +353,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         }
     }
 
-    fun adaptiveResponses(athleteId: String, now: Long): List<com.fitbaus.workout.AdaptiveResponseEvidence> =
+    fun adaptiveResponses(athleteId: String, now: Long): AdaptiveResponseSet =
         readForAthlete(athleteId) { AdaptiveResponseReader(this, readableDatabase).read(athleteId, now) }
 
     fun recommendationHistory(athleteId: String, now: Long): List<RecommendationRide> =

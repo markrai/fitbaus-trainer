@@ -823,3 +823,59 @@ availability of useful responses in private history, console latency,
 physical control behavior and multi-rider qualification remain pending
 operator testing. No claim of independently qualified watts or clinical
 fitness calibration is made.
+
+
+## HE.4.3 — Performance-driven progression
+
+The next prescription now uses the latest actual native frozen plan,
+rather than treating every workout as a fresh catalog bootstrap.
+For each supported sustained-work plan, replay its planned and completed
+sustain time (excluding warmup and cooldown), frozen HR target, starting
+level and the observed response. Use up to sixteen recent current-epoch
+native structured sessions and the existing historical response fallback.
+The reader retains attempts without an admissible response so a newer
+inconclusive ride cannot be skipped to manufacture an increase from
+older evidence. If the latest exact-plan attempt has no usable response,
+return the standard catalog plan explicitly; do not treat missing HR
+as evidence of poor fitness. Historical reports can still bootstrap
+HE.4.2 targets when no exact-plan native attempt exists.
+
+The performance policy is deliberately tunable:
+* Extend only after two consecutive usable same-plan rides, within 28
+  days of one another, each completing at least 95% of its own frozen
+  sustain duration with observed HR inside its actual band and a stable
+  observed level at least the prescribed starting level. The two
+  prescriptions must have the same duration, HR band and starting level,
+  and observed levels must match.
+* Shorten after a ride ends below 80% of its frozen sustained duration
+  with observed HR at least 3 BPM above the actual upper target.
+  An early finish alone does not establish fatigue.
+* Otherwise hold the previous sustained duration. Change by one step
+  (5% of original sustained duration rounded down to whole minutes,
+  minimum one minute, maximum five minutes), bounded to 80–110% of
+  catalog sustain and at least three minutes. A newly extended duration
+  needs its own comparable pair before another extension. Warmup,
+  cooldown, cadence guidance and intervals are unchanged.
+* Preserve the previous target band and do not raise the starting level
+  during duration changes. Ease the starting level by at most one if
+  a response exceeds its prior ceiling or the observed level is below
+  the prescribed initial level, still within R7–R9. On an unchanged
+  standard prescription retain HE.4.2 response-based HR/load bootstrap;
+  a partial ride cannot bootstrap an elevated starting level.
+
+Show actual personalized total duration in the picker, recommendation
+and preview, and store a v2 frozen receipt with the previous target,
+previous and completed sustain times, next duration, decision and
+corroborating session ID where relevant. Older v1 receipts and standard
+plans remain readable. Old application versions cannot decode v2
+personalized payloads. No SQLite migration, new resistance commands,
+or absolute power/VO2 promotion. The production bridge continues to
+show resistance guidance; automatic resistance actuation remains
+restricted to the existing staging-control path. The adaptive toggle
+still restores standard prescriptions for subsequent workouts.
+
+HE.5 is actual riding and tuning, including verifying which retained
+responses qualify, duration transitions, manual guidance, responsiveness
+and rider-specific behavior. The initial thresholds and bounds are
+engineering heuristics, not measured physiological limits. No physical
+console testing has been performed in this PR.
