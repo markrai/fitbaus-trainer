@@ -26,7 +26,7 @@ class AthleteProfileResponsivenessTest {
         val controls = activity.substringAfter("private fun controls()").substringBefore("private fun <T> runDatabase(")
         val evidence = activity.substringAfter("private fun loadEvidence(").substringBefore("override fun onDestroy()")
         assertTrue(controls.contains("val enabled = loaded && !busy"))
-        assertTrue(controls.contains("listOf(age, mass, height, sex, vo2, equipment)"))
+        assertTrue(controls.contains("listOf(age, mass, height, sex, vo2, avatar, equipment)"))
         assertTrue(controls.contains("refresh.isEnabled = enabled && !evidenceBusy"))
         assertTrue(activity.contains("if (!busy) finish()"))
         assertTrue(evidence.contains("evidenceWorker.submit"))

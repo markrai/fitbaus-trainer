@@ -2,10 +2,12 @@
 
 package com.fitbaus.bikebridge.host
 
+import java.io.File
 import kotlin.random.Random
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class AthleteAvatarTest {
@@ -27,5 +29,26 @@ class AthleteAvatarTest {
         }
         assertNotEquals(AthletePreferenceKeys.avatar("a"), AthletePreferenceKeys.avatar("b"))
         assertNotEquals(AthletePreferenceKeys.avatar("a"), AthletePreferenceKeys.plan("a"))
+    }
+
+    @Test
+    fun avatarWritesAreScopedAndPickerUsesPersistedAppearance() {
+        val host = File("src/main/kotlin/com/fitbaus/bikebridge/host")
+        val runtime = host.resolve("NativeWorkoutRuntime.kt").readText()
+        val setter = runtime.substringAfter("fun setAthleteAvatar(").substringBefore("fun athleteScope()")
+        assertTrue(setter.contains("athleteScope() != scope -> WorkoutResult.REJECTED"))
+        assertTrue(setter.contains("preferences.saveAvatar(scope.athleteId, icon)"))
+        assertTrue(setter.contains("if (it.id == scope.athleteId) it.copy(avatar = saved)"))
+        val preferences = host.resolve("AthleteWorkoutPreferences.kt").readText()
+        assertTrue(preferences.contains("putString(AthletePreferenceKeys.avatar(athleteId), next.encode()).commit()"))
+        val profile = host.resolve("AthleteProfileActivity.kt").readText()
+        assertTrue(profile.contains("ListPopupWindow(this)"))
+        assertTrue(profile.contains("runtime.setAthleteAvatar(scope, icon)"))
+        val picker = host.resolve("IdleAthletePicker.kt").readText()
+        assertTrue(picker.contains("AthleteAvatarDrawable.circle(context, athlete.avatar, 64)"))
+        assertTrue(picker.contains("text = athlete.name"))
+        for (icon in AthleteAvatarIcon.entries) {
+            assertTrue(File("src/main/res/drawable/avatar_${icon.key.replace('-', '_')}.xml").isFile, icon.key)
+        }
     }
 }

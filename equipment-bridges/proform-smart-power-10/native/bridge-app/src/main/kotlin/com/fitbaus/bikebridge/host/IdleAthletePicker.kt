@@ -82,6 +82,9 @@ internal class IdleAthletePicker(
                     contentDescription = athlete.name
                     setAllCaps(false)
                     textSize = 22f
+                    gravity = Gravity.CENTER
+                    setCompoundDrawables(null, AthleteAvatarDrawable.circle(context, athlete.avatar, 64), null, null)
+                    compoundDrawablePadding = dp(6)
                     setTextColor(Color.WHITE)
                     maxLines = 3
                     ellipsize = TextUtils.TruncateAt.END
@@ -92,7 +95,7 @@ internal class IdleAthletePicker(
                 row.addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
             }
             if (sideWeight > 0) row.addView(View(context), LinearLayout.LayoutParams(0, 1, sideWeight))
-            grid.addView(row, LinearLayout.LayoutParams(-1, dp(88), 1f))
+            grid.addView(row, LinearLayout.LayoutParams(-1, dp(116), 1f))
             offset += count
         }
         setSwitching(false)

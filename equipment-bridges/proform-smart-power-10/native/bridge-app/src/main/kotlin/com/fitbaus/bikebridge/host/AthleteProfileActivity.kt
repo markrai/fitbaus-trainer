@@ -18,6 +18,8 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.text.TextUtils
+import android.widget.ArrayAdapter
+import android.widget.ListPopupWindow
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -52,6 +54,7 @@ class AthleteProfileActivity : Activity() {
     private lateinit var height: Button
     private lateinit var sex: Button
     private lateinit var vo2: Button
+    private lateinit var avatar: Button
     private lateinit var refresh: Button
     private lateinit var equipment: Button
     private lateinit var adaptiveToggle: Button
@@ -104,6 +107,7 @@ class AthleteProfileActivity : Activity() {
         vo2 = demographicButton(demographicsRow, "VO₂") {
             editNumber("User-entered VO₂ (mL/kg/min)", currentDemographics().userVo2) { values, number -> values.copy(userVo2 = number) }
         }
+        avatar = demographicButton(demographicsRow, "Avatar") { chooseAvatar() }
         showDemographics()
         status = label("", 14f)
         content.addView(status)
@@ -202,6 +206,7 @@ class AthleteProfileActivity : Activity() {
         update(sex, "Sex", values.sex?.let(HistoryPresentation::label) ?: "Not set")
         update(vo2, "VO₂", values.userVo2?.let(HistoryPresentation::number) ?: "Not set")
         vo2.contentDescription = "User-entered VO₂, ${display(values.userVo2, "mL/kg/min")}. Tap to edit."
+        showAvatar()
     }
 
     private fun demographicButton(parent: LinearLayout, name: String, action: () -> Unit): Button =
@@ -240,6 +245,68 @@ class AthleteProfileActivity : Activity() {
         menu.show()
     }
 
+    private fun currentAvatar(): AthleteAvatar? {
+        val scope = openedScope ?: return null
+        val runtime = NativeBridgeService.instance?.workoutRuntime() ?: return null
+        if (runtime.athleteScope() != scope) return null
+        return runtime.athleteRoster().firstOrNull { it.id == scope.athleteId }?.avatar
+    }
+
+    private fun showAvatar() {
+        val value = currentAvatar()
+        avatar.text = "Avatar ▾"
+        avatar.contentDescription = "Avatar, ${value?.icon?.label ?: "Not set"}. Tap to select."
+        avatar.setCompoundDrawables(AthleteAvatarDrawable.icon(this, value?.icon, value?.color ?: Color.LTGRAY, 24), null, null, null)
+        avatar.compoundDrawablePadding = dp(4)
+    }
+
+    private fun chooseAvatar() {
+        val scope = openedScope ?: return
+        val runtime = NativeBridgeService.instance?.workoutRuntime() ?: return
+        if (!loaded || busy || runtime.athleteScope() != scope) return
+        val selected = currentAvatar()
+        val choices = AthleteAvatarIcon.entries
+        val adapter = object : ArrayAdapter<AthleteAvatarIcon>(this, android.R.layout.simple_list_item_1, choices) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val row = super.getView(position, convertView, parent) as TextView
+                val item = choices[position]
+                row.text = item.label + if (item == selected?.icon) " ✓" else ""
+                val color = selected?.takeIf { it.icon == item }?.color ?: Color.LTGRAY
+                row.setCompoundDrawables(AthleteAvatarDrawable.icon(this@AthleteProfileActivity, item,
+                    color, 26), null, null, null)
+                row.compoundDrawablePadding = dp(12)
+                return row
+            }
+        }
+        val popup = ListPopupWindow(this)
+        popup.anchorView = avatar
+        popup.width = dp(220)
+        popup.setModal(true)
+        popup.setAdapter(adapter)
+        popup.setOnItemClickListener { _, _, position, _ ->
+            popup.dismiss()
+            if (!loaded || busy || !scopeCurrent() || runtime.athleteScope() != scope) return@setOnItemClickListener
+            val icon = choices[position]
+            if (selected?.icon == icon) return@setOnItemClickListener
+            busy = true
+            controls()
+            status.text = "Saving avatar…"
+            runtime.setAthleteAvatar(scope, icon) { result ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (!scopeCurrent()) { finish(); return@runOnUiThread }
+                    busy = false
+                    controls()
+                    showAvatar()
+                    status.text = if (result == com.fitbaus.workout.WorkoutResult.APPLIED) "Avatar saved"
+                        else "Unable to save avatar"
+                }
+            }
+        }
+        popup.show()
+    }
+
+    @Suppress("DEPRECATION")
     private fun editNumber(name: String, current: Double?, update: (AthleteDemographics, Double?) -> AthleteDemographics) {
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
@@ -289,7 +356,7 @@ class AthleteProfileActivity : Activity() {
 
     private fun controls() {
         val enabled = loaded && !busy
-        for (view in listOf(age, mass, height, sex, vo2, equipment)) view.isEnabled = enabled
+        for (view in listOf(age, mass, height, sex, vo2, avatar, equipment)) view.isEnabled = enabled
         athleteSelector.isEnabled = enabled
         adaptiveToggle.isEnabled = enabled
         claimHistory.isEnabled = enabled && !evidenceBusy && (historicalOverview?.unassigned ?: 0) > 0

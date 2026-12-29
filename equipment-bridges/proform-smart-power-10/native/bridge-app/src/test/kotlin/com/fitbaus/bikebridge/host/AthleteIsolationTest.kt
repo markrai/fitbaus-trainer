@@ -91,7 +91,7 @@ class AthleteIsolationTest {
     fun athleteProfileUsesOneEditableDemographicsRow() {
         val profile = host.resolve("AthleteProfileActivity.kt").readText()
         val row = profile.substringAfter("val demographicsRow =").substringBefore("status = label(")
-        val fields = listOf("Age", "Weight", "Height", "Sex", "VO₂")
+        val fields = listOf("Age", "Weight", "Height", "Sex", "VO₂", "Avatar")
         var previous = -1
         for (field in fields) {
             val index = row.indexOf("demographicButton(demographicsRow, \"$field\")")
