@@ -29,10 +29,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
 class AthleteProfileActivity : Activity() {
-    companion object {
-        internal const val EXTRA_SELECT_ATHLETE = "select_athlete"
-    }
-
     private val worker = Executors.newSingleThreadExecutor()
     private val evidenceWorker = Executors.newSingleThreadExecutor()
     private var evidenceTask: Future<*>? = null
@@ -297,6 +293,7 @@ class AthleteProfileActivity : Activity() {
                 athletes = local
                 val active = local.single { it.active }
                 athleteSelector.text = "${active.name} ▾"
+                athleteSelector.contentDescription = "Switch athlete · ${active.name}"
                 profile = saved
                 populateFields()
                 showDemographics()
@@ -305,10 +302,6 @@ class AthleteProfileActivity : Activity() {
                 status.text = ""
                 showAdaptiveSetting()
                 renderFitness()
-                if (intent.getBooleanExtra(EXTRA_SELECT_ATHLETE, false)) {
-                    intent.removeExtra(EXTRA_SELECT_ATHLETE)
-                    chooseAthlete()
-                }
                 loadEvidence(includeHistory = false)
             }.onFailure { status.text = "Unable to load profile. Reopen Profile to retry." }
         }

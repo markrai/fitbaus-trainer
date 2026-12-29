@@ -1,4 +1,4 @@
-Lucide play, pause, rotate-cw and rotate-ccw icons
+Lucide play, pause, rotate-cw, rotate-ccw, square-library, person-cycling and user-round icons
 https://github.com/lucide-icons/lucide
 
 ISC License
