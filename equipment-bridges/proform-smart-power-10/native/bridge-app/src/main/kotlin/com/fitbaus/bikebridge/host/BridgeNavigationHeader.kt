@@ -23,10 +23,27 @@ internal class BridgeNavigationHeader(
     private val context: Context,
     private val onSelectMode: (ArcadeMode) -> Unit,
     private val onOpenSettings: () -> Unit,
+    private val onOpenProfile: () -> Unit,
     private val onTrackerPicker: (ArcadeMode) -> Unit,
 ) {
     private val modeTabs = HashMap<ArcadeMode, TextView>()
+    private val profile = profileButton()
+    private var displayedAvatar: AthleteAvatar? = null
     val view: View = buildTitleRow()
+
+    fun bindProfile(athlete: LocalAthlete?, enabled: Boolean) {
+        val avatar = athlete?.avatar
+        if (displayedAvatar != avatar) {
+            displayedAvatar = avatar
+            profile.setImageDrawable(AthleteAvatarDrawable.icon(context, avatar?.icon, avatar?.color ?: PRIMARY, PROFILE_ICON_DP))
+        }
+        val description = athlete?.let { "Athlete profile · ${it.name}" } ?: "Athlete profile"
+        if (profile.contentDescription != description) profile.contentDescription = description
+        if (profile.isEnabled != enabled) {
+            profile.isEnabled = enabled
+            profile.alpha = if (enabled) 1f else 0.4f
+        }
+    }
 
     fun render(mode: ArcadeMode) {
         for ((tabMode, tab) in modeTabs) styleTab(tab, tabMode == mode)
@@ -93,27 +110,27 @@ internal class BridgeNavigationHeader(
         scrollerLp.leftMargin = dp(GAME_TAB_GAP_DP)
         row.addView(tabScroller, scrollerLp)
 
-        val settingsLp = LinearLayout.LayoutParams(dp(SETTINGS_TOUCH_DP), dp(SETTINGS_TOUCH_DP))
-        settingsLp.leftMargin = dp(GAME_TAB_GAP_DP)
-        row.addView(settingsButton(), settingsLp)
+        val profileLp = LinearLayout.LayoutParams(dp(PROFILE_TOUCH_DP), dp(PROFILE_TOUCH_DP))
+        profileLp.leftMargin = dp(GAME_TAB_GAP_DP)
+        row.addView(profile, profileLp)
         return row
     }
 
-    private fun settingsButton(): ImageButton {
+    private fun profileButton(): ImageButton {
         val button = ImageButton(context)
-        button.setImageResource(R.drawable.ic_settings)
-        button.scaleType = ImageView.ScaleType.CENTER
-        button.contentDescription = context.getString(R.string.open_bike_bridge_settings)
-        val iconPad = dp((SETTINGS_TOUCH_DP - SETTINGS_ICON_DP) / 2)
+        button.setImageResource(R.drawable.workout_user_round)
+        button.scaleType = ImageView.ScaleType.FIT_CENTER
+        button.contentDescription = "Athlete profile"
+        val iconPad = dp((PROFILE_TOUCH_DP - PROFILE_ICON_DP) / 2)
         button.setPadding(iconPad, iconPad, iconPad, iconPad)
-        button.background = settingsButtonBackground()
+        button.background = profileButtonBackground()
         button.isClickable = true
         button.isFocusable = true
-        button.setOnClickListener { onOpenSettings() }
+        button.setOnClickListener { onOpenProfile() }
         return button
     }
 
-    private fun settingsButtonBackground(): StateListDrawable {
+    private fun profileButtonBackground(): StateListDrawable {
         val pressed = GradientDrawable()
         pressed.setColor(DIVIDER)
         pressed.cornerRadius = dp(4).toFloat()
@@ -169,8 +186,8 @@ internal class BridgeNavigationHeader(
 
     private companion object {
         const val GAME_TAB_GAP_DP = 12
-        const val SETTINGS_TOUCH_DP = 48
-        const val SETTINGS_ICON_DP = 24
+        const val PROFILE_TOUCH_DP = 48
+        const val PROFILE_ICON_DP = 28
         val PRIMARY: Int = Color.WHITE
         val MUTE: Int = Color.rgb(140, 140, 140)
         val DIVIDER: Int = Color.rgb(48, 48, 48)

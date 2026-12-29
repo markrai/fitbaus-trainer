@@ -213,14 +213,14 @@ class ArcadeModeTest {
     }
 
     @Test
-    fun gameTabsScrollWhileTheSettingsGearStaysFixed() {
+    fun gameTabsScrollWhileTheProfileButtonStaysFixed() {
         val source = File("src/main/kotlin/com/fitbaus/bikebridge/host/BridgeNavigationHeader.kt").readText()
-        val row = source.substring(source.indexOf("private fun buildTitleRow()"), source.indexOf("private fun settingsButton()"))
+        val row = source.substring(source.indexOf("private fun buildTitleRow()"), source.indexOf("private fun profileButton()"))
         assertTrue(row.contains("HorizontalScrollView(context)"))
         assertTrue(row.contains("tabScroller.isFillViewport = true"))
-        assertTrue(row.contains("LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)"), "tabs take only the space left between brand and gear")
-        assertTrue(row.indexOf("row.addView(tabScroller") < row.indexOf("row.addView(settingsButton()"), "gear is a direct row child after the tabs")
-        assertTrue(row.contains("LinearLayout.LayoutParams(dp(SETTINGS_TOUCH_DP), dp(SETTINGS_TOUCH_DP))"), "fixed 48 dp gear target")
+        assertTrue(row.contains("LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)"), "tabs take only the space left between brand and profile")
+        assertTrue(row.indexOf("row.addView(tabScroller") < row.indexOf("row.addView(profile, profileLp)"), "profile is a direct row child after the tabs")
+        assertTrue(row.contains("LinearLayout.LayoutParams(dp(PROFILE_TOUCH_DP), dp(PROFILE_TOUCH_DP))"), "fixed 48 dp profile target")
     }
 
     @Test
@@ -516,13 +516,12 @@ class ArcadeModeTest {
         assertTrue(header.contains("onOpenSettings()"))
         assertTrue(header.contains("BuildConfig.VERSION_NAME"), "header version comes from installed BuildConfig")
         assertTrue(header.contains("BridgeUiStateMapper.versionLabel"), "header formats BuildConfig with a single v prefix")
-        assertTrue(header.contains("R.drawable.ic_settings"), "visible settings gear uses vector icon")
-        assertTrue(header.contains("R.string.open_bike_bridge_settings"), "settings gear has accessible content description")
-        assertTrue(header.contains("settingsButton()"), "header exposes a dedicated settings control")
-        assertTrue(
-            header.indexOf("settingsButton()") > header.indexOf("tabGroup(ArcadeMode.Bricks, ArcadeMode.Math, ArcadeMode.Flak, ArcadeMode.TrailRide, ArcadeMode.GhoulRun, ArcadeMode.Biketris)"),
-            "settings gear stays after navigation tabs",
-        )
+        val panel = File("src/main/kotlin/com/fitbaus/bikebridge/host/NativeWorkoutPanel.kt").readText()
+        assertTrue(panel.contains("R.drawable.ic_settings"), "visible settings gear uses vector icon")
+        assertTrue(panel.contains("R.string.open_bike_bridge_settings"), "settings gear has accessible content description")
+        assertTrue(header.contains("profileButton()"), "header exposes a dedicated profile control")
+        assertTrue(header.contains("row.addView(profile, profileLp)"))
+        assertTrue(source.contains("onOpenProfile = ::openAthleteProfile"))
     }
 
     @Test

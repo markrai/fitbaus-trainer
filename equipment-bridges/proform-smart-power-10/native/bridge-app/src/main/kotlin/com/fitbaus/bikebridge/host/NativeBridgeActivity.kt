@@ -437,6 +437,8 @@ class NativeBridgeActivity : Activity() {
         else null
         dashboardContent.bind(state, telemetry, heartRate, service?.httpError(), targets)
         if (modeController.mode == ArcadeMode.Dashboard) workoutPanel.bind(service?.workoutRuntime())
+        val profileRuntime = service?.workoutRuntime()
+        navigationHeader.bindProfile(profileRuntime?.activeAthlete(), workoutPanel.profileAvailable(profileRuntime))
         updateIdleAthletePicker(service?.workoutRuntime(), BridgeUiStateMapper.currentValue(telemetry?.rpm))
         val mediaHud = when (modeController.mode) {
             ArcadeMode.YouTube -> youtubeContent.hud
@@ -731,6 +733,7 @@ class NativeBridgeActivity : Activity() {
             this,
             onSelectMode = modeController::select,
             onOpenSettings = ::openPairingSettings,
+            onOpenProfile = ::openAthleteProfile,
             onTrackerPicker = { trackerPicker.show(it) },
         )
         val titleRow = navigationHeader.view
@@ -747,7 +750,7 @@ class NativeBridgeActivity : Activity() {
 
         val contentHost = FrameLayout(this)
         dashboardContent = BridgeDashboardView(this)
-        workoutPanel = NativeWorkoutPanel(this)
+        workoutPanel = NativeWorkoutPanel(this, ::openPairingSettings)
         dashboardContent.setWorkoutContent(workoutPanel)
         contentHost.addView(
             dashboardContent,
@@ -845,6 +848,13 @@ class NativeBridgeActivity : Activity() {
             },
         )
         return floating
+    }
+
+    private fun openAthleteProfile() {
+        if (!resumed || isFinishing || isDestroyed) return
+        val runtime = NativeBridgeService.instance?.workoutRuntime()
+        if (!workoutPanel.profileAvailable(runtime)) return
+        startActivity(Intent(this, AthleteProfileActivity::class.java))
     }
 
     private fun openPairingSettings() {
