@@ -100,6 +100,28 @@ internal class NativeWorkoutRuntime(
 
     fun athleteRoster(): List<LocalAthlete> = if (closed) emptyList() else localAthleteRoster
 
+    private fun withAvatar(athlete: LocalAthlete): LocalAthlete =
+        athlete.copy(avatar = runCatching { preferences.avatar(athlete.id) }.getOrNull())
+
+    fun setAthleteAvatar(scope: AthleteScope, icon: AthleteAvatarIcon, onResult: (WorkoutResult) -> Unit) {
+        if (closed) { onResult(WorkoutResult.STORAGE_FAILED); return }
+        worker.execute {
+            val result = when {
+                closed || !coordinator.view().ready -> WorkoutResult.STORAGE_FAILED
+                athleteScope() != scope -> WorkoutResult.REJECTED
+                else -> try {
+                    val saved = preferences.saveAvatar(scope.athleteId, icon)
+                    localAthleteRoster = localAthleteRoster.map {
+                        if (it.id == scope.athleteId) it.copy(avatar = saved) else it
+                    }
+                    selection = selection?.let { it.copy(athlete = it.athlete.copy(avatar = saved)) }
+                    WorkoutResult.APPLIED
+                } catch (_: Exception) { WorkoutResult.STORAGE_FAILED }
+            }
+            try { onResult(result) } catch (_: Exception) { Log.w(TAG, "Avatar setting callback failed") }
+        }
+    }
+
     fun athleteScope(): AthleteScope? = selection?.scope
 
     fun preferredPlanId(athleteId: String): String? = preferredWorkout?.takeIf { it.athleteId == athleteId }?.planId
@@ -167,7 +189,7 @@ internal class NativeWorkoutRuntime(
         }
         val scope = selection?.scope?.takeIf { it.athleteId == athlete.id }
             ?: AthleteScope(athlete.id, UUID.randomUUID().toString())
-        selection = AthleteSelection(athlete, scope)
+        selection = AthleteSelection(withAvatar(athlete), scope)
         if (previous != athlete.id) runCatching { onAthleteSelected(scope, onlyAthlete) }
             .onFailure { Log.w(TAG, "Athlete peripheral binding unavailable") }
     }
@@ -215,7 +237,7 @@ internal class NativeWorkoutRuntime(
                 check(expectedScope == null || athleteScope() == expectedScope) { "Selected athlete changed; try again" }
                 database.changeAthlete(expectedId, change).also {
                     publishAthlete(it, onlyAthlete = false)
-                    localAthleteRoster = runCatching { database.localAthletes() }.getOrDefault(emptyList())
+                    localAthleteRoster = runCatching { database.localAthletes() }.getOrDefault(emptyList()).map(::withAvatar)
                 }
             }
             try { onResult(result) } catch (_: Exception) { Log.w(TAG, "Athlete selection callback failed") }
@@ -598,7 +620,7 @@ internal class NativeWorkoutRuntime(
             runCatching {
                 val athletes = database.localAthletes()
                 publishAthlete(athletes.single { it.active }, athletes.size == 1)
-                localAthleteRoster = athletes
+                localAthleteRoster = athletes.map(::withAvatar)
             }.onFailure { Log.w(TAG, "Athlete publication unavailable") }
         }
         latestCue = cueTracker.update(latest, SystemClock.elapsedRealtime())

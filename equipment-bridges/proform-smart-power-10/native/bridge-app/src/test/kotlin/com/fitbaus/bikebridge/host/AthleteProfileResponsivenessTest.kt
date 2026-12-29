@@ -12,8 +12,8 @@ class AthleteProfileResponsivenessTest {
 
     @Test
     fun loadingAndSavingDemographicsDoNotRequireHistoricalReplay() {
-        val load = activity.substringAfter("private fun loadProfile()").substringBefore("private fun saveProfile()")
-        val save = activity.substringAfter("private fun saveProfile()").substringBefore("private fun confirmEquipment()")
+        val load = activity.substringAfter("private fun loadProfile()").substringBefore("private fun saveProfile(")
+        val save = activity.substringAfter("private fun saveProfile(").substringBefore("private fun confirmEquipment()")
         assertTrue(load.contains("loadEvidence(includeHistory = false)"))
         assertTrue(save.contains("renderFitness()"))
         assertFalse(save.contains("loadEvidence("))
@@ -26,7 +26,7 @@ class AthleteProfileResponsivenessTest {
         val controls = activity.substringAfter("private fun controls()").substringBefore("private fun <T> runDatabase(")
         val evidence = activity.substringAfter("private fun loadEvidence(").substringBefore("override fun onDestroy()")
         assertTrue(controls.contains("val enabled = loaded && !busy"))
-        assertTrue(controls.contains("listOf(age, mass, height, sex, vo2, save, equipment)"))
+        assertTrue(controls.contains("listOf(age, mass, height, sex, vo2, avatar, equipment)"))
         assertTrue(controls.contains("refresh.isEnabled = enabled && !evidenceBusy"))
         assertTrue(activity.contains("if (!busy) finish()"))
         assertTrue(evidence.contains("evidenceWorker.submit"))
@@ -38,10 +38,11 @@ class AthleteProfileResponsivenessTest {
     }
 
     @Test
-    fun dashboardKeepsEditorAndDiagnosticsCollapsedAndLoadsSummaryBeforeDeepAnalysis() {
+    fun dashboardKeepsDemographicsCompactAndDiagnosticsCollapsedAndLoadsSummaryBeforeDeepAnalysis() {
         assertTrue(activity.contains("card(fitnessRow, \"Fitness\", horizontal = true)"))
         assertTrue(activity.contains("card(fitnessRow, \"Same-bike progression\", horizontal = true)"))
-        assertTrue(activity.contains("editor = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }"))
+        assertTrue(activity.contains("profileCard.addView(demographicsRow)"))
+        assertFalse(activity.contains("profileCard.addView(editor)"))
         assertTrue(activity.contains("diagnostics = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }"))
         assertTrue(activity.contains("Qualifying rides this equipment period:"))
         val evidence = activity.substringAfter("private fun loadEvidence(").substringBefore("override fun onDestroy()")
@@ -66,8 +67,8 @@ class AthleteProfileResponsivenessTest {
     @Test
     fun historicalProgressionIsOptInCancelableAndIndependentOfProfileWrites() {
         val progression = activity.substringAfter("private fun loadProgression()").substringBefore("private fun renderProgression(")
-        val entry = activity.substringAfter("private fun loadProfile()").substringBefore("private fun saveProfile()")
-        val save = activity.substringAfter("private fun saveProfile()").substringBefore("private fun confirmEquipment()")
+        val entry = activity.substringAfter("private fun loadProfile()").substringBefore("private fun saveProfile(")
+        val save = activity.substringAfter("private fun saveProfile(").substringBefore("private fun confirmEquipment()")
         assertTrue(progression.contains("evidenceWorker.submit"))
         assertTrue(progression.contains("db.historicalProgression(detailed = true)"))
         assertTrue(progression.contains("generation != evidenceGeneration"))

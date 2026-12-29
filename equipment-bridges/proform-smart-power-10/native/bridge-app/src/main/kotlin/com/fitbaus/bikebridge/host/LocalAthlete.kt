@@ -2,7 +2,7 @@
 
 package com.fitbaus.bikebridge.host
 
-internal data class LocalAthlete(val id: String, val name: String, val active: Boolean)
+internal data class LocalAthlete(val id: String, val name: String, val active: Boolean, val avatar: AthleteAvatar? = null)
 
 internal data class AthleteScope(val athleteId: String, val token: String)
 
@@ -26,6 +26,7 @@ internal object LocalAthleteName {
 
 internal object AthletePreferenceKeys {
     fun plan(athleteId: String): String = "plan:$athleteId"
+    fun avatar(athleteId: String): String = "avatar:$athleteId"
     fun strapAddress(athleteId: String): String = "address:$athleteId"
     fun strapName(athleteId: String): String = "name:$athleteId"
 

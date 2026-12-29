@@ -495,14 +495,14 @@ class NativeBridgeActivity : Activity() {
         val runtime = idlePickerRuntime ?: return
         val scope = idlePickerScope ?: return
         if (idlePickerSwitching || !idleAthletePicker.isShowing) return
+        if (scope.athleteId == athlete.id) {
+            dismissIdleAthletePicker()
+            return
+        }
         val service = NativeBridgeService.instance
         val rpm = BridgeUiStateMapper.currentValue(service?.session()?.snapshot()?.rpm)
         if (service?.workoutRuntime() !== runtime || runtime.athleteScope() != scope ||
             !idlePickerEligible(runtime, rpm) || runtime.athleteRoster().none { it.id == athlete.id }) {
-            dismissIdleAthletePicker()
-            return
-        }
-        if (scope.athleteId == athlete.id) {
             dismissIdleAthletePicker()
             return
         }

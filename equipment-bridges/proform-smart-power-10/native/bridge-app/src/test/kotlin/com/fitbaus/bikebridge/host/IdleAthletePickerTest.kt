@@ -36,6 +36,29 @@ class IdleAthletePickerTest {
     }
 
     @Test
+    fun pickerShowsOnlyNamesAndCurrentAthleteDismissesWithoutSwitching() {
+        val host = File("src/main/kotlin/com/fitbaus/bikebridge/host")
+        val picker = host.resolve("IdleAthletePicker.kt").readText()
+        assertTrue(picker.contains("text = athlete.name"))
+        assertTrue(picker.contains("contentDescription = athlete.name"))
+        assertFalse(picker.contains("Current rider"))
+        assertFalse(picker.contains("text = \"Cancel\""))
+        assertFalse(picker.contains("panel.addView(cancel"))
+        assertTrue(picker.contains("if (!switching) onCancel()"))
+        val activity = host.resolve("NativeBridgeActivity.kt").readText()
+        val select = activity.substringAfter("private fun selectIdleAthlete(").substringBefore("private fun refreshStorage(")
+        val current = select.indexOf("if (scope.athleteId == athlete.id)")
+        val service = select.indexOf("val service = NativeBridgeService.instance")
+        assertTrue(current >= 0 && service > current)
+        val dismissal = select.substring(current, service)
+        assertTrue(dismissal.contains("dismissIdleAthletePicker()"))
+        assertTrue(dismissal.contains("return"))
+        assertFalse(dismissal.contains("changeAthlete"))
+        assertFalse(dismissal.contains("applyState()"))
+        assertTrue(service < select.indexOf("runtime.changeAthlete("))
+    }
+
+    @Test
     fun dashboardUsesRealMediaCadenceAndAthleteSwitchingGuards() {
         val host = File("src/main/kotlin/com/fitbaus/bikebridge/host")
         val activity = host.resolve("NativeBridgeActivity.kt").readText()

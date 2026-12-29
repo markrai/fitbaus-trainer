@@ -42,11 +42,7 @@ internal class IdleAthletePicker(
     }
     private val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val buttons = mutableListOf<Button>()
-    private val cancel = Button(context).apply {
-        text = "Cancel"
-        setAllCaps(false)
-        setOnClickListener { onCancel() }
-    }
+    private var switching = false
     val isShowing: Boolean get() = visibility == View.VISIBLE
 
     init {
@@ -54,14 +50,13 @@ internal class IdleAthletePicker(
         setBackgroundColor(0x88000000.toInt())
         isClickable = true
         isFocusable = true
-        setOnClickListener { if (cancel.isEnabled) onCancel() }
+        setOnClickListener { if (!switching) onCancel() }
         panel.addView(heading, LinearLayout.LayoutParams(-1, -2))
         val scroll = ScrollView(context).apply {
             isFillViewport = true
             addView(grid, FrameLayout.LayoutParams(-1, -2))
         }
         panel.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(12) })
-        panel.addView(cancel, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
         addView(panel, LayoutParams(-1, -1, Gravity.CENTER))
     }
 
@@ -83,10 +78,13 @@ internal class IdleAthletePicker(
             if (sideWeight > 0) row.addView(View(context), LinearLayout.LayoutParams(0, 1, sideWeight))
             for (athlete in athletes.subList(offset, offset + count)) {
                 val button = Button(context).apply {
-                    text = if (athlete.active) "${athlete.name}\nCurrent rider" else athlete.name
-                    contentDescription = if (athlete.active) "${athlete.name}, current rider" else "Switch to ${athlete.name}"
+                    text = athlete.name
+                    contentDescription = athlete.name
                     setAllCaps(false)
                     textSize = 22f
+                    gravity = Gravity.CENTER
+                    setCompoundDrawables(null, AthleteAvatarDrawable.circle(context, athlete.avatar, 64), null, null)
+                    compoundDrawablePadding = dp(6)
                     setTextColor(Color.WHITE)
                     maxLines = 3
                     ellipsize = TextUtils.TruncateAt.END
@@ -97,7 +95,7 @@ internal class IdleAthletePicker(
                 row.addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
             }
             if (sideWeight > 0) row.addView(View(context), LinearLayout.LayoutParams(0, 1, sideWeight))
-            grid.addView(row, LinearLayout.LayoutParams(-1, dp(88), 1f))
+            grid.addView(row, LinearLayout.LayoutParams(-1, dp(116), 1f))
             offset += count
         }
         setSwitching(false)
@@ -107,7 +105,7 @@ internal class IdleAthletePicker(
 
     fun setSwitching(switching: Boolean) {
         heading.text = if (switching) "Switching athlete…" else "Who's riding?"
-        cancel.isEnabled = !switching
+        this.switching = switching
         buttons.forEach { it.isEnabled = !switching }
     }
 
