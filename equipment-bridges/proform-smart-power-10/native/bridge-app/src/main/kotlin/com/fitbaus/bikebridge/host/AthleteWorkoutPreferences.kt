@@ -12,6 +12,21 @@ internal class AthleteWorkoutPreferences(context: Context) {
     fun read(athleteId: String): AthleteWorkoutPreference =
         AthleteWorkoutPreference(athleteId, prefs.getString(AthletePreferenceKeys.plan(athleteId), null))
 
+    fun avatar(athleteId: String): AthleteAvatar? =
+        AthleteAvatar.decode(prefs.getString(AthletePreferenceKeys.avatar(athleteId), null))
+
+    fun saveAvatar(athleteId: String, icon: AthleteAvatarIcon): AthleteAvatar {
+        require(athleteId.isNotBlank())
+        val previous = avatar(athleteId)
+        val next = AthleteAvatar.choose(icon, previous)
+        if (next != previous) {
+            check(prefs.edit().putString(AthletePreferenceKeys.avatar(athleteId), next.encode()).commit()) {
+                "Unable to save athlete avatar"
+            }
+        }
+        return next
+    }
+
     fun adaptiveEnabled(athleteId: String): Boolean = prefs.getBoolean("adaptive:$athleteId", true)
 
     fun setAdaptiveEnabled(athleteId: String, enabled: Boolean) {
