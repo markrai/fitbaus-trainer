@@ -159,6 +159,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         }
     }
 
+    fun idlePickerAvailable(): Boolean = hostResumed && !busy && selectionDialog == null
+
     fun onHostResume() {
         hostResumed = true
         runtime?.invalidateRecommendation()

@@ -76,6 +76,11 @@ class NativeBridgeActivity : Activity() {
     private lateinit var storageWarning: TextView
     private lateinit var dashboardContent: BridgeDashboardView
     private lateinit var workoutPanel: NativeWorkoutPanel
+    private lateinit var idleAthletePicker: IdleAthletePicker
+    private val idleAthleteGate = IdleAthleteGate()
+    private var idlePickerRuntime: NativeWorkoutRuntime? = null
+    private var idlePickerScope: AthleteScope? = null
+    private var idlePickerSwitching = false
     private lateinit var arcadeContent: ArcadeContent
     private lateinit var youtubeContent: YouTubeContent
     private lateinit var booksContent: BooksContent
@@ -216,6 +221,7 @@ class NativeBridgeActivity : Activity() {
     override fun onResume() {
         super.onResume()
         workoutPanel.onHostResume()
+        idleAthleteGate.activity(SystemClock.elapsedRealtime())
         controllerOwnership.onHostResume()
         appliedBrightnessRevision = -1
         applyStoredBrightness()
@@ -228,6 +234,7 @@ class NativeBridgeActivity : Activity() {
     }
 
     override fun onPause() {
+        dismissIdleAthletePicker()
         workoutPanel.onHostPause()
         voiceSearch.cancel()
         controllerOwnership.onHostPause()
@@ -294,6 +301,10 @@ class NativeBridgeActivity : Activity() {
 
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
+        if (::idleAthletePicker.isInitialized && idleAthletePicker.isShowing) {
+            dismissIdleAthletePicker()
+            return
+        }
         if (::booksContent.isInitialized && modeController.mode == ArcadeMode.Books) {
             if (booksContent.exitReadingFullscreen()) return
             if (modeController.returnFromBooks()) return
@@ -301,7 +312,13 @@ class NativeBridgeActivity : Activity() {
         super.onBackPressed()
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        idleAthleteGate.activity(SystemClock.elapsedRealtime())
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) idleAthleteGate.activity(SystemClock.elapsedRealtime())
         if (ControllerDevices.belongsToController(event.device)) {
             if (exclusiveHid.isActive() && exclusiveHid.belongsTo(event.device)) exclusiveHid.noteAndroidEvent()
             gameController.refresh()
@@ -370,6 +387,7 @@ class NativeBridgeActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        idleAthleteGate.activity(SystemClock.elapsedRealtime())
         if (event.isFromSource(android.view.InputDevice.SOURCE_MOUSE) &&
             com.fitbaus.bikebridge.host.controller.ControllerDevices.belongsToController(event.device)
         ) return true
@@ -419,6 +437,7 @@ class NativeBridgeActivity : Activity() {
         else null
         dashboardContent.bind(state, telemetry, heartRate, service?.httpError(), targets)
         if (modeController.mode == ArcadeMode.Dashboard) workoutPanel.bind(service?.workoutRuntime())
+        updateIdleAthletePicker(service?.workoutRuntime(), BridgeUiStateMapper.currentValue(telemetry?.rpm))
         val mediaHud = when (modeController.mode) {
             ArcadeMode.YouTube -> youtubeContent.hud
             ArcadeMode.Books -> booksContent.hud
@@ -435,6 +454,72 @@ class NativeBridgeActivity : Activity() {
         }
         refreshStorage()
         applyStoredBrightness()
+    }
+
+    private fun idlePickerEligible(runtime: NativeWorkoutRuntime?, rpm: Int?): Boolean {
+        val view = runtime?.view() ?: return false
+        return resumed && !isFinishing && !isDestroyed && hasWindowFocus() &&
+            modeController.mode == ArcadeMode.Dashboard &&
+            floatingPlayer.visibility != View.VISIBLE && booksContent.floatingPlayer.visibility != View.VISIBLE &&
+            rpm == 0 && view.ready && !view.storageError && view.session?.terminal != false &&
+            !runtime.historyImportStatus().running && runtime.controllerWorkoutView()?.canStart != false &&
+            workoutPanel.idlePickerAvailable()
+    }
+
+    private fun updateIdleAthletePicker(runtime: NativeWorkoutRuntime?, rpm: Int?) {
+        if (!::idleAthletePicker.isInitialized) return
+        val now = SystemClock.elapsedRealtime()
+        val roster = runtime?.athleteRoster().orEmpty()
+        val scope = runtime?.athleteScope()
+        val eligible = idlePickerEligible(runtime, rpm) && roster.size > 1 &&
+            scope != null && roster.singleOrNull { it.active }?.id == scope.athleteId
+        val due = idleAthleteGate.update(now, eligible)
+        if (idleAthletePicker.isShowing) {
+            if (!eligible || idlePickerRuntime !== runtime || idlePickerScope != scope) dismissIdleAthletePicker()
+            return
+        }
+        if (!due || idlePickerSwitching || runtime == null || scope == null) return
+        idlePickerRuntime = runtime
+        idlePickerScope = scope
+        idleAthletePicker.show(roster)
+    }
+
+    private fun dismissIdleAthletePicker() {
+        idleAthleteGate.activity(SystemClock.elapsedRealtime())
+        if (::idleAthletePicker.isInitialized) idleAthletePicker.hide()
+        idlePickerRuntime = null
+        idlePickerScope = null
+    }
+
+    private fun selectIdleAthlete(athlete: LocalAthlete) {
+        val runtime = idlePickerRuntime ?: return
+        val scope = idlePickerScope ?: return
+        if (idlePickerSwitching || !idleAthletePicker.isShowing) return
+        val service = NativeBridgeService.instance
+        val rpm = BridgeUiStateMapper.currentValue(service?.session()?.snapshot()?.rpm)
+        if (service?.workoutRuntime() !== runtime || runtime.athleteScope() != scope ||
+            !idlePickerEligible(runtime, rpm) || runtime.athleteRoster().none { it.id == athlete.id }) {
+            dismissIdleAthletePicker()
+            return
+        }
+        if (scope.athleteId == athlete.id) {
+            dismissIdleAthletePicker()
+            return
+        }
+        idlePickerSwitching = true
+        idleAthletePicker.setSwitching(true)
+        runtime.changeAthlete(scope.athleteId, LocalAthleteChange.Select(athlete.id), expectedScope = scope) { result ->
+            runOnUiThread {
+                idlePickerSwitching = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                dismissIdleAthletePicker()
+                if (resumed) {
+                    if (result.isFailure) Toast.makeText(this, result.exceptionOrNull()?.message
+                        ?: "Unable to switch athlete", Toast.LENGTH_LONG).show()
+                    applyState()
+                }
+            }
+        }
     }
 
     private fun refreshStorage(force: Boolean = false) {
@@ -606,6 +691,7 @@ class NativeBridgeActivity : Activity() {
     }
 
     private fun showContent(mode: ArcadeMode) {
+        dismissIdleAthletePicker()
         if (mode != ArcadeMode.Books) booksContent.leaveFullscreen()
         handInput.immediateFaceLoss = mode == ArcadeMode.TrailRide
         dashboardContent.visibility = if (mode == ArcadeMode.Dashboard) View.VISIBLE else View.GONE
@@ -719,9 +805,13 @@ class NativeBridgeActivity : Activity() {
         )
         root.addView(contentHost, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
+        idleAthletePicker = IdleAthletePicker(this, ::selectIdleAthlete, ::dismissIdleAthletePicker)
+        val screen = FrameLayout(this)
+        screen.addView(root, FrameLayout.LayoutParams(-1, -1))
+        screen.addView(idleAthletePicker, FrameLayout.LayoutParams(-1, -1))
         showContent(modeController.mode)
         applyState()
-        return root
+        return screen
     }
 
     private fun buildFloatingPlayer(): FrameLayout {
