@@ -69,6 +69,25 @@ class AthleteIsolationTest {
     }
 
     @Test
+    fun dashboardUsesCompactActionsAndProfileSwitchChangesTheActiveRider() {
+        val panel = host.resolve("NativeWorkoutPanel.kt").readText()
+        assertFalse(panel.contains("\"WORKOUTS\""))
+        assertFalse(panel.contains("switchAthlete"))
+        for (icon in listOf("books_play", "workout_square_library", "workout_person_cycling", "workout_user_round")) {
+            assertTrue(panel.contains("iconButton(R.drawable.$icon,"), icon)
+        }
+        assertTrue(panel.contains("start.setOnClickListener(primaryAction)"))
+        assertTrue(panel.contains("start.isEnabled = primary.isEnabled"))
+        assertTrue(panel.contains("primary.visibility = if (showStart) View.GONE else View.VISIBLE"))
+        assertTrue(panel.contains("setText(athleteName, athlete?.name.orEmpty())"))
+        val profile = host.resolve("AthleteProfileActivity.kt").readText()
+        assertTrue(profile.contains("changeAthlete(LocalAthleteChange.Select(choices[which].id))"))
+        assertTrue(profile.contains("runtime.changeAthlete(current.id, change)"))
+        assertTrue(profile.contains("result.onSuccess {\n                    finish()"))
+        assertFalse(profile.contains("EXTRA_SELECT_ATHLETE"))
+    }
+
+    @Test
     fun peripheralBindingAndHistoryActionsRejectPreviousRider() {
         val strap = host.resolve("NativeChestStrap.kt").readText()
         val bind = strap.substringAfter("fun bindAthlete(").substringBefore("fun selected()")

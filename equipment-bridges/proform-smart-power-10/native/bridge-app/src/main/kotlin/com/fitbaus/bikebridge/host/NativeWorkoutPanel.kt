@@ -11,7 +11,11 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.content.res.ColorStateList
+import android.text.TextUtils
 import android.widget.Button
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.fitbaus.workout.FinishReason
@@ -25,19 +29,20 @@ import com.fitbaus.workout.WorkoutStatus
 import java.util.Locale
 
 internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout(activity) {
-    private val heading = label("WORKOUTS", 12f, Color.LTGRAY)
+    private val heading = label("", 12f, Color.LTGRAY)
+    private val athleteName = label("", 13f, Color.LTGRAY)
     private val timer = label("", 28f, Color.WHITE)
     private val message = label("", 13f, Color.LTGRAY)
     private val status = label("", 13f, Color.LTGRAY)
     private val controllerStatus = label("", 13f, Color.LTGRAY)
     private val endBikeSession = Button(activity)
     private val primary = Button(activity)
+    private val start = iconButton(R.drawable.books_play, "Start workout")
     private val secondary = Button(activity)
     private val discard = Button(activity)
-    private val history = Button(activity)
-    private val profile = Button(activity)
-    private val switchAthlete = Button(activity)
-    private val choose = Button(activity)
+    private val history = iconButton(R.drawable.workout_square_library, "Workout history")
+    private val profile = iconButton(R.drawable.workout_user_round, "Athlete profile")
+    private val choose = iconButton(R.drawable.workout_person_cycling, "Choose workout")
     private val recommendationLine = label("", 13f, Color.rgb(180, 210, 255))
     private val adaptiveLine = label("", 13f, Color.rgb(180, 210, 255))
     private val useRecommendation = Button(activity)
@@ -61,9 +66,16 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         gravity = Gravity.CENTER_VERTICAL
         heading.setTypeface(Typeface.DEFAULT_BOLD, Typeface.BOLD)
         heading.letterSpacing = 0.12f
+        heading.visibility = View.GONE
         addView(heading)
         timer.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-        addView(timer)
+        val titleRow = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+        titleRow.addView(timer, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        athleteName.maxLines = 1
+        athleteName.ellipsize = TextUtils.TruncateAt.END
+        athleteName.maxWidth = dp(140)
+        titleRow.addView(athleteName)
+        addView(titleRow)
         addView(status)
         addView(controllerStatus)
         addView(phase)
@@ -86,24 +98,15 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             }
         }
         addView(useRecommendation, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val row = LinearLayout(activity)
-        row.orientation = HORIZONTAL
-        for (button in listOf(choose, primary, secondary, cooldown, discard, history)) {
-            row.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val row = LinearLayout(activity).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        for (button in listOf(choose, start, primary, secondary, cooldown, discard, history, profile)) {
+            val height = if (button is ImageButton) dp(48) else ViewGroup.LayoutParams.WRAP_CONTENT
+            row.addView(button, LinearLayout.LayoutParams(0, height, 1f))
         }
         addView(row)
-        val athleteRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-        athleteRow.addView(profile, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        switchAthlete.text = "Switch athlete"
-        switchAthlete.setOnClickListener {
-            if (hostResumed && !activity.isFinishing && !activity.isDestroyed) {
-                activity.startActivity(Intent(activity, AthleteProfileActivity::class.java)
-                    .putExtra(AthleteProfileActivity.EXTRA_SELECT_ATHLETE, true))
-            }
-        }
-        athleteRow.addView(switchAthlete, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(athleteRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        profile.text = "Profile"
         profile.setOnClickListener {
             if (hostResumed && !activity.isFinishing && !activity.isDestroyed) {
                 activity.startActivity(Intent(activity, AthleteProfileActivity::class.java))
@@ -115,7 +118,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             val target = runtime ?: return@setOnClickListener
             runAction(target) { target.endBikeSession(it) }
         }
-        choose.text = "Choose workout"
         choose.setOnClickListener { chooseWorkout() }
         cooldown.text = "Cool down"
         cooldown.setOnClickListener {
@@ -123,21 +125,20 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             val session = target.view().session ?: return@setOnClickListener
             runAction(target) { target.earlyCooldown(session.id, it) }
         }
-        history.text = "History"
         history.setOnClickListener {
             if (hostResumed && !activity.isFinishing && !activity.isDestroyed) {
                 activity.startActivity(Intent(activity, WorkoutHistoryActivity::class.java))
             }
         }
-        primary.setOnClickListener {
-            val target = runtime ?: return@setOnClickListener
+        val primaryAction = View.OnClickListener {
+            val target = runtime ?: return@OnClickListener
             val view = target.view()
             val session = view.session
             when {
                 !view.ready && view.storageError -> runAction(target) { target.restore(it) }
                 !view.ready -> Unit
                 session == null || session.terminal -> {
-                    val owner = selectedAthleteId ?: return@setOnClickListener
+                    val owner = selectedAthleteId ?: return@OnClickListener
                     val id = selectedPlanId
                     val preview = displayedAdaptivePlan
                     if (id == null) runAction(target) { target.start(owner, it) }
@@ -152,6 +153,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
                 else -> Unit
             }
         }
+        primary.setOnClickListener(primaryAction)
+        start.setOnClickListener(primaryAction)
         secondary.setOnClickListener {
             val target = runtime ?: return@setOnClickListener
             val session = target.view().session ?: return@setOnClickListener
@@ -224,7 +227,10 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             selectedPlanId = null
             outcome = ""
         }
-        setText(profile, athlete?.let { "Profile · ${it.name}" } ?: "Profile")
+        setText(athleteName, athlete?.name.orEmpty())
+        athleteName.visibility = if (athlete == null) View.GONE else View.VISIBLE
+        val profileDescription = athlete?.let { "Athlete profile · ${it.name}" } ?: "Athlete profile"
+        if (profile.contentDescription != profileDescription) profile.contentDescription = profileDescription
         val session = view?.session?.takeIf { !it.terminal || athlete == null || it.athleteId == athlete.id }
         val ready = view?.ready == true
         val importing = runtime?.historyImportStatus()?.running == true
@@ -249,7 +255,8 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         if (selected == null) selectedPlanId = null
         displayedAdaptivePlan = if (!live) selected?.let { runtime?.adaptivePreview(it.id) } else null
         val name = if (live) session?.frozenPlan?.plan?.name ?: "Freestyle" else selected?.name ?: "Freestyle"
-        setText(heading, if (live) "WORKOUTS · $name" else "WORKOUTS")
+        setText(heading, if (live) name else "")
+        heading.visibility = if (live) View.VISIBLE else View.GONE
         setText(timer, if (live) duration(active) else name)
         val projection = if (live) WorkoutPhaseProjection.project(session, active) else null
         val phaseState = projection?.current
@@ -339,6 +346,10 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
             sessionStatus in setOf(WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED) -> controller.canResumeWorkout
             else -> true
         }
+        val showStart = !live && !busy && !importing && view?.storageError != true
+        start.visibility = if (showStart) View.VISIBLE else View.GONE
+        start.isEnabled = primary.isEnabled
+        primary.visibility = if (showStart) View.GONE else View.VISIBLE
         setText(secondary, "Finish")
         val canFinish = ready && live && sessionStatus in setOf(WorkoutStatus.RUNNING, WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED)
         secondary.visibility = if (canFinish) View.VISIBLE else View.GONE
@@ -355,8 +366,6 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         history.isEnabled = ready && !busy
         profile.visibility = if (live) View.GONE else View.VISIBLE
         profile.isEnabled = ready && !busy && !importing
-        switchAthlete.visibility = profile.visibility
-        switchAthlete.isEnabled = profile.isEnabled
         val showRecommendation = hostResumed && ready && !live && !importing && athlete != null &&
             view?.storageError != true && runtime?.plans()?.isNotEmpty() == true
         if (showRecommendation) runtime?.requestRecommendation()
@@ -442,6 +451,18 @@ internal class NativeWorkoutPanel(private val activity: Activity) : LinearLayout
         this.text = text
         textSize = size
         setTextColor(color)
+    }
+
+    private fun iconButton(resource: Int, description: String): ImageButton = ImageButton(activity).apply {
+        setImageResource(resource)
+        scaleType = ImageView.ScaleType.CENTER
+        contentDescription = description
+        imageTintList = ColorStateList(
+            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+            intArrayOf(Color.GRAY, Color.WHITE),
+        )
+        minimumHeight = dp(48)
+        isFocusable = true
     }
 
     private fun dp(value: Int): Int = BridgeUiStateMapper.dp(value, resources.displayMetrics.density)
