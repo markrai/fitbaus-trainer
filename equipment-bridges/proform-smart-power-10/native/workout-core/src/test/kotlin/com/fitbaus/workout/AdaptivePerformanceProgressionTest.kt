@@ -108,6 +108,33 @@ class AdaptivePerformanceProgressionTest {
     }
 
     @Test
+    fun variableLoadEvidenceCannotExtendOrRaiseIntensityAndLowerSeedSurvivesRestore() {
+        val first = attempt("first", 1000, hr = 136.0, resistance = 4)
+        val variable = first.copy(response = requireNotNull(first.response).copy(kind = AdaptiveResponseKind.ACTUAL_LEVEL_PHASE))
+        val second = attempt("second", 2000, hr = 135.0, resistance = 4)
+        val next = second.copy(response = requireNotNull(second.response).copy(kind = AdaptiveResponseKind.ACTUAL_LEVEL_PHASE))
+        val plan = freeze(variable, next)
+        val receipt = requireNotNull(plan.adaptiveReceipt)
+        assertEquals(3600, plan.plan.sustainSec)
+        assertEquals(AdaptiveDurationDecision.HOLD, receipt.progression?.decision)
+        assertEquals(4, receipt.initialResistance)
+        assertEquals(0, receipt.targetShift)
+        assertEquals(plan, FrozenWorkoutPlan(plan.payload))
+        val target = requireNotNull(AdaptiveWorkoutPrescription.phase(plan.plan))
+        assertEquals(4, AdaptiveWorkoutPrescription.initialResistance(receipt, target, null))
+        val input = BaselineGuidanceInput("sustain", NativePhaseKind.WORK, 0, 3600, "aerobic_base",
+            115, 130, emptyList(), initialWorkResistance = 4)
+        val warm = ProFormBaselineGuidance.recommend(input.copy(phaseId = "warmup", kind = NativePhaseKind.WARMUP,
+            durationSeconds = 480, elapsedSeconds = 479, initialWorkResistance = null), BaselineGuidanceState())
+        val work = ProFormBaselineGuidance.recommend(input, warm.state)
+        assertEquals(4, work.resistance)
+        val noHighHr = next.copy(response = requireNotNull(next.response).copy(hr = 125.0))
+        assertEquals(base, freeze(noHighHr))
+        val subsequent = attempt("lower-seed", 3000, hr = 136.0, resistance = 4, seed = 4)
+        assertEquals(3, freeze(subsequent).adaptiveReceipt?.initialResistance)
+    }
+
+    @Test
     fun historicalBootstrapAndV1ReceiptsRemainCompatible() {
         val prior = AdaptiveResponseEvidence("historical", 1000, "aerobic_base",
             AdaptiveEvidenceOrigin.HISTORICAL_REPORTED, 110.0, 6, 80.0)
