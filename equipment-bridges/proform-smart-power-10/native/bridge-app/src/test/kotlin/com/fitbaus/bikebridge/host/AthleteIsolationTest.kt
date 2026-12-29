@@ -78,13 +78,26 @@ class AthleteIsolationTest {
         }
         assertTrue(panel.contains("start.setOnClickListener(primaryAction)"))
         assertTrue(panel.contains("start.isEnabled = primary.isEnabled"))
-        assertTrue(panel.contains("primary.visibility = if (showStart) View.GONE else View.VISIBLE"))
+        assertTrue(panel.contains("primary.visibility = if (showStart || showPause) View.GONE else View.VISIBLE"))
         assertTrue(panel.contains("setText(athleteName, athlete?.name.orEmpty())"))
         val profile = host.resolve("AthleteProfileActivity.kt").readText()
         assertTrue(profile.contains("changeAthlete(LocalAthleteChange.Select(choices[which].id))"))
         assertTrue(profile.contains("runtime.changeAthlete(current.id, change)"))
         assertTrue(profile.contains("result.onSuccess {\n                    finish()"))
         assertFalse(profile.contains("EXTRA_SELECT_ATHLETE"))
+    }
+
+    @Test
+    fun athleteProfilePlacesSexAlongsideHeightInSummaryAndEditor() {
+        val profile = host.resolve("AthleteProfileActivity.kt").readText()
+        assertTrue(profile.contains("height = field(heightColumn, \"Height (in)\")"))
+        assertTrue(profile.contains("heightSexRow.addView(heightColumn,"))
+        assertTrue(profile.contains("heightSexRow.addView(sexRow,"))
+        assertTrue(profile.contains("fields.addView(heightSexRow)"))
+        assertFalse(profile.contains("fields.addView(sexRow)"))
+        val summary = profile.substringAfter("private fun showDemographics()").substringBefore("private fun populateFields()")
+        assertTrue(summary.contains("   ·   Sex:"))
+        assertFalse(summary.contains("\\nSex:"))
     }
 
     @Test

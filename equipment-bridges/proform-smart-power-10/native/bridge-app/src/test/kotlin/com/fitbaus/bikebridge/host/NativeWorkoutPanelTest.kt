@@ -45,6 +45,7 @@ class NativeWorkoutPanelTest {
         assertTrue(panel.contains("Next:"))
         assertTrue(panel.contains("private val progress = WorkoutProgressView(activity)"))
         assertTrue(panel.contains("progress.bind(timeline)"))
+        assertTrue(source("WorkoutProgressView").contains("addView(bar, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)))"))
         assertFalse(panel.contains("ProgressBar(activity"))
         assertFalse(runtime.contains("ToneGenerator"))
         assertFalse(panel.contains("setResistance("))
@@ -111,6 +112,30 @@ class NativeWorkoutPanelTest {
         assertTrue(source("NativeWorkoutRuntime").contains("recordingPolicy.resume(this, id, controller.view(), controller::start,"))
         assertTrue(panel.contains("timer.setTextColor(timerColor)"))
         assertTrue(panel.contains("status.setTextColor(statusColor)"))
+    }
+
+    @Test
+    fun activeWorkoutIconsPreserveActionAndRecoverySemantics() {
+        val panel = source("NativeWorkoutPanel")
+        for (icon in listOf("books_pause", "workout_flag", "workout_trash", "workout_trending_down")) {
+            assertTrue(panel.contains("iconButton(R.drawable.$icon,"), icon)
+        }
+        assertTrue(panel.contains("pause.setOnClickListener(primaryAction)"))
+        assertTrue(panel.contains("val showPause = live && sessionStatus == WorkoutStatus.RUNNING && !importing && view?.storageError != true"))
+        assertTrue(panel.contains("pause.isEnabled = primary.isEnabled"))
+        assertTrue(panel.contains("primary.visibility = if (showStart || showPause) View.GONE else View.VISIBLE"))
+        assertTrue(panel.contains("runAction(target) { target.finish(session.id, it) }"))
+        assertTrue(panel.contains("setTitle(\"Discard workout?\")"))
+        assertTrue(panel.contains(".setPositiveButton(\"Discard\")"))
+        assertTrue(panel.contains("runAction(target) { target.discard(session.id, it) }"))
+        assertFalse(panel.contains("setText(secondary,"))
+        assertFalse(panel.contains("setText(discard,"))
+        assertFalse(panel.contains("cooldown.text ="))
+        assertTrue(panel.contains("runAction(target) { target.earlyCooldown(session.id, it) }"))
+        assertTrue(panel.contains("cooldown.isEnabled = !busy && canCool"))
+        for (label in listOf("Keep paused", "Resume", "Retry save", "Recover", "Cool down")) {
+            assertTrue(panel.contains(label), label)
+        }
     }
 
     @Test
