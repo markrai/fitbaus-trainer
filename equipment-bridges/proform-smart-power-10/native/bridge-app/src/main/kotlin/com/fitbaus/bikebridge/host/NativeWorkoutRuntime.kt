@@ -127,6 +127,9 @@ internal class NativeWorkoutRuntime(
         return recommendationLoader.adaptive(scope)?.takeUnless { it.failed }?.plans?.get(id)
     }
 
+    fun adaptiveEvidenceReason(id: String): String = athleteScope()?.let(recommendationLoader::adaptive)
+        ?.reasons?.get(id) ?: "No usable current-period attempt or historical response for this workout"
+
     fun adaptiveEvidenceReady(): Boolean = athleteScope()?.let(recommendationLoader::adaptive) != null
 
     fun adaptiveEvidenceFailed(): Boolean = athleteScope()?.let(recommendationLoader::adaptive)?.failed == true
