@@ -134,6 +134,19 @@ class NativeWorkoutPanelTest {
     }
 
     @Test
+    fun idleStatusReclaimsSpaceWithoutHidingWorkoutWarnings() {
+        val panel = source("NativeWorkoutPanel")
+        val status = panel.substringAfter("setText(status, when {").substringBefore("if (automationWarning.isNotEmpty())")
+        assertFalse(panel.contains("Ride at your own pace"))
+        assertTrue(status.contains("null -> \"\""))
+        assertTrue(status.contains("if (session.status == WorkoutStatus.COMPLETED) \"Last workout saved\" else \"\""))
+        assertTrue(status.contains("status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE"))
+        assertTrue(status.contains("Workout storage unavailable"))
+        assertTrue(status.contains("Planned workout completed"))
+        assertTrue(status.contains("requireNotNull(pauseNotice)"))
+    }
+
+    @Test
     fun activeWorkoutIconsPreserveActionAndRecoverySemantics() {
         val panel = source("NativeWorkoutPanel")
         for (icon in listOf("books_pause", "workout_flag", "workout_trash", "workout_trending_down")) {

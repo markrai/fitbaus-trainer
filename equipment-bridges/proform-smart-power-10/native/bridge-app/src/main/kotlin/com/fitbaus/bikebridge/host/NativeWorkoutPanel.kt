@@ -366,8 +366,8 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
                 FinishReason.PLAN_COMPLETED -> "Planned workout completed · saved"
                 FinishReason.EARLY_COOLDOWN_COMPLETED -> "Early cooldown completed · saved"
                 FinishReason.USER_FINISHED, FinishReason.INTERRUPTED_FINISHED ->
-                    if (session.status == WorkoutStatus.COMPLETED) "Last workout saved" else "Ride at your own pace"
-                null -> "Ride at your own pace"
+                    if (session.status == WorkoutStatus.COMPLETED) "Last workout saved" else ""
+                null -> ""
             }
             session.status == WorkoutStatus.RUNNING -> automationWarning
             session.status == WorkoutStatus.PAUSED -> requireNotNull(pauseNotice)
