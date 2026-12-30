@@ -51,9 +51,58 @@ class HistoricalProgressionTest {
         assertEquals(15.000033333333334, week.active, 0.000001)
         assertEquals(10.0, week.reported)
         assertEquals(3, week.rides)
+        assertEquals(1, week.trainingDays)
+        assertEquals(600001 / 60000.0, week.longestActive)
         assertNull(HistoricalProgressionPolicy.nativeTraining(start, end, 610000, 0))
         assertNull(HistoricalProgressionPolicy.nativeTraining(start, end, 300000, 310000))
         assertNull(HistoricalProgressionPolicy.nativeTraining(start, end, 0, 0))
+    }
+
+    @Test
+    fun ordinaryVariableLoadBandsRequirePairedTimeAndKeepContextsSeparate() {
+        val ranges = ObservedProgression.trimmedWork(600)
+        val pairs = (0L until 600).map { second ->
+            ObservedPair(second, if (second % 2 == 0L) 134.0 else 136.0,
+                if (second % 2 == 0L) 81.0 else 88.0)
+        }
+        val (hr, power) = ObservedProgression.points(day, "native", ranges, pairs.asSequence())
+        assertEquals(1, hr.size)
+        assertEquals(80, hr.single().band)
+        assertEquals(135.0, hr.single().mean)
+        assertEquals(180, hr.single().seconds)
+        assertEquals(130, power.single().band)
+        assertEquals(84.5, power.single().mean)
+        assertTrue(ObservedProgression.points(day, "native", ranges,
+            pairs.asSequence().filter { it.second in 300L..358L }).first.isEmpty())
+        assertTrue(ObservedProgression.points(day, "native", ranges,
+            List(100) { pairs[300] }.asSequence()).first.isEmpty())
+        val later = hr.single().copy(date = day.plusDays(7), mean = 130.0, seconds = 60)
+        val sameDay = hr.single().copy(mean = 120.0, seconds = 60)
+        val separate = later.copy(context = "imported")
+        val series = ObservedProgression.series(hr + listOf(later, sameDay, separate))
+        assertEquals(2, series.size)
+        assertEquals(listOf(131.25, 130.0), series.first().points.map { it.mean })
+        assertEquals(240, series.first().points.first().seconds)
+        assertEquals(1, series.last().points.size)
+        assertTrue(ObservedProgression.trimmedWork(420).isEmpty())
+    }
+
+    @Test
+    fun nativeWorkExcludesWarmupRecoveryAndEarlyCooldown() {
+        val catalog = com.fitbaus.workout.NativeWorkoutCatalog.loadBundled()
+        val plan = catalog.freeze("Tuesday:bike-aerobic-base-v1")
+        val workStart = plan.plan.warmSec.toLong()
+        assertEquals(listOf(workStart until workStart + 90),
+            ObservedProgression.nativeWork(plan, workStart + 390, (workStart + 90) * 1000))
+        assertEquals(emptyList<LongRange>(), ObservedProgression.nativeWork(plan, workStart, null))
+        val intervals = catalog.plans.first { it.phases.any { phase ->
+            phase.kind == com.fitbaus.workout.NativePhaseKind.RECOVERY && phase.activeStartSec != null
+        } }
+        val ranges = ObservedProgression.nativeWork(catalog.freeze(intervals.id), intervals.totalSec.toLong(), null)
+        for (phase in intervals.phases.filter { it.kind == com.fitbaus.workout.NativePhaseKind.RECOVERY }) {
+            val start = phase.activeStartSec?.toLong() ?: continue
+            assertTrue(ranges.none { start in it })
+        }
     }
 
     @Test
