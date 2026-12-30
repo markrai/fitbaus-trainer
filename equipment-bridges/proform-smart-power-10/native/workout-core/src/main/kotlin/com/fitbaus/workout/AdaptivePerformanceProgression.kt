@@ -61,12 +61,27 @@ public data class AdaptiveDurationProgression(
 }
 
 public object AdaptivePerformanceProgression {
-    public fun decide(base: NativeWorkoutPlan, attempts: List<AdaptiveTrainingAttempt>): AdaptiveDurationProgression? {
+    public fun decide(base: NativeWorkoutPlan, attempts: List<AdaptiveTrainingAttempt>): AdaptiveDurationProgression? =
+        select(base, attempts)?.second
+
+    internal fun select(base: NativeWorkoutPlan, attempts: List<AdaptiveTrainingAttempt>):
+        Pair<AdaptiveTrainingAttempt, AdaptiveDurationProgression>? {
         val phase = AdaptiveWorkoutPrescription.phase(base) ?: return null
-        val recent = attempts.filter { it.planId == base.id }.distinctBy { it.sessionId }
+        val recent = attempts.filter { it.planId == base.id }
             .sortedWith(compareByDescending<AdaptiveTrainingAttempt> { it.endedMs }.thenBy { it.sessionId })
-        val latest = recent.firstOrNull() ?: return null
+            .distinctBy { it.sessionId }
+        for (index in recent.indices) {
+            val attempt = recent[index]
+            val decision = decideAttempt(base, phase, attempt, recent.getOrNull(index + 1))
+            if (decision != null) return attempt to decision
+        }
+        return null
+    }
+
+    private fun decideAttempt(base: NativeWorkoutPlan, phase: NativePrescriptionPhase,
+        latest: AdaptiveTrainingAttempt, previous: AdaptiveTrainingAttempt?): AdaptiveDurationProgression? {
         val response = latest.response ?: return null
+        if (response.kind == AdaptiveResponseKind.ACTUAL_LEVEL_PHASE) return null
         val catalog = base.sustainSec
         if (latest.plannedSec !in AdaptiveDurationProgression.lower(catalog)..AdaptiveDurationProgression.upper(catalog) ||
             response.intensity != phase.intensityId || latest.targetMax - phase.heartRate.max !in -5..0 ||
@@ -79,7 +94,6 @@ public object AdaptivePerformanceProgression {
                 observed.hr in attempt.targetMin.toDouble()..attempt.targetMax.toDouble() &&
                 observed.resistance >= attempt.initialResistance
         }
-        val previous = recent.getOrNull(1)
         val shortened = latest.completedSec * 100 < latest.plannedSec.toLong() * 80 &&
             response.hr >= latest.targetMax + 3
         val comparable = previous != null && previous.endedMs < latest.endedMs &&

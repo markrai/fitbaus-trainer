@@ -102,10 +102,10 @@ public object AdaptiveWorkoutPrescription {
         attempts: List<AdaptiveTrainingAttempt> = emptyList()): FrozenWorkoutPlan {
         require(base.adaptiveReceipt == null)
         val phase = phase(base.plan) ?: return base
-        val latestAttempt = attempts.filter { it.planId == base.plan.id }
-            .sortedWith(compareByDescending<AdaptiveTrainingAttempt> { it.endedMs }.thenBy { it.sessionId }).firstOrNull()
-        val progression = AdaptivePerformanceProgression.decide(base.plan, attempts)
-        if (latestAttempt != null && progression == null) return base
+        val selection = AdaptivePerformanceProgression.select(base.plan, attempts)
+        if (selection == null && attempts.any { it.planId == base.plan.id }) return base
+        val latestAttempt = selection?.first
+        val progression = selection?.second
         val observed = latestAttempt?.response ?: evidence.filter { it.intensity == phase.intensityId && it.kind == AdaptiveResponseKind.STEADY }
             .sortedWith(compareByDescending<AdaptiveResponseEvidence> { it.origin == AdaptiveEvidenceOrigin.NATIVE }
                 .thenByDescending { it.endedMs }.thenBy { it.sessionId }).firstOrNull() ?: return base
