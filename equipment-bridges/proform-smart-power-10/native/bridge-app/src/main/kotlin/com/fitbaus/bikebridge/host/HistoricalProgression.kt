@@ -41,7 +41,7 @@ internal data class HistoricalProgression(
 )
 
 internal object HistoricalProgressionPolicy {
-    const val algorithm = "training-description-v3"
+    const val algorithm = "training-description-v4"
     private val UNSAFE_TIMING = HistoryQuality.INVALID_TIMING or HistoryQuality.LONG_SESSION or
         HistoryQuality.OVERLAPPING_SESSION
 

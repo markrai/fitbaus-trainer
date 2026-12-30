@@ -142,9 +142,10 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                     reject("Training time unavailable or inconsistent")
                     continue
                 }
-                if (idleReader.confirmed(ride.id, ride.owner, ride.archive, ride.activity,
-                        ride.start, ride.end, ride.active, ride.flags)) {
-                    reject("Confirmed stationary imported bike session")
+                val exclusion = idleReader.exclusionReason(ride.id, ride.owner, ride.archive, ride.activity,
+                    ride.start, ride.end, ride.active, ride.flags)
+                if (exclusion != null) {
+                    reject(exclusion)
                     continue
                 }
                 training.add(volume)

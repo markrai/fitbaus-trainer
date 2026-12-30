@@ -52,8 +52,8 @@ internal class RecommendationHistoryReader(private val db: SQLiteDatabase) {
                 val timing = HistoricalProgressionPolicy.training(start, end, active, reported, flags, emptyMap<String, Any>())
                     ?: continue
                 val owner = if (cursor.isNull(8)) null else cursor.getString(8)
-                if (idleReader.confirmed(cursor.getString(7), owner, cursor.getString(10), cursor.getString(6),
-                        start, end, active, flags)) continue
+                if (idleReader.exclusionReason(cursor.getString(7), owner, cursor.getString(10), cursor.getString(6),
+                        start, end, active, flags) != null) continue
                 val intent = if (cursor.isNull(4)) null else cursor.getString(4)
                 val hardMinutes = if (cursor.isNull(9) || active == null ||
                     flags and (HistoryQuality.INCOMPLETE_EVIDENCE or HistoryQuality.ATHLETE_MISMATCH) != 0L) 0.0
