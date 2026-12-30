@@ -130,11 +130,51 @@ function renderCharts(value){
   message(evidence,'Sources remain separate; reported power is not calibrated. No prescription authority.');
   detailTable(evidence,'exclusions',['Reason','Count'],Object.entries(value.reasons||{}),'Show exclusions');
 }
+function setStatus(text,loading=false){
+  byId('status').textContent=text;
+  byId('loading-spinner').hidden=!loading;
+  byId('dashboard').setAttribute('aria-busy',String(loading));
+}
+let exporting=false;
+function exportControls(){
+  const disabled=!lastSnapshot||exporting;
+  byId('export-csv').disabled=disabled;
+  byId('export-json').disabled=disabled;
+}
+function exportStatus(text){
+  const status=byId('export-status');status.textContent=text;status.hidden=!text;
+}
+async function exportSnapshot(format){
+  if(!lastSnapshot||exporting)return;
+  const expected=lastSnapshot,requestGeneration=generation;
+  const unchanged=()=>requestGeneration===generation&&lastSnapshot&&lastSnapshot.revision===expected.revision&&
+    lastSnapshot.generatedWallMs===expected.generatedWallMs&&lastSnapshot.athleteName===expected.athleteName;
+  exporting=true;exportControls();exportStatus('Preparing '+format.toUpperCase()+'…');
+  try{
+    const response=await fetch('/api/v1/progression/export.'+format,{cache:'no-store',credentials:'omit',redirect:'error'});
+    if(!unchanged()){exportStatus('Progression changed. Export again after it loads.');return;}
+    if(response.status===202){exportStatus('Analysis is still running. Export again when the charts are ready.');return;}
+    if(!response.ok)throw Error('Export unavailable');
+    if(response.headers.get('X-Fitbaus-Snapshot-Revision')!==String(expected.revision)||
+      response.headers.get('X-Fitbaus-Snapshot-Generated')!==String(expected.generatedWallMs)){
+      exportStatus('A newer snapshot is available. Refresh and export again.');return;
+    }
+    const blob=await response.blob();
+    if(!unchanged()){exportStatus('Progression changed. Export again after it loads.');return;}
+    const url=URL.createObjectURL(blob),link=el('a');
+    link.href=url;link.download='fitbaus-progression-'+new Date(expected.generatedWallMs).toISOString().slice(0,10)+'.'+format;
+    document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    exportStatus(format.toUpperCase()+' download started.');
+  }catch(e){exportStatus('Unable to export progression. Try again.');}
+  finally{exporting=false;exportControls();}
+}
 function clear(){
   lastSnapshot=null;lastChartKey='';lastLearningKey='';selectedBands.clear();detailsState.clear();
   byId('athlete').textContent='Current console athlete';
   ['learning','summary','primary','diagnostic-content'].forEach(id=>byId(id).replaceChildren());
   byId('dashboard').hidden=true;
+  exportControls();
 }
 function render(value){
   const chartKey=JSON.stringify([value.athleteName,value.revision,value.generatedWallMs,value.algorithm,value.weeks,value.observed,value.recovery,value.zoneMinutes,value.zoneRides,value.hrAtLoad,value.loadAtHr,value.drift,value.reasons,value.rides,value.nativeRides,value.importedRides,value.matchedWindows]);
@@ -143,24 +183,28 @@ function render(value){
   const learningKey=JSON.stringify([value.athleteName,value.learning]);
   if(learningKey!==lastLearningKey){learning(value);lastLearningKey=learningKey;}
   lastSnapshot=value;byId('athlete').textContent=value.athleteName;byId('dashboard').hidden=false;
-  byId('status').textContent='Snapshot calculated '+new Date(value.generatedWallMs).toLocaleString()+' · '+value.algorithm;
+  exportControls();
+  setStatus('Snapshot calculated '+new Date(value.generatedWallMs).toLocaleString()+' · '+value.algorithm);
 }
 function schedule(id,ms){clearTimeout(timer);timer=setTimeout(()=>load(id),ms);}
 async function load(id){
   if(id!==generation||document.hidden)return;
+  if(!lastSnapshot)setStatus('Reading training history…',true);
   controller=new AbortController();
   try{
     const response=await fetch('/api/v1/progression',{cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal});
     if(id!==generation)return;
-    if(response.status===202){clear();byId('status').textContent='Analyzing training history…';schedule(id,2000);return;}
-    if(!response.ok){clear();byId('status').textContent='Progression temporarily unavailable. Refresh to retry.';schedule(id,15000);return;}
+    if(response.status===202){clear();setStatus('Analyzing training history. Please wait…',true);schedule(id,2000);return;}
+    if(!response.ok){clear();setStatus('Progression temporarily unavailable. Refresh to retry.');schedule(id,15000);return;}
     const value=await response.json();
     if(id!==generation)return;
     if(value.schemaVersion!==1||value.status!=='ready')throw Error('Unsupported snapshot');
     render(value);schedule(id,10000);
-  }catch(e){if(id===generation){clear();byId('status').textContent='Unable to load progression. Refresh to retry.';schedule(id,15000);}}
+  }catch(e){if(id===generation){clear();setStatus('Unable to load progression. Refresh to retry.');schedule(id,15000);}}
 }
-function refresh(){generation++;clearTimeout(timer);if(controller)controller.abort();load(generation);}
+function refresh(){generation++;clearTimeout(timer);if(controller)controller.abort();setStatus(lastSnapshot?'Checking for updates…':'Reading training history…',true);load(generation);}
 byId('refresh').addEventListener('click',refresh);
+byId('export-csv').addEventListener('click',()=>exportSnapshot('csv'));
+byId('export-json').addEventListener('click',()=>exportSnapshot('json'));
 document.addEventListener('visibilitychange',()=>{if(document.hidden){generation++;clearTimeout(timer);if(controller)controller.abort();clear();}else refresh();});
 refresh();

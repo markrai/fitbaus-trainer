@@ -297,6 +297,11 @@ class NativeHttpServerTest {
         try {
             server.start()
             val port = server.boundPort()
+            val root = exchange(port, "GET / HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")
+            assertTrue(root.startsWith("HTTP/1.1 200"), root)
+            assertFalse(root.contains("Access-Control-Allow-Origin"))
+            val blockedRoot = exchange(port, "GET / HTTP/1.1\r\nHost: example.com:$port\r\n\r\n")
+            assertTrue(blockedRoot.startsWith("HTTP/1.1 403"), blockedRoot)
             val ok = exchange(port, "GET /api/v1/progression HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")
             assertTrue(ok.startsWith("HTTP/1.1 200"), ok)
             assertFalse(ok.contains("Access-Control-Allow-Origin"))

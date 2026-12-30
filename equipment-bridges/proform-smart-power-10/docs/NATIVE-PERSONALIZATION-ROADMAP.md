@@ -1168,3 +1168,27 @@ unavailability or recomputation and stop polling while hidden.
 No remote athlete switch, workout changes or export yet. Native
 progression stays unchanged except for the browser address dialog.
 Dedicated native screen and physical parity remain later phases.
+
+## WEB.3 — Progression export and browser loading feedback
+
+Serve GET /api/v1/progression/export.json and /api/v1/progression/export.csv
+from the same runtime snapshot and learning publication as the JSON API.
+Both preserve current athlete/revision checks and existing local-address,
+read-only, no-store and CORS restrictions. Return the existing loading or
+failure status if analysis is not ready. JSON is the complete calculated
+snapshot (not the raw workout database). CSV is a UTF-8 long-form table
+with athlete, schema/revision, calculation time, algorithm, metric,
+UTC observation date, context, band, value, unit and paired seconds.
+Include weekly totals, observed bands, controlled series, recovery,
+reported zones, coverage, exclusions and learning fields. Omit missing
+values rather than fabricate zeroes. Quote CSV cells and neutralize
+formula-like text; numeric negative observations retain their values.
+
+The browser has CSV/JSON download buttons disabled until data is ready.
+Fetch the requested export, check its revision and generation timestamp
+against the displayed chart snapshot, and reject changed/unready results
+instead of downloading an error body. Learning state is the latest
+publication at download time. Root URL serves the same dashboard;
+the loading spinner indicates pending computation and stops on errors
+or successful rendering. No profile interaction needed. No changes to
+Analytics, workout controls or calculation policies.

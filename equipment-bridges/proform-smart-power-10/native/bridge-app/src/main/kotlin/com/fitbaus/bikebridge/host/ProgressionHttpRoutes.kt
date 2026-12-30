@@ -12,7 +12,7 @@ internal object ProgressionHttpRoutes {
 
     fun matches(path: String): Boolean {
         val route = path.substringBefore('?')
-        return route == "/progression" || route.startsWith("/progression/") ||
+        return route == "/" || route == "/progression" || route.startsWith("/progression/") ||
             route == "/api/v1/progression" || route.startsWith("/api/v1/progression/")
     }
 
@@ -36,11 +36,24 @@ internal object ProgressionHttpRoutes {
                     if (athlete.id != scope.athleteId) return@dispatch unavailable()
                     target.requestRecommendation()
                     val body = ProgressionHttpJson.snapshot(snapshot, athlete.name, ProgressionHttpJson.learning(target, scope))
+                    val result = when (path) {
+                        "/api/v1/progression/export.csv" -> reply(200, "OK", ProgressionCsv.encode(body),
+                            "text/csv; charset=utf-8", exportHeaders(snapshot, "csv"))
+                        "/api/v1/progression/export.json" -> reply(200, "OK", body,
+                            extra = exportHeaders(snapshot, "json"))
+                        else -> reply(200, "OK", body)
+                    }
                     if (target.currentProgression(scope) !== snapshot || target.athleteScope() != scope) unavailable()
-                    else reply(200, "OK", body)
+                    else result
                 }
             }
         }
+
+    private fun exportHeaders(snapshot: AthleteProgressionSnapshot, extension: String) = mapOf(
+        "Content-Disposition" to "attachment; filename=\"fitbaus-progression.$extension\"",
+        "X-Fitbaus-Snapshot-Revision" to snapshot.revision.toString(),
+        "X-Fitbaus-Snapshot-Generated" to snapshot.generatedWallMs.toString(),
+    )
 
     fun forbidden() = reply(403, "Forbidden", """{"status":"local_address_required"}""")
 
@@ -49,14 +62,15 @@ internal object ProgressionHttpRoutes {
         if (method != "GET") return reply(405, "Method Not Allowed", """{"status":"method_not_allowed"}""",
             extra = mapOf("Allow" to "GET"))
         val file = when (path) {
-            "/progression", "/progression/" -> "index.html" to "text/html; charset=utf-8"
+            "/", "/progression", "/progression/" -> "index.html" to "text/html; charset=utf-8"
             "/progression/dashboard.js" -> "dashboard.js" to "application/javascript; charset=utf-8"
             "/progression/dashboard.css" -> "dashboard.css" to "text/css; charset=utf-8"
             else -> null
         }
         if (file != null) return try { reply(200, "OK", asset(file.first), file.second) }
             catch (_: Exception) { unavailable() }
-        if (path != "/api/v1/progression") return reply(404, "Not Found", """{"status":"not_found"}""")
+        if (path !in setOf("/api/v1/progression", "/api/v1/progression/export.csv",
+                "/api/v1/progression/export.json")) return reply(404, "Not Found", """{"status":"not_found"}""")
         val scope = selected() ?: return unavailable()
         val result = try { data(scope) } catch (_: Exception) { unavailable() }
         if (selected() != scope) return unavailable()
