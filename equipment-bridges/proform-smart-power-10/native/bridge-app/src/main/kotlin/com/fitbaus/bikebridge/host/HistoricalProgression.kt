@@ -15,7 +15,8 @@ internal data class HistoricalTrainingRide(
     val zones: List<Double>?,
 )
 
-internal data class HistoricalWeek(val date: LocalDate, val active: Double, val reported: Double, val rides: Int)
+internal data class HistoricalWeek(val date: LocalDate, val active: Double, val reported: Double, val rides: Int,
+    val trainingDays: Int = 0, val longestActive: Double? = null)
 internal data class HistoricalPoint(val date: LocalDate, val value: Double)
 internal data class HistoricalSeries(val context: String, val points: List<HistoricalPoint>)
 internal data class HistoricalLoad(val second: Long, val rpm: Double, val resistance: Int, val watts: Double)
@@ -36,10 +37,11 @@ internal data class HistoricalProgression(
     val detailed: Boolean,
     val nativeRides: Int = 0,
     val importedRides: Int = 0,
+    val observed: ObservedBands = ObservedBands(),
 )
 
 internal object HistoricalProgressionPolicy {
-    const val algorithm = "training-description-v2"
+    const val algorithm = "training-description-v3"
     private val UNSAFE_TIMING = HistoryQuality.INVALID_TIMING or HistoryQuality.LONG_SESSION or
         HistoryQuality.OVERLAPPING_SESSION
 
@@ -78,7 +80,8 @@ internal object HistoricalProgressionPolicy {
     fun weeks(rides: List<HistoricalTrainingRide>): List<HistoricalWeek> =
         rides.groupBy { it.date.minusDays((it.date.dayOfWeek.value - 1).toLong()) }.toSortedMap().map { (date, rows) ->
             HistoricalWeek(date, rows.sumOf { it.activeMinutes ?: 0.0 },
-                rows.sumOf { it.reportedMinutes ?: 0.0 }, rows.size)
+                rows.sumOf { it.reportedMinutes ?: 0.0 }, rows.size, rows.map { it.date }.distinct().size,
+                rows.mapNotNull { it.activeMinutes }.maxOrNull())
         }
 
     fun machine(summary: Map<*, *>, session: String): String? {

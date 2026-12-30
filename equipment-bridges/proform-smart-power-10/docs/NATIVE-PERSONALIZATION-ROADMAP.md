@@ -1015,3 +1015,32 @@ is reported as insufficient sustained work rather than timing failure.
 Strict controlled progression windows, physiological evidence thresholds,
 equipment-period scope and imported resistance evidence remain unchanged.
 No machine Analytics tab, database schema or hardware control changes.
+
+## HE.6.5 — Everyday athlete progression observations
+
+Add training days and longest recorded active session per UTC week.
+Reported-only durations contribute to training days but cannot establish
+a longest recorded session. Add selectable observed HR per 10 W band and
+reported power per 10 BPM band. Each per-ride band requires at least 60
+distinct paired seconds; date means are weighted by paired seconds and
+the UI exposes the sample time behind each displayed point. Even one
+date is displayed. No fixed cadence or resistance, or minimum number of
+dates, is required for these descriptive observations.
+
+Use recorded work phases where available, excluding warmup, recovery
+and early cooldown. Otherwise trim the first five and final two minutes
+and respect a known or inferred cooldown boundary. Native observations
+require direct HR and reported-watts source tags, paired timestamps
+within one second, current equipment period and reconciled timing
+with at most five seconds of pauses. Imported observations reuse
+identity-checked fresh retained loads and raw HR, valid machine metadata
+and timing. Do not mix equipment/origin cohorts or infer missing data.
+Older native rides without verified source tags contribute to volume
+and recovery but not these power bands.
+
+The observations are not controlled fitness tests, calibrated power,
+VO2 estimates, or prescription inputs. Existing strict comparisons
+and recovery remain available; native drift is not fabricated.
+No change to the bike Analytics tab, its storage, collection, or
+presentation. No schema change. Automatic analysis and simpler profile
+presentation are deferred to HE.6.6.

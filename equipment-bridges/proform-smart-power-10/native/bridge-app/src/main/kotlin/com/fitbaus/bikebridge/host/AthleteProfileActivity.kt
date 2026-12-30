@@ -758,6 +758,59 @@ class AthleteProfileActivity : Activity() {
         volume.addView(label("${number(value.weeks.sumOf { it.active })} recorded active min · ${number(value.weeks.sumOf { it.reported })} legacy reported min", 16f))
         volume.addView(label("Blue: recorded active time. Amber: reported duration only. Weeks without admitted records have no bar; workouts grouped by start date.", 13f))
         chart(volume, value.weeks.map { HistoricalChartMark(it.date, it.active, it.reported) }, "min", bars = true)
+        val consistency = panel("Training consistency")
+        chart(consistency, value.weeks.map { HistoricalChartMark(it.date, it.trainingDays.toDouble()) }, "days", bars = true)
+        consistency.addView(label("Training days per observed week, including assigned imports.", 13f))
+        val endurance = panel("Longest recorded session per week")
+        chart(endurance, value.weeks.mapNotNull { week ->
+            week.longestActive?.let { HistoricalChartMark(week.date, it) }
+        }, "min", bars = true)
+        endurance.addView(label("Recorded active duration only; this is not a fitness test.", 13f))
+        fun observed(heading: String, series: List<ObservedBandSeries>, bandUnit: String, unit: String) {
+            val item = panel(heading)
+            if (series.isEmpty()) {
+                item.addView(label("No workload band has at least 60 paired seconds in a workout yet.", 14f))
+                return
+            }
+            val choices = android.widget.Spinner(this)
+            val holder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val labels = series.map { "${it.context} · ${it.band}–${it.band + 9} $bandUnit · ${it.points.size} dates" }
+            choices.adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+            item.addView(choices)
+            item.addView(holder)
+            fun show(index: Int) {
+                val selected = series.getOrNull(index) ?: return
+                holder.removeAllViews()
+                val points = selected.points
+                chart(holder, points.map { HistoricalChartMark(it.date, it.mean) }, unit)
+                val latest = points.last()
+                holder.addView(label("Latest: ${number(latest.mean)} $unit · ${latest.seconds}s paired", 16f))
+                val detail = points.takeLast(120).joinToString("\n") {
+                    "${it.date}: ${number(it.mean)} $unit · ${it.seconds}s paired"
+                }
+                val samples = label(detail, 13f)
+                samples.visibility = View.GONE
+                holder.addView(Button(this).apply {
+                    text = "Show sample time ▾"
+                    setOnClickListener {
+                        val expanded = samples.visibility == View.VISIBLE
+                        samples.visibility = if (expanded) View.GONE else View.VISIBLE
+                        text = if (expanded) "Show sample time ▾" else "Hide sample time ▴"
+                    }
+                })
+                holder.addView(samples)
+            }
+            choices.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    show(position)
+                }
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            }
+            show(0)
+            item.addView(label("Observed averages during recorded work phases or trimmed rides. Variable cadence and effort can affect these values; not a fitness estimate or prescription.", 13f))
+        }
+        observed("Observed HR at reported power", value.observed.heartRate, "W", "BPM")
+        observed("Observed power at heart rate", value.observed.power, "BPM", "W")
         val zones = panel("Reported HR zone distribution")
         if (value.zoneRides == 0) zones.addView(label("No internally consistent reported zone totals.", 14f))
         else {
