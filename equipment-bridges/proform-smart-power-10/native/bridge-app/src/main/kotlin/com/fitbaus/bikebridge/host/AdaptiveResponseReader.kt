@@ -30,6 +30,24 @@ internal object AdaptiveResponsePolicy {
         return runCatching { AdaptiveResponseEvidence(session, ended, intensity, origin, hr.median,
             resistance.median.toInt(), watts.median) }.getOrNull()
     }
+    fun steadyNative(session: String, ended: Long, phase: NativePhaseResponse): AdaptiveResponseEvidence? {
+        val sources = phase.sources
+        val metrics = phase.metrics
+        val actual = metrics[WorkoutMetric.ACTUAL_RESISTANCE] ?: return null
+        val requested = metrics[WorkoutMetric.RESISTANCE] ?: return null
+        if (sources[WorkoutMetric.HR] != setOf(WorkoutEvidenceSource.DIRECT_HR) ||
+            sources[WorkoutMetric.RPM] != setOf(WorkoutEvidenceSource.CONTROLLER_CADENCE) ||
+            sources[WorkoutMetric.WATTS] != setOf(WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS) ||
+            sources[WorkoutMetric.ACTUAL_RESISTANCE] != setOf(WorkoutEvidenceSource.CONTROLLER_ACTUAL_LEVEL_READBACK) ||
+            sources[WorkoutMetric.RESISTANCE] != setOf(WorkoutEvidenceSource.CONTROLLER_REQUESTED_LEVEL_READBACK) ||
+            actual.coverageRatio < 0.1 || actual.sampleCount < 12 ||
+            actual.min != actual.max || actual.median != actual.min ||
+            actual.median !in 1.0..15.0 || actual.median % 1.0 != 0.0) return null
+        return observation(session, ended, phase.phase.intensityId, AdaptiveEvidenceOrigin.NATIVE,
+            phase.completedDurationSec, metrics[WorkoutMetric.HR], metrics[WorkoutMetric.RPM],
+            metrics[WorkoutMetric.WATTS], requested)
+    }
+
     data class ToleranceResult(val evidence: AdaptiveResponseEvidence?, val reason: String)
 
     fun tolerance(session: String, ended: Long, phase: NativePhaseResponse, targetMax: Int): ToleranceResult {
@@ -54,14 +72,13 @@ internal object AdaptiveResponsePolicy {
         if (hr.mean !in 80.0..200.0 || rpm.mean !in 45.0..100.0 || watts.mean !in 30.0..600.0)
             return reject("Work-phase averages outside supported ranges")
         if (hr.mean < targetMax + 3) return reject("No settled window and no elevated average HR supporting a reduction")
-        val actual = scalar(WorkoutMetric.ACTUAL_RESISTANCE, WorkoutEvidenceSource.CONTROLLER_ACTUAL_LEVEL_READBACK, 0.5)
         val requested = scalar(WorkoutMetric.RESISTANCE, WorkoutEvidenceSource.CONTROLLER_REQUESTED_LEVEL_READBACK, 0.5)
-        val level = actual ?: requested ?: return reject("Insufficient controller level readback (50% required)")
-        if (level.min < 1 || level.max > 15 || level.mean !in 1.0..15.0)
-            return reject("Controller level outside supported R1–R15 range")
-        val kind = if (actual != null) AdaptiveResponseKind.ACTUAL_LEVEL_PHASE else AdaptiveResponseKind.REQUESTED_LEVEL_PHASE
+            ?: return reject("Insufficient requested-level readback (50% required)")
+        if (requested.min < 1 || requested.max > 15 || requested.mean !in 1.0..15.0)
+            return reject("Requested level outside supported R1–R15 range")
         val observation = runCatching { AdaptiveResponseEvidence(session, ended, phase.phase.intensityId,
-            AdaptiveEvidenceOrigin.NATIVE, hr.mean, level.mean.toInt(), watts.mean, kind) }.getOrNull()
+            AdaptiveEvidenceOrigin.NATIVE, hr.mean, requested.mean.toInt(), watts.mean,
+            AdaptiveResponseKind.REQUESTED_LEVEL_PHASE) }.getOrNull()
         return ToleranceResult(observation, if (observation != null) "Elevated HR in recorded work phase" else "Invalid response identity")
     }
 }
@@ -108,20 +125,7 @@ internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabas
             for (phase in response?.phases.orEmpty()) {
                 if (phase.phase.kind != NativePhaseKind.WORK || phase.phase.phaseId != "sustain") continue
                 if (phase.phase.intensityId !in setOf("aerobic_base", "threshold") || phase.completedDurationSec < 180) continue
-                val sources = phase.sources
-                val actual = phase.metrics[WorkoutMetric.ACTUAL_RESISTANCE]
-                val requested = phase.metrics[WorkoutMetric.RESISTANCE]
-                val phaseObservation = if (
-                    sources[WorkoutMetric.HR] == setOf(WorkoutEvidenceSource.DIRECT_HR) &&
-                    sources[WorkoutMetric.RPM] == setOf(WorkoutEvidenceSource.CONTROLLER_CADENCE) &&
-                    sources[WorkoutMetric.WATTS] == setOf(WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS) &&
-                    sources[WorkoutMetric.ACTUAL_RESISTANCE] == setOf(WorkoutEvidenceSource.CONTROLLER_ACTUAL_LEVEL_READBACK) &&
-                    sources[WorkoutMetric.RESISTANCE] == setOf(WorkoutEvidenceSource.CONTROLLER_REQUESTED_LEVEL_READBACK) &&
-                    actual != null && requested != null && requested.coverageRatio >= 0.1 &&
-                    requested.min == actual.min && requested.max == actual.max
-                ) AdaptiveResponsePolicy.observation(key, summary.endedWallMs, phase.phase.intensityId,
-                    AdaptiveEvidenceOrigin.NATIVE, phase.completedDurationSec, phase.metrics[WorkoutMetric.HR],
-                    phase.metrics[WorkoutMetric.RPM], phase.metrics[WorkoutMetric.WATTS], actual) else null
+                val phaseObservation = AdaptiveResponsePolicy.steadyNative(key, summary.endedWallMs, phase)
                 val tolerance = AdaptiveResponsePolicy.tolerance(key, summary.endedWallMs, phase, target.heartRate.max)
                 reason = tolerance.reason
                 val lowerLoad = tolerance.evidence?.takeIf { it.resistance < 7 }

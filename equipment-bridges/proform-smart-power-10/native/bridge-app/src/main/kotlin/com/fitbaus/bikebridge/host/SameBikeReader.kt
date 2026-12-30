@@ -99,7 +99,7 @@ internal class SameBikeReader(private val db: SQLiteDatabase) {
             count += windows.size
             days.addAll(SameBikeProgression.day(startDate.toString(), windows))
         }
-        val best = days.groupBy { it.resistance to it.reportedWatts }.values
+        val best = days.groupBy { Triple(it.resistance, it.actualResistance, it.reportedWatts) }.values
             .maxOfOrNull { rows -> rows.map { it.date }.distinct().size } ?: 0
         val trend = SameBikeProgression.trend(days)
         check(epoch == epoch() && snapshot == rides(epoch)) { "Equipment or history changed during comparison" }

@@ -15,6 +15,7 @@ public data class SameBikeWindow(
     public val resistance: Int,
     public val reportedWatts: Int,
     public val steadyHr: Double,
+    public val actualResistance: Int = resistance,
 )
 
 public data class SameBikeDay(
@@ -22,6 +23,7 @@ public data class SameBikeDay(
     public val resistance: Int,
     public val reportedWatts: Int,
     public val heartRate: Double,
+    public val actualResistance: Int = resistance,
 )
 
 public data class SameBikeTrend(
@@ -33,7 +35,8 @@ public data class SameBikeTrend(
     public val meaningfulChange: Boolean,
 ) {
     public val changeBpm: Double get() = recentHr - baselineHr
-    public val algorithm: String get() = "same-bike-hr-v1"
+    public val algorithm: String get() = "same-bike-hr-v2"
+    public val actualResistance: Int get() = days.first().actualResistance
     public val eligibleForPrescription: Boolean get() = false
 }
 
@@ -44,7 +47,8 @@ public object SameBikeProgression {
     private const val MIN_PAIRED_PER_MINUTE = 45
 
     private data class Matched(
-        val level: Int,
+        val requestedLevel: Int,
+        val actualLevel: Int,
         val rpm: Int,
         val watts: Int,
         val hr: Int?,
@@ -96,13 +100,13 @@ public object SameBikeProgression {
                 act.sourceId.substringBeforeLast(':', "") != generation ||
                 watts.receivedElapsedMs - req.receivedElapsedMs !in 0L..2500L ||
                 watts.receivedElapsedMs - act.receivedElapsedMs !in 0L..2500L ||
-                req.value != act.value || act.value !in 1..15) continue
+                req.value !in 1..15 || act.value !in 1..15) continue
             val hr = row[WorkoutMetric.HR]?.takeIf {
                 it.evidenceSource == WorkoutEvidenceSource.DIRECT_HR && it.value in 80..200 &&
                     abs(it.receivedElapsedMs - watts.receivedElapsedMs) <= 1000 &&
                     it.sourceId.substringBeforeLast('-', "").isNotEmpty()
             }
-            matched[i] = Matched(act.value, rpm.value, watts.value, hr?.value, generation,
+            matched[i] = Matched(req.value, act.value, rpm.value, watts.value, hr?.value, generation,
                 hr?.sourceId?.substringBeforeLast('-'))
         }
         val result = mutableListOf<SameBikeWindow>()
@@ -113,14 +117,17 @@ public object SameBikeProgression {
             val usable = (start until end).mapNotNull { second -> matched[second]?.let { second to it } }
             val first = usable.firstOrNull()?.first
             val last = usable.lastOrNull()?.first
-            val level = usable.firstOrNull()?.second?.level
-            val stable = level != null && first != null && last != null && first - start <= 2 && end - 1 - last <= 2 &&
+            val requestedLevel = usable.firstOrNull()?.second?.requestedLevel
+            val actualLevel = usable.firstOrNull()?.second?.actualLevel
+            val stable = requestedLevel != null && actualLevel != null && first != null && last != null &&
+                first - start <= 2 && end - 1 - last <= 2 &&
                 usable.zipWithNext().all { (a, b) -> b.first - a.first <= 3 } &&
                 usable.map { it.second.bikeGeneration }.distinct().size == 1 &&
-                usable.all { it.second.level == level && it.second.rpm in 69..71 && it.second.watts in 1..5000 } &&
+                usable.all { it.second.requestedLevel == requestedLevel && it.second.actualLevel == actualLevel &&
+                    it.second.rpm in 69..71 && it.second.watts in 1..5000 } &&
                 (start until end).all { i ->
-                    (requestedLevels[i] == null || requestedLevels[i] == level) &&
-                        (actualLevels[i] == null || actualLevels[i] == level)
+                    (requestedLevels[i] == null || requestedLevels[i] == requestedLevel) &&
+                        (actualLevels[i] == null || actualLevels[i] == actualLevel)
                 }
             if (stable) {
                 val window = usable.filter { it.first >= from }
@@ -135,7 +142,8 @@ public object SameBikeProgression {
                     val b = right.map { requireNotNull(it.second.hr).toDouble() }
                     if (abs(a.average() - b.average()) <= 5 &&
                         (a + b).let { it.maxOrNull()!! - it.minOrNull()!! <= 20 }) {
-                        result.add(SameBikeWindow(from.toLong(), requireNotNull(level), watts.toInt(), b.average()))
+                        result.add(SameBikeWindow(from.toLong(), requireNotNull(requestedLevel), watts.toInt(),
+                            b.average(), requireNotNull(actualLevel)))
                         start = end
                         continue
                     }
@@ -147,18 +155,18 @@ public object SameBikeProgression {
     }
 
     public fun day(date: String, windows: List<SameBikeWindow>): List<SameBikeDay> =
-        windows.groupBy { it.resistance to it.reportedWatts }.map { (key, values) ->
-            SameBikeDay(date, key.first, key.second, median(values.map { it.steadyHr }))
+        windows.groupBy { Triple(it.resistance, it.actualResistance, it.reportedWatts) }.map { (key, values) ->
+            SameBikeDay(date, key.first, key.third, median(values.map { it.steadyHr }), key.second)
         }
 
     public fun trend(days: List<SameBikeDay>): SameBikeTrend? {
-        val cohorts = days.groupBy { it.resistance to it.reportedWatts }.mapNotNull { (key, rows) ->
+        val cohorts = days.groupBy { Triple(it.resistance, it.actualResistance, it.reportedWatts) }.mapNotNull { (key, rows) ->
             val unique = rows.groupBy { it.date }.map { (date, entries) ->
-                SameBikeDay(date, key.first, key.second, median(entries.map { it.heartRate }))
+                SameBikeDay(date, key.first, key.third, median(entries.map { it.heartRate }), key.second)
             }.sortedBy { it.date }
             if (unique.size < 6) null else unique
         }.sortedWith(compareBy<List<SameBikeDay>> { it[5].date }
-            .thenBy { it.first().resistance }.thenBy { it.first().reportedWatts })
+            .thenBy { it.first().resistance }.thenBy { it.first().reportedWatts }.thenBy { it.first().actualResistance })
         val selected = cohorts.firstOrNull() ?: return null
         val initial = selected.take(3).map { it.heartRate }
         val recent = selected.takeLast(3).map { it.heartRate }

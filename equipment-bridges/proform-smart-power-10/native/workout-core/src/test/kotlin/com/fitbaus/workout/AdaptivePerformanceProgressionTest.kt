@@ -110,9 +110,9 @@ class AdaptivePerformanceProgressionTest {
     @Test
     fun variableLoadEvidenceCannotExtendOrRaiseIntensityAndLowerSeedSurvivesRestore() {
         val first = attempt("first", 1000, hr = 136.0, resistance = 4)
-        val variable = first.copy(response = requireNotNull(first.response).copy(kind = AdaptiveResponseKind.ACTUAL_LEVEL_PHASE))
+        val variable = first.copy(response = requireNotNull(first.response).copy(kind = AdaptiveResponseKind.REQUESTED_LEVEL_PHASE))
         val second = attempt("second", 2000, hr = 135.0, resistance = 4)
-        val next = second.copy(response = requireNotNull(second.response).copy(kind = AdaptiveResponseKind.ACTUAL_LEVEL_PHASE))
+        val next = second.copy(response = requireNotNull(second.response).copy(kind = AdaptiveResponseKind.REQUESTED_LEVEL_PHASE))
         val plan = freeze(variable, next)
         val receipt = requireNotNull(plan.adaptiveReceipt)
         assertEquals(3600, plan.plan.sustainSec)
@@ -120,6 +120,12 @@ class AdaptivePerformanceProgressionTest {
         assertEquals(4, receipt.initialResistance)
         assertEquals(0, receipt.targetShift)
         assertEquals(plan, FrozenWorkoutPlan(plan.payload))
+        val oldPayload = plan.payload.replace("REQUESTED_LEVEL_PHASE", "ACTUAL_LEVEL_PHASE")
+        val legacy = FrozenWorkoutPlan(oldPayload)
+        assertEquals(AdaptiveResponseKind.ACTUAL_LEVEL_PHASE, legacy.adaptiveReceipt?.evidence?.kind)
+        assertEquals(oldPayload, legacy.payload)
+        val actualOnly = next.copy(response = requireNotNull(next.response).copy(kind = AdaptiveResponseKind.ACTUAL_LEVEL_PHASE))
+        assertEquals(base, freeze(actualOnly))
         val target = requireNotNull(AdaptiveWorkoutPrescription.phase(plan.plan))
         assertEquals(4, AdaptiveWorkoutPrescription.initialResistance(receipt, target, null))
         val input = BaselineGuidanceInput("sustain", NativePhaseKind.WORK, 0, 3600, "aerobic_base",
