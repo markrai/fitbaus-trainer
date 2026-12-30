@@ -36,11 +36,24 @@ internal object ProgressionHttpRoutes {
                     if (athlete.id != scope.athleteId) return@dispatch unavailable()
                     target.requestRecommendation()
                     val body = ProgressionHttpJson.snapshot(snapshot, athlete.name, ProgressionHttpJson.learning(target, scope))
+                    val result = when (path) {
+                        "/api/v1/progression/export.csv" -> reply(200, "OK", ProgressionCsv.encode(body),
+                            "text/csv; charset=utf-8", exportHeaders(snapshot, "csv"))
+                        "/api/v1/progression/export.json" -> reply(200, "OK", body,
+                            extra = exportHeaders(snapshot, "json"))
+                        else -> reply(200, "OK", body)
+                    }
                     if (target.currentProgression(scope) !== snapshot || target.athleteScope() != scope) unavailable()
-                    else reply(200, "OK", body)
+                    else result
                 }
             }
         }
+
+    private fun exportHeaders(snapshot: AthleteProgressionSnapshot, extension: String) = mapOf(
+        "Content-Disposition" to "attachment; filename=\"fitbaus-progression.$extension\"",
+        "X-Fitbaus-Snapshot-Revision" to snapshot.revision.toString(),
+        "X-Fitbaus-Snapshot-Generated" to snapshot.generatedWallMs.toString(),
+    )
 
     fun forbidden() = reply(403, "Forbidden", """{"status":"local_address_required"}""")
 
@@ -56,7 +69,8 @@ internal object ProgressionHttpRoutes {
         }
         if (file != null) return try { reply(200, "OK", asset(file.first), file.second) }
             catch (_: Exception) { unavailable() }
-        if (path != "/api/v1/progression") return reply(404, "Not Found", """{"status":"not_found"}""")
+        if (path !in setOf("/api/v1/progression", "/api/v1/progression/export.csv",
+                "/api/v1/progression/export.json")) return reply(404, "Not Found", """{"status":"not_found"}""")
         val scope = selected() ?: return unavailable()
         val result = try { data(scope) } catch (_: Exception) { unavailable() }
         if (selected() != scope) return unavailable()

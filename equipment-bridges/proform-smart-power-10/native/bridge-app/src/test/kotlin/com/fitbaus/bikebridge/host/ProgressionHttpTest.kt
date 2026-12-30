@@ -33,6 +33,7 @@ class ProgressionHttpTest {
         assertEquals(405, call("POST").statusCode)
         assertEquals(405, call("OPTIONS").statusCode)
         assertEquals(404, call(path = "/api/v1/progression?athlete=other").statusCode)
+        assertEquals(405, call("POST", path = "/api/v1/progression/export.csv").statusCode)
         assertTrue(ProgressionHttpRoutes.matches("/"))
         val root = call(path = "/")
         assertEquals(200, root.statusCode)
@@ -50,11 +51,13 @@ class ProgressionHttpTest {
         assertEquals(200, result.statusCode)
         assertEquals("no-store", result.headers["Cache-Control"])
         assertFalse(result.headers.keys.any { it.startsWith("Access-Control") })
-        assertEquals(503, call(switch = true).statusCode)
-        assertEquals(2, reads)
+        assertEquals(200, call(path = "/api/v1/progression/export.csv").statusCode)
+        assertEquals(200, call(path = "/api/v1/progression/export.json").statusCode)
+        assertEquals(503, call(path = "/api/v1/progression/export.csv", switch = true).statusCode)
+        assertEquals(4, reads)
         selected = null
         assertEquals(503, call().statusCode)
-        assertEquals(2, reads)
+        assertEquals(4, reads)
     }
 
     @Test
@@ -69,6 +72,10 @@ class ProgressionHttpTest {
         assertTrue(js.contains("setStatus('Analyzing training history. Please wait…',true)"))
         assertTrue(js.contains("byId('loading-spinner').hidden=!loading"))
         assertTrue(js.contains("setStatus('Progression temporarily unavailable. Refresh to retry.')"))
+        assertTrue(html.contains("id=\"export-csv\" disabled"))
+        assertTrue(html.contains("id=\"export-json\" disabled"))
+        assertTrue(js.contains("fetch('/api/v1/progression/export.'+format"))
+        assertTrue(js.contains("X-Fitbaus-Snapshot-Revision"))
         assertFalse(html.contains("Access code"))
         assertFalse(js.contains("X-Fitbaus-Progression-Code"))
         assertFalse(js.contains("innerHTML"))
