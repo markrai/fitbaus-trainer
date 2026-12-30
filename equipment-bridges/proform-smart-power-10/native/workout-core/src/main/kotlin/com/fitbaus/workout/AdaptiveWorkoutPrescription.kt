@@ -109,6 +109,7 @@ public object AdaptiveWorkoutPrescription {
         val observed = latestAttempt?.response ?: evidence.filter { it.intensity == phase.intensityId && it.kind == AdaptiveResponseKind.STEADY }
             .sortedWith(compareByDescending<AdaptiveResponseEvidence> { it.origin == AdaptiveEvidenceOrigin.NATIVE }
                 .thenByDescending { it.endedMs }.thenBy { it.sessionId }).firstOrNull() ?: return base
+        if (observed.kind == AdaptiveResponseKind.ACTUAL_LEVEL_PHASE) return base
         val target = phase.heartRate
         val midpoint = (target.min + target.max) / 2.0
         val bootstrap = progression == null || (observed.kind == AdaptiveResponseKind.STEADY && progression.decision == AdaptiveDurationDecision.HOLD &&

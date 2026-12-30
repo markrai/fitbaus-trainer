@@ -89,8 +89,52 @@ class AdaptiveResponseTest {
             ResponseScalar(712, 712.0 / 929, 4.8, 5.0, 2.0, 7.0, 4.0)),
             sources = sources + (WorkoutMetric.ACTUAL_RESISTANCE to setOf(WorkoutEvidenceSource.CONTROLLER_ACTUAL_LEVEL_READBACK)))
         val actualResponse = requireNotNull(AdaptiveResponsePolicy.tolerance("synthetic-ride", 2000, actual, 130).evidence)
-        assertEquals(AdaptiveResponseKind.ACTUAL_LEVEL_PHASE, actualResponse.kind)
-        assertEquals(4, actualResponse.resistance)
+        assertEquals(AdaptiveResponseKind.REQUESTED_LEVEL_PHASE, actualResponse.kind)
+        assertEquals(3, actualResponse.resistance)
+        val withOffset = actual.copy(metrics = actual.metrics + (WorkoutMetric.ACTUAL_RESISTANCE to
+            ResponseScalar(712, 712.0 / 929, 6.93, 7.0, 4.0, 11.0, 6.0)))
+        val offsetResponse = requireNotNull(AdaptiveResponsePolicy.tolerance("synthetic-ride", 2000, withOffset, 130).evidence)
+        assertEquals(response, offsetResponse)
+        assertEquals(3, AdaptiveWorkoutPrescription.freeze(base, listOf(offsetResponse),
+            listOf(attempt.copy(response = offsetResponse))).adaptiveReceipt?.initialResistance)
+        val actualOnly = withOffset.copy(metrics = withOffset.metrics - WorkoutMetric.RESISTANCE)
+        assertNull(AdaptiveResponsePolicy.tolerance("synthetic-ride", 2000, actualOnly, 130).evidence)
+    }
+
+    @Test
+    fun steadyNativeResponseRequiresBothLevelsToBeIndependentlyStableButNotEqual() {
+        val base = NativeWorkoutCatalog.loadBundled().freeze("Tuesday:bike-aerobic-base-v1")
+        val target = requireNotNull(AdaptiveWorkoutPrescription.phase(base.plan))
+        val metrics = mapOf(
+            WorkoutMetric.HR to scalar(122.0),
+            WorkoutMetric.RPM to scalar(70.0),
+            WorkoutMetric.WATTS to scalar(105.0),
+            WorkoutMetric.RESISTANCE to scalar(8.0),
+            WorkoutMetric.ACTUAL_RESISTANCE to scalar(11.0),
+        )
+        val sources = mapOf(
+            WorkoutMetric.HR to setOf(WorkoutEvidenceSource.DIRECT_HR),
+            WorkoutMetric.RPM to setOf(WorkoutEvidenceSource.CONTROLLER_CADENCE),
+            WorkoutMetric.WATTS to setOf(WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS),
+            WorkoutMetric.RESISTANCE to setOf(WorkoutEvidenceSource.CONTROLLER_REQUESTED_LEVEL_READBACK),
+            WorkoutMetric.ACTUAL_RESISTANCE to setOf(WorkoutEvidenceSource.CONTROLLER_ACTUAL_LEVEL_READBACK),
+        )
+        val phase = NativePhaseResponse("sustain@480-1080", target, 480, 1080, 600, metrics, sources)
+        fun observe(value: NativePhaseResponse) = AdaptiveResponsePolicy.steadyNative("ride", 2000, value)
+        val evidence = requireNotNull(observe(phase))
+        assertEquals(8, evidence.resistance)
+        assertEquals(AdaptiveResponseKind.STEADY, evidence.kind)
+        val attempt = AdaptiveTrainingAttempt(base.plan.id, "ride", 2000, 3600, 3600, 115, 130, 8, evidence)
+        val earlier = attempt.copy(sessionId = "earlier", endedMs = 1000,
+            response = evidence.copy(sessionId = "earlier", endedMs = 1000))
+        assertEquals(3780, AdaptiveWorkoutPrescription.freeze(base, listOf(evidence, requireNotNull(earlier.response)),
+            listOf(earlier, attempt)).plan.sustainSec)
+        for (metric in listOf(WorkoutMetric.RESISTANCE, WorkoutMetric.ACTUAL_RESISTANCE)) {
+            assertNull(observe(phase.copy(metrics = metrics - metric)))
+            assertNull(observe(phase.copy(sources = sources - metric)))
+            assertNull(observe(phase.copy(metrics = metrics + (metric to scalar(8.0, range = 1.0)))))
+            assertNull(observe(phase.copy(metrics = metrics + (metric to scalar(8.0, coverage = 0.05)))))
+        }
     }
 
     @Test

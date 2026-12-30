@@ -15,6 +15,8 @@ class SameBikeProgressionTest {
         staleActual: Boolean = false,
         mismatchedPoll: Boolean = false,
         changedLevel: Boolean = false,
+        changedRequested: Boolean = false,
+        actualOffset: Int = 0,
         unstableHr: Boolean = false,
         reconnect: Boolean = false,
         sparseHr: Boolean = false,
@@ -23,14 +25,15 @@ class SameBikeProgressionTest {
             val generation = if (reconnect && second >= 360L) "controller:1" else "controller:0"
             val id = "$generation:$second"
             val time = 1000L + second * 1000
-            val level = if (changedLevel && second == 350L) 7 else 6
+            val level = (if (changedLevel && second == 350L) 7 else 6) + actualOffset
+            val requestedLevel = if (changedRequested && second == 350L) 7 else 6
             yield(SameBikeSample(second, WorkoutMetric.RPM,
                 WorkoutMetricReading(70, if (mismatchedPoll) "$generation:other-$second" else id,
                     time, WorkoutEvidenceSource.CONTROLLER_CADENCE)))
             yield(SameBikeSample(second, WorkoutMetric.WATTS,
                 WorkoutMetricReading(87, id, time, WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS)))
             if (second % 2 == 0L) yield(SameBikeSample(second, WorkoutMetric.RESISTANCE,
-                WorkoutMetricReading(6, id, time, WorkoutEvidenceSource.CONTROLLER_REQUESTED_LEVEL_READBACK)))
+                WorkoutMetricReading(requestedLevel, id, time, WorkoutEvidenceSource.CONTROLLER_REQUESTED_LEVEL_READBACK)))
             if (actual && second % 2 == 0L && (!staleActual || second < 310L)) {
                 yield(SameBikeSample(second, WorkoutMetric.ACTUAL_RESISTANCE,
                     WorkoutMetricReading(level, id, time, WorkoutEvidenceSource.CONTROLLER_ACTUAL_LEVEL_READBACK)))
@@ -50,6 +53,20 @@ class SameBikeProgressionTest {
         assertEquals(6, window.resistance)
         assertEquals(87, window.reportedWatts)
         assertEquals(135.0, window.steadyHr)
+    }
+
+    @Test
+    fun independentlyStableUnequalReadbacksQualifyWithoutAssumingAnOffset() {
+        for (offset in listOf(-2, 0, 2, 3, 4)) {
+            val window = SameBikeProgression.windows(430, samples(actualOffset = offset)).single()
+            assertEquals(6, window.resistance)
+            assertEquals(6 + offset, window.actualResistance)
+            assertEquals(87, window.reportedWatts)
+            assertEquals(135.0, window.steadyHr)
+        }
+        assertTrue(SameBikeProgression.windows(430, samples(actualOffset = 3, changedLevel = true)).isEmpty())
+        assertTrue(SameBikeProgression.windows(430, samples(actualOffset = 3, changedRequested = true)).isEmpty())
+        assertTrue(SameBikeProgression.windows(430, samples(actualOffset = 3, staleActual = true)).isEmpty())
     }
 
     @Test
@@ -79,6 +96,12 @@ class SameBikeProgressionTest {
         assertEquals(result, SameBikeProgression.trend((rows + rows).reversed()))
         assertNull(SameBikeProgression.trend(rows.dropLast(1)))
         assertNull(SameBikeProgression.trend(rows.map { it.copy(date = "2026-12-01") }))
+        assertNull(SameBikeProgression.trend(rows.mapIndexed { i, day ->
+            day.copy(actualResistance = if (i < 3) 8 else 9)
+        }))
+        val offset = requireNotNull(SameBikeProgression.trend(rows.map { it.copy(actualResistance = 9) }))
+        assertEquals(9, offset.actualResistance)
+        assertEquals(-8.0, offset.changeBpm)
         assertNull(SameBikeProgression.trend(rows.mapIndexed { i, day ->
             day.copy(reportedWatts = if (i < 3) 87 else 88)
         }))
