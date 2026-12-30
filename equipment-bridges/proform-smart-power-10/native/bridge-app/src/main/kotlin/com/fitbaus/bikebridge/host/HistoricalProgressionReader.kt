@@ -4,6 +4,10 @@ package com.fitbaus.bikebridge.host
 
 import android.database.sqlite.SQLiteDatabase
 import com.fitbaus.workout.WorkoutMetric
+import com.fitbaus.workout.FinishReason
+import com.fitbaus.workout.FrozenWorkoutPlan
+import com.fitbaus.workout.WorkoutSummary
+import kotlin.math.abs
 
 internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
     private data class Ride(val id: String, val owner: String?, val archive: String, val hash: String,
@@ -27,6 +31,45 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
         }
     }
 
+    private data class NativeRide(val summary: WorkoutSummary, val epoch: String?)
+
+    private fun nativeRides(): List<NativeRide> = db.rawQuery(
+        "SELECT s.session_id,s.athlete_id,s.started_ms,s.ended_ms,s.active_ms,s.paused_ms," +
+            "s.unknown_gap,s.finish_reason,w.frozen_plan,w.early_cooldown_ms,w.same_bike_epoch " +
+            "FROM workout_summary s JOIN workout_session w ON w.id=s.session_id " +
+            "JOIN athlete_identity a ON a.slot=1 AND a.athlete_id=s.athlete_id " +
+            "WHERE w.status='COMPLETED' ORDER BY s.started_ms,s.session_id", null).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                val plan = if (cursor.isNull(8)) null else FrozenWorkoutPlan(cursor.getString(8))
+                val early = if (cursor.isNull(9)) null else cursor.getLong(9)
+                val summary = WorkoutSummary(cursor.getString(0), cursor.getString(1), cursor.getLong(2),
+                    cursor.getLong(3), cursor.getLong(4), cursor.getLong(5), cursor.getInt(6) != 0,
+                    FinishReason.valueOf(cursor.getString(7)), plan, early)
+                add(NativeRide(summary, if (cursor.isNull(10)) null else cursor.getString(10)))
+            }
+        }
+    }
+
+    private fun nativeRecovery(summary: WorkoutSummary): HistoryRecovery {
+        val duration = summary.activeMs / 1000
+        val collector = RecoveryCollector(duration, HistoryRecoveryBoundary.native(summary),
+            summary.frozenPlan == null && !summary.unknownGap,
+            summary.pausedMs > 0 || summary.unknownGap ||
+                abs(summary.endedWallMs - summary.startedWallMs - summary.activeMs - summary.pausedMs) > 5000)
+        db.rawQuery("SELECT active_sec,metric,value FROM workout_sample WHERE session_id=? AND active_sec<? " +
+            "AND EXISTS(SELECT 1 FROM workout_summary s JOIN athlete_identity a ON a.slot=1 AND a.athlete_id=s.athlete_id " +
+            "WHERE s.session_id=workout_sample.session_id) ORDER BY active_sec,metric",
+            arrayOf(summary.sessionId, duration.toString())).use { cursor ->
+            while (cursor.moveToNext()) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                collector.observe(WorkoutMetric.valueOf(cursor.getString(1)), cursor.getLong(0), cursor.getDouble(2))
+            }
+        }
+        return collector.result()
+    }
+
     private fun samples(ride: Ride, store: HistoryStore, duration: Long,
         consume: (Long, Map<*, *>) -> Unit) {
         val column = requireNotNull(store.secondColumn)
@@ -44,6 +87,9 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
 
     fun read(detailed: Boolean): HistoricalProgression {
         val snapshot = rides()
+        val nativeSnapshot = nativeRides()
+        val sameBike = SameBikeReader(db)
+        val epoch = sameBike.epoch()
         val training = mutableListOf<HistoricalTrainingRide>()
         val windows = mutableListOf<HistoricalWindow>()
         val recovery = sortedMapOf<String, MutableList<HistoricalPoint>>()
@@ -137,12 +183,49 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                 reject("Malformed retained evidence")
             }
         }
-        check(snapshot == rides()) { "History or ownership changed during analysis; refresh required" }
+        for ((index, ride) in nativeSnapshot.withIndex()) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val summary = ride.summary
+            val volume = HistoricalProgressionPolicy.nativeTraining(summary.startedWallMs, summary.endedWallMs,
+                summary.activeMs, summary.pausedMs)
+            if (volume == null) {
+                reject("Native training time unavailable or inconsistent")
+                continue
+            }
+            training.add(volume)
+            if (!detailed) continue
+            val result = nativeRecovery(summary)
+            if (result.readings.isEmpty()) reject("No supported native cooldown recovery readings")
+            for (reading in result.readings) {
+                val kind = if (result.boundary?.estimated == true) "inferred cooldown" else "recorded cooldown"
+                val timing = if (result.timingCaution) "active clock; pauses or gaps uncertain" else "active clock; no recorded pauses"
+                val key = "${reading.targetSecond / 60} min · native raw HR · $kind · $timing"
+                recovery.getOrPut(key) { mutableListOf() }.add(HistoricalPoint(volume.date, reading.drop))
+            }
+            val overlapping = (index > 0 && nativeSnapshot[index - 1].summary.endedWallMs > summary.startedWallMs) ||
+                (index < nativeSnapshot.lastIndex && nativeSnapshot[index + 1].summary.startedWallMs < summary.endedWallMs)
+            if (epoch == null || ride.epoch != epoch.id || summary.startedWallMs < epoch.confirmedMs ||
+                summary.unknownGap || summary.pausedMs != 0L || overlapping ||
+                abs(summary.endedWallMs - summary.startedWallMs - summary.activeMs) > 5000 ||
+                HistoricalProgressionPolicy.date(summary.endedWallMs) != volume.date) {
+                reject("Native matched workload lacks current equipment period or uninterrupted timing")
+                continue
+            }
+            val observations = sameBike.windows(summary.sessionId, summary.activeMs)
+            if (observations.isEmpty()) reject("No qualifying native settled HR and workload window")
+            windows.addAll(observations.map {
+                HistoricalWindow(volume.date, "Native bike · current equipment period", it.resistance,
+                    it.reportedWatts.toDouble(), it.steadyHr, actualResistance = it.actualResistance)
+            })
+        }
+        check(snapshot == rides() && nativeSnapshot == nativeRides() && epoch == sameBike.epoch()) {
+            "History, ownership or equipment changed during analysis; refresh required"
+        }
         val comparisons = HistoricalProgressionPolicy.comparisons(windows)
         val zones = (0..4).map { index -> training.sumOf { it.zones?.get(index) ?: 0.0 } }
-        return HistoricalProgression(snapshot.size, HistoricalProgressionPolicy.weeks(training), zones,
+        return HistoricalProgression(snapshot.size + nativeSnapshot.size, HistoricalProgressionPolicy.weeks(training), zones,
             training.count { it.zones != null }, comparisons.first, comparisons.second, comparisons.third,
             recovery.mapValues { HistoricalProgressionPolicy.daily(it.value) }, windows.count { it.drift == null },
-            rejected, detailed)
+            rejected, detailed, nativeRides = nativeSnapshot.size, importedRides = snapshot.size)
     }
 }

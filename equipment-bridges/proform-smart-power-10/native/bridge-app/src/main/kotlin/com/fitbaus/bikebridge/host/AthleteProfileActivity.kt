@@ -136,7 +136,7 @@ class AthleteProfileActivity : Activity() {
         historyCard.addView(claimHistory)
         workload = label("Workload comparison: not analyzed", 16f)
         historyCard.addView(workload)
-        val progressionHistory = card(content, "Historical training & cardiovascular trends")
+        val progressionHistory = card(content, "Training & cardiovascular trends")
         progressionAction = Button(this).apply {
             text = "Analyze progression"
             setOnClickListener { loadProgression() }
@@ -689,7 +689,7 @@ class AthleteProfileActivity : Activity() {
         progressionLoading = false
         progressionAction.text = "Analyze progression"
         historicalProgression.removeAllViews()
-        historicalProgression.addView(label("Explore assigned imported workouts. Analysis runs in the background and does not change workout targets.", 14f))
+        historicalProgression.addView(label("Explore your recorded bike rides and assigned imported workouts. Analysis runs in the background and does not change workout targets.", 14f))
     }
 
     private fun loadProgression() {
@@ -753,7 +753,8 @@ class AthleteProfileActivity : Activity() {
         }
         val volume = panel("Weekly training time · UTC")
         val included = value.weeks.sumOf { it.rides }
-        volume.addView(label("$included / ${value.rides} assigned imported workouts with usable duration", 16f))
+        volume.addView(label("$included / ${value.rides} workouts with usable duration", 16f))
+        volume.addView(label("${value.nativeRides} native bike rides · ${value.importedRides} assigned imported workouts", 14f))
         volume.addView(label("${number(value.weeks.sumOf { it.active })} recorded active min · ${number(value.weeks.sumOf { it.reported })} legacy reported min", 16f))
         volume.addView(label("Blue: recorded active time. Amber: reported duration only. Weeks without admitted records have no bar; workouts grouped by start date.", 13f))
         chart(volume, value.weeks.map { HistoricalChartMark(it.date, it.active, it.reported) }, "min", bars = true)
@@ -774,14 +775,14 @@ class AthleteProfileActivity : Activity() {
                 row.addView(label("${number(minutes)} min", 14f), LinearLayout.LayoutParams(dp(94), -2))
                 zones.addView(row)
             }
-            zones.addView(label("Historical reported zones, not recalculated from your current profile. Missing HR time is not a zone.", 13f))
+            zones.addView(label("Imported reported zones only, not recalculated from your current profile. Native zone totals are not yet available. Missing HR time is not a zone.", 13f))
         }
         series("HR at matched reported workload", value.hrAtLoad, "BPM",
             "Not enough comparable settled observations on independent dates.")
         series("Reported workload at matched HR", value.loadAtHr, "W",
             "Not enough comparable settled observations in the same HR window.")
         series("HR drift at steady reported workload", value.drift, "BPM",
-            "No comparable ten-minute holds on independent dates.")
+            "No comparable imported ten-minute holds on independent dates. Native drift is not yet calculated.")
         val recoveryPanel = panel("Cooldown HR recovery")
         if (value.recovery.isEmpty()) recoveryPanel.addView(label("No supported cooldown readings.", 14f))
         for ((context, points) in value.recovery) {
@@ -791,8 +792,8 @@ class AthleteProfileActivity : Activity() {
         }
         recoveryPanel.addView(label("Active-clock drops, not a clinical recovery test. Raw, trace, recorded and inferred cooldowns remain separate.", 13f))
         val details = panel("Evidence coverage")
-        details.addView(label("${value.matchedWindows} settled historical windows · ${HistoricalProgressionPolicy.algorithm}", 14f))
-        details.addView(label("Machine selection is reported metadata, not verified physical continuity. Historical power is controller-reported, not calibrated. No prescription authority.", 13f))
+        details.addView(label("${value.matchedWindows} settled native and imported windows · ${HistoricalProgressionPolicy.algorithm}", 14f))
+        details.addView(label("Native comparisons use the confirmed equipment period; imported machine selection is reported metadata. Sources remain separate. Reported power is not calibrated. No prescription authority.", 13f))
         if (value.reasons.isNotEmpty()) {
             val reasons = label(value.reasons.entries.joinToString("\n") { "${it.key}: ${it.value}" }, 13f)
             reasons.visibility = View.GONE

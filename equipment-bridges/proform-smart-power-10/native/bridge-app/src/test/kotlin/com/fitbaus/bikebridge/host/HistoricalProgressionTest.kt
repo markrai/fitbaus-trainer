@@ -3,6 +3,8 @@
 package com.fitbaus.bikebridge.host
 
 import java.time.LocalDate
+import java.io.File
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -34,6 +36,52 @@ class HistoricalProgressionTest {
         assertNull(HistoricalProgressionPolicy.training(start, end, 300000, 10.0, HistoryQuality.LONG_SESSION, zones))
         assertNull(requireNotNull(HistoricalProgressionPolicy.training(start, end, 240000, 10.0, 0, zones)).zones)
         assertNull(requireNotNull(HistoricalProgressionPolicy.training(start, end, 300000, 10.0, HistoryQuality.UNVERIFIED_ZONES, zones)).zones)
+    }
+
+    @Test
+    fun nativeAndImportedTrainingTimeShareCalendarWithoutInventingZones() {
+        val native = requireNotNull(HistoricalProgressionPolicy.nativeTraining(start, end, 300001, 299999))
+        val rounded = requireNotNull(HistoricalProgressionPolicy.nativeTraining(start, end, 600001, 0))
+        val legacy = requireNotNull(HistoricalProgressionPolicy.training(start, end, null, 10.0,
+            HistoryQuality.UNKNOWN_ACTIVE_TIME, zones))
+        assertNull(native.zones)
+        assertNull(native.reportedMinutes)
+        assertEquals(10.0, legacy.reportedMinutes)
+        val week = HistoricalProgressionPolicy.weeks(listOf(native, rounded, legacy)).single()
+        assertEquals(15.000033333333334, week.active, 0.000001)
+        assertEquals(10.0, week.reported)
+        assertEquals(3, week.rides)
+        assertNull(HistoricalProgressionPolicy.nativeTraining(start, end, 610000, 0))
+        assertNull(HistoricalProgressionPolicy.nativeTraining(start, end, 300000, 310000))
+        assertNull(HistoricalProgressionPolicy.nativeTraining(start, end, 0, 0))
+    }
+
+    @Test
+    fun nativeAndImportedWorkloadCohortsAndActualLevelsRemainSeparate() {
+        val native = HistoricalWindow(day, "Native bike · current equipment period", 6, 87.0, 135.0,
+            actualResistance = 9)
+        val imported = native.copy(date = day.plusDays(1), machine = "imported profile", actualResistance = null)
+        assertNull(HistoricalProgressionPolicy.comparisons(listOf(native, imported)).first)
+        assertNull(HistoricalProgressionPolicy.comparisons(listOf(native, imported)).second)
+        val differentActual = native.copy(date = day.plusDays(2), actualResistance = 10)
+        assertNull(HistoricalProgressionPolicy.comparisons(listOf(native, differentActual)).first)
+        val same = native.copy(date = day.plusDays(3), hr = 130.0)
+        val result = HistoricalProgressionPolicy.comparisons(listOf(native, same, imported))
+        assertEquals(listOf(135.0, 130.0), result.first?.points?.map { it.value })
+        assertTrue(requireNotNull(result.first).context.contains("actual R9"))
+    }
+
+    @Test
+    fun progressionReaderUsesAthleteWorkoutHistoryNotMachineAnalytics() {
+        val source = File("src/main/kotlin/com/fitbaus/bikebridge/host/HistoricalProgressionReader.kt").readText()
+        assertTrue(source.contains("JOIN athlete_identity a ON a.slot=1 AND a.athlete_id=s.athlete_id"))
+        assertTrue(source.contains("JOIN athlete_identity a ON a.slot=1 AND a.athlete_id=o.native_athlete_id"))
+        assertTrue(source.contains("WHERE w.status='COMPLETED'"))
+        assertTrue(source.contains("snapshot.size + nativeSnapshot.size"))
+        assertTrue(source.contains("nativeSnapshot == nativeRides()"))
+        assertTrue(source.contains("HistoryRecoveryBoundary.native(summary)"))
+        assertTrue(source.contains("sameBike.windows(summary.sessionId, summary.activeMs)"))
+        assertFalse(source.contains("fitbaus-cycling-analytics"))
     }
 
     @Test

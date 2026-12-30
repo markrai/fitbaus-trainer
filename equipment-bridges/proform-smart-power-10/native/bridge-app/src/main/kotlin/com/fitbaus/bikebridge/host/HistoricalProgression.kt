@@ -20,7 +20,7 @@ internal data class HistoricalPoint(val date: LocalDate, val value: Double)
 internal data class HistoricalSeries(val context: String, val points: List<HistoricalPoint>)
 internal data class HistoricalLoad(val second: Long, val rpm: Double, val resistance: Int, val watts: Double)
 internal data class HistoricalWindow(val date: LocalDate, val machine: String, val resistance: Int,
-    val watts: Double, val hr: Double, val drift: Double? = null)
+    val watts: Double, val hr: Double, val drift: Double? = null, val actualResistance: Int? = null)
 
 internal data class HistoricalProgression(
     val rides: Int,
@@ -34,10 +34,12 @@ internal data class HistoricalProgression(
     val matchedWindows: Int,
     val reasons: Map<String, Int>,
     val detailed: Boolean,
+    val nativeRides: Int = 0,
+    val importedRides: Int = 0,
 )
 
 internal object HistoricalProgressionPolicy {
-    const val algorithm = "historical-description-v1"
+    const val algorithm = "training-description-v2"
     private val UNSAFE_TIMING = HistoryQuality.INVALID_TIMING or HistoryQuality.LONG_SESSION or
         HistoryQuality.OVERLAPPING_SESSION
 
@@ -65,6 +67,12 @@ internal object HistoricalProgressionPolicy {
             minutes.takeIf { it.sum() > 0 && it.sum() <= (active ?: requireNotNull(fallback)) + 0.05 }
         } else null
         return HistoricalTrainingRide(date(start), active, fallback, verified)
+    }
+
+    fun nativeTraining(start: Long, end: Long, active: Long, paused: Long): HistoricalTrainingRide? {
+        if (start < 0 || end <= start || active <= 0 || paused < 0 ||
+            active > end - start + 5000 || paused > end - start + 5000 - active) return null
+        return HistoricalTrainingRide(date(start), active / 60000.0, null, null)
     }
 
     fun weeks(rides: List<HistoricalTrainingRide>): List<HistoricalWeek> =
@@ -182,13 +190,17 @@ internal object HistoricalProgressionPolicy {
                 HistoricalSeries(context, daily(items.map { HistoricalPoint(it.date, value(it)) }))
             }.filter { it.points.size >= 2 }.sortedWith(compareByDescending<HistoricalSeries> { it.points.size }
                 .thenBy { it.context }).firstOrNull()
-        val hr = choose(settled, { "${it.machine} · R${it.resistance} · ${it.watts} reported W · 70 RPM" }, { it.hr })
+        fun workloadContext(window: HistoricalWindow): String {
+            val actual = window.actualResistance?.let { " · actual R$it" }.orEmpty()
+            return "${window.machine} · R${window.resistance}$actual · ${window.watts} reported W · 70 RPM"
+        }
+        val hr = choose(settled, ::workloadContext, { it.hr })
         val power = choose(settled, {
             val bin = floor(it.hr / 2).toInt() * 2
             "${it.machine} · $bin–<${bin + 2} BPM · 70 RPM"
         }, { it.watts })
         val drift = choose(windows.filter { it.drift != null },
-            { "${it.machine} · R${it.resistance} · ${it.watts} reported W · 70 RPM" }, { requireNotNull(it.drift) })
+            ::workloadContext, { requireNotNull(it.drift) })
         return Triple(hr, power, drift)
     }
 }
