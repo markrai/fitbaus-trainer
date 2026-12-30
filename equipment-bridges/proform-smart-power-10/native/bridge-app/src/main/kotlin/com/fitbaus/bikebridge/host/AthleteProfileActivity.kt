@@ -142,6 +142,10 @@ class AthleteProfileActivity : Activity() {
             setOnClickListener { loadProgression() }
         }
         progressionHistory.addView(progressionAction)
+        progressionHistory.addView(Button(this).apply {
+            text = "Open progression in browser"
+            setOnClickListener { showBrowserAccess() }
+        })
         val details = Button(this).apply {
             text = "Diagnostics ▾"
             setOnClickListener {
@@ -183,6 +187,28 @@ class AthleteProfileActivity : Activity() {
         root.requestFocus()
         controls()
         loadProfile()
+    }
+
+    private fun showBrowserAccess() {
+        val scope = openedScope ?: return
+        val service = NativeBridgeService.instance ?: return
+        if (!scopeCurrent()) { finish(); return }
+        val address = LanEndpointDisplay.format(com.fitbaus.bikebridge.protocol.BridgeHttpJson.DEFAULT_PORT)
+        val url = "http://$address/progression"
+        val code = service.progressionAccessCode(scope)
+        val message = if (code == null) "$url\n\nEnable access to generate a temporary code."
+            else "$url\n\nAccess code: $code\n\nAccess expires one hour after enabling."
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Progression browser access")
+            .setMessage("$message\n\nTrusted local network only. HTTP is not encrypted.")
+            .setNegativeButton("Close", null)
+            .setPositiveButton(if (code == null) "Enable" else "New code") { _, _ ->
+                if (scopeCurrent() && service.grantProgressionAccess(scope) != null) showBrowserAccess()
+            }
+        if (code != null) dialog.setNeutralButton("Disable access") { _, _ ->
+            service.revokeProgressionAccess()
+        }
+        dialog.show()
     }
 
     private fun card(parent: LinearLayout, heading: String, horizontal: Boolean = false): LinearLayout {

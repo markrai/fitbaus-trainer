@@ -25,6 +25,7 @@ internal class NativeHttpServer(
     private val onBrightness: ((Int) -> Unit)? = null,
     private val onResistance: ((Int) -> BridgeHttpResult)? = null,
     private val pairingToken: () -> String? = { null },
+    private val progressionRoute: ((String, String, String?) -> BridgeHttpResult)? = null,
 ) {
     private val running = AtomicBoolean(false)
     private val lastError = AtomicReference<String?>(null)
@@ -137,7 +138,11 @@ internal class NativeHttpServer(
                 is ReadOutcome.Reject -> writeHttp(socket.getOutputStream(), parsed.result)
                 is ReadOutcome.Ok -> {
                     val request = parsed.request
-                    val result = BridgeHttpRouter.handle(
+                    val privateRoute = ProgressionHttpRoutes.matches(request.path)
+                    val result = if (privateRoute) {
+                        progressionRoute?.invoke(request.method, request.path, request.progressionCode)
+                            ?: ProgressionHttpRoutes.unavailable()
+                    } else BridgeHttpRouter.handle(
                         method = request.method,
                         path = request.path,
                         body = request.body,
@@ -148,7 +153,7 @@ internal class NativeHttpServer(
                         pairingToken = pairingToken(),
                         presentedToken = request.token,
                     )
-                    writeHttp(socket.getOutputStream(), result)
+                    writeHttp(socket.getOutputStream(), result, allowCors = !privateRoute)
                 }
             }
         } catch (_: Exception) {
@@ -160,7 +165,8 @@ internal class NativeHttpServer(
         }
     }
 
-    private data class ParsedRequest(val method: String, val path: String, val body: String, val token: String?)
+    private data class ParsedRequest(val method: String, val path: String, val body: String, val token: String?,
+        val progressionCode: String?)
 
     private sealed class ReadOutcome {
         data class Ok(val request: ParsedRequest) : ReadOutcome()
@@ -190,6 +196,8 @@ internal class NativeHttpServer(
         val path = parts[1]
         var contentLength = 0
         var token: String? = null
+        var progressionCode: String? = null
+        var progressionCodeSeen = false
         val tokenPrefix = BridgeHttpRouter.PAIRING_HEADER.lowercase() + ":"
         for (line in lines) {
             val lowered = line.lowercase()
@@ -197,6 +205,9 @@ internal class NativeHttpServer(
                 contentLength = line.substringAfter(':').trim().toIntOrNull() ?: -1
             } else if (lowered.startsWith(tokenPrefix)) {
                 token = line.substringAfter(':').trim()
+            } else if (lowered.startsWith("x-fitbaus-progression-code:")) {
+                progressionCode = if (progressionCodeSeen) "" else line.substringAfter(':').trim()
+                progressionCodeSeen = true
             }
         }
         if (contentLength < 0) {
@@ -219,17 +230,17 @@ internal class NativeHttpServer(
         } else {
             ""
         }
-        return ReadOutcome.Ok(ParsedRequest(method, path, body, token))
+        return ReadOutcome.Ok(ParsedRequest(method, path, body, token, progressionCode))
     }
 
-    private fun writeHttp(out: OutputStream, result: BridgeHttpResult) {
+    private fun writeHttp(out: OutputStream, result: BridgeHttpResult, allowCors: Boolean = true) {
         val bytes = result.body.toByteArray(Charset.forName("UTF-8"))
         val header = StringBuilder()
         header.append("HTTP/1.1 ").append(result.statusCode).append(' ').append(result.reason).append("\r\n")
         header.append("Content-Type: ").append(result.contentType).append("\r\n")
         header.append("Content-Length: ").append(bytes.size).append("\r\n")
         header.append("Connection: close\r\n")
-        header.append("Access-Control-Allow-Origin: *\r\n")
+        if (allowCors) header.append("Access-Control-Allow-Origin: *\r\n")
         for ((name, value) in result.headers) {
             header.append(name).append(": ").append(value).append("\r\n")
         }
