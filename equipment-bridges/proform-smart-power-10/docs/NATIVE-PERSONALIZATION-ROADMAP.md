@@ -1142,3 +1142,29 @@ published recommendation/adjustment summaries without exposing raw
 session identifiers or selection tokens. The browser preview is an
 inspection surface, not yet the full WEB.2 chart renderer. No
 equipment control, Analytics, schema, version or physiological changes.
+
+## WEB.2 — Direct home-LAN browser dashboard
+
+Supersedes WEB.1's temporary access-code design. The dashboard and
+read-only JSON endpoint are available directly on the home network,
+without credentials, pairing, enabling access, or TLS. The listener
+accepts progression requests from private/link-local/loopback peers
+addressed to the socket's local IP and port (localhost for loopback),
+rejecting arbitrary Host aliases to reduce DNS-rebinding exposure.
+This is not authentication: anyone on the reachable trusted network
+can view the currently selected athlete. Keep the port off the public
+internet. Existing telemetry/control authorization is unchanged.
+No wildcard CORS, caching or cross-origin embedding for progression.
+
+Packaged HTML, CSS and JavaScript render the existing snapshot on a
+responsive desktop/mobile layout with weekly time, training days,
+longest session, observed HR/power band selection, paired sample
+tables, cooldown recovery, current learning and collapsed controlled
+comparison/zone/evidence diagnostics. All physiological values come
+from the shared Kotlin model; JS only formats and plots data. Refresh
+requests the existing snapshot, and the visible page polls every ten
+seconds, more frequently while loading. Clear displayed data during
+unavailability or recomputation and stop polling while hidden.
+No remote athlete switch, workout changes or export yet. Native
+progression stays unchanged except for the browser address dialog.
+Dedicated native screen and physical parity remain later phases.

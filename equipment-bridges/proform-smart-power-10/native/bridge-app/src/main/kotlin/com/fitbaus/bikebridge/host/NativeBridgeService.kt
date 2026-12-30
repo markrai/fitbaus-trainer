@@ -29,7 +29,6 @@ import java.util.concurrent.atomic.AtomicReference
 class NativeBridgeService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var http: NativeHttpServer? = null
-    private val progressionAccess = ProgressionAccess { SystemClock.elapsedRealtime() }
     private var usb: NativeUsbSession? = null
     private var coreRetention: ConsoleCoreRetentionWorker? = null
     @Volatile private var workouts: NativeWorkoutRuntime? = null
@@ -103,8 +102,10 @@ class NativeBridgeService : Service() {
             onHeartRate = { bpm -> heartRate.record(bpm) },
             onBrightness = { percent -> brightness.record(percent) },
             pairingToken = { pairing.token() },
-            progressionRoute = { method, path, code ->
-                ProgressionHttpRoutes.handle(method, path, code, progressionAccess, workouts)
+            progressionRoute = { method, path ->
+                ProgressionHttpRoutes.handle(method, path, workouts) { file ->
+                    assets.open("progression/$file").bufferedReader(Charsets.UTF_8).use { it.readText() }
+                }
             },
         )
         startHttpAndUsb()
@@ -117,7 +118,6 @@ class NativeBridgeService : Service() {
                 current.machine.maxResistanceLevel >= 15.0 &&
                 current.rpm.current && current.resistance.current
         }, controllerWorkout = controllerWorkout, stagingControl = stagingControl, onAthleteSelected = { scope, onlyAthlete ->
-            progressionAccess.revokeOtherScope(scope)
             handler.post {
                 if (workouts?.athleteScope() == scope) chestStrap?.bindAthlete(scope, onlyAthlete)
             }
@@ -133,7 +133,6 @@ class NativeBridgeService : Service() {
     }
 
     override fun onDestroy() {
-        progressionAccess.revoke()
         chestStrap?.close()
         chestStrap = null
         workouts?.close()
@@ -161,13 +160,6 @@ class NativeBridgeService : Service() {
     }
 
     internal fun workoutRuntime(): NativeWorkoutRuntime? = workouts
-
-    internal fun grantProgressionAccess(scope: AthleteScope): String? =
-        if (workouts?.athleteScope() == scope) progressionAccess.grant(scope) else null
-
-    internal fun revokeProgressionAccess() = progressionAccess.revoke()
-
-    internal fun progressionAccessCode(scope: AthleteScope): String? = progressionAccess.code(scope)
 
     internal fun chestStrap(): NativeChestStrap? = chestStrap?.takeIf {
         it.athleteScope() != null && it.athleteScope() == workouts?.athleteScope()

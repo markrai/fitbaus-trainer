@@ -144,7 +144,7 @@ class AthleteProfileActivity : Activity() {
         progressionHistory.addView(progressionAction)
         progressionHistory.addView(Button(this).apply {
             text = "Open progression in browser"
-            setOnClickListener { showBrowserAccess() }
+            setOnClickListener { showBrowserAddress() }
         })
         val details = Button(this).apply {
             text = "Diagnostics ▾"
@@ -189,26 +189,15 @@ class AthleteProfileActivity : Activity() {
         loadProfile()
     }
 
-    private fun showBrowserAccess() {
-        val scope = openedScope ?: return
-        val service = NativeBridgeService.instance ?: return
+    private fun showBrowserAddress() {
         if (!scopeCurrent()) { finish(); return }
         val address = LanEndpointDisplay.format(com.fitbaus.bikebridge.protocol.BridgeHttpJson.DEFAULT_PORT)
         val url = "http://$address/progression"
-        val code = service.progressionAccessCode(scope)
-        val message = if (code == null) "$url\n\nEnable access to generate a temporary code."
-            else "$url\n\nAccess code: $code\n\nAccess expires one hour after enabling."
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Progression browser access")
-            .setMessage("$message\n\nTrusted local network only. HTTP is not encrypted.")
-            .setNegativeButton("Close", null)
-            .setPositiveButton(if (code == null) "Enable" else "New code") { _, _ ->
-                if (scopeCurrent() && service.grantProgressionAccess(scope) != null) showBrowserAccess()
-            }
-        if (code != null) dialog.setNeutralButton("Disable access") { _, _ ->
-            service.revokeProgressionAccess()
-        }
-        dialog.show()
+        AlertDialog.Builder(this)
+            .setTitle("Progression in your browser")
+            .setMessage("$url\n\nOpen this address on your home network. No sign-in required. Shows the currently selected athlete.")
+            .setPositiveButton("Close", null)
+            .show()
     }
 
     private fun card(parent: LinearLayout, heading: String, horizontal: Boolean = false): LinearLayout {

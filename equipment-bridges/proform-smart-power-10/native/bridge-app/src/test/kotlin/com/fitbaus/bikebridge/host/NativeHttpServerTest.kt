@@ -290,6 +290,24 @@ class NativeHttpServerTest {
         }
     }
 
+    @Test
+    fun progressionNeedsNoPairingAndKeepsLocalHostAndCorsRestrictions() {
+        val server = NativeHttpServer(bindAddress = "127.0.0.1", port = 0, snapshot = { snap },
+            progressionRoute = { _, _ -> BridgeHttpResult(200, "OK", """{"status":"ready"}""") })
+        try {
+            server.start()
+            val port = server.boundPort()
+            val ok = exchange(port, "GET /api/v1/progression HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")
+            assertTrue(ok.startsWith("HTTP/1.1 200"), ok)
+            assertFalse(ok.contains("Access-Control-Allow-Origin"))
+            val wrong = exchange(port, "GET /api/v1/progression HTTP/1.1\r\nHost: example.com:$port\r\n\r\n")
+            assertTrue(wrong.startsWith("HTTP/1.1 403"), wrong)
+            assertFalse(wrong.contains("Access-Control-Allow-Origin"))
+            val telemetry = exchange(port, "GET /api/v1/telemetry HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            assertTrue(telemetry.contains("Access-Control-Allow-Origin: *"))
+        } finally { server.stop() }
+    }
+
     private fun withServer(
         onResistance: ((Int) -> BridgeHttpResult)? = null,
         onHeartRate: ((Int) -> Unit)? = null,

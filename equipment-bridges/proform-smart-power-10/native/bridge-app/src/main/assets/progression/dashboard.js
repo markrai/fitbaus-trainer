@@ -1,0 +1,166 @@
+'use strict';
+
+const byId=id=>document.getElementById(id);
+const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
+const add=(parent,tag,text,cls)=>{const n=el(tag,text,cls);parent.append(n);return n;};
+const num=v=>Number.isFinite(v)?new Intl.NumberFormat('en-US',{maximumFractionDigits:1}).format(v):'—';
+const mins=v=>num(v/60);
+const list=v=>Array.isArray(v)?v:[];
+const svgNS='http://www.w3.org/2000/svg';
+const svg=(tag,attrs={},text)=>{const n=document.createElementNS(svgNS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(text!=null)n.textContent=text;return n;};
+let generation=0,timer=null,controller=null,lastSnapshot=null,lastChartKey='',lastLearningKey='',selectedBands=new Map(),detailsState=new Map();
+
+function panel(parent,title,wide=false){
+  const n=add(parent,'section',null,'panel'+(wide?' wide':''));
+  add(n,'h2',title);return n;
+}
+function message(parent,text){add(parent,'p',text,'muted');}
+function detailTable(parent,key,headers,rows,label='Show values'){
+  const d=add(parent,'details');d.open=detailsState.get(key)||false;
+  d.addEventListener('toggle',()=>detailsState.set(key,d.open));
+  add(d,'summary',label);
+  const wrap=add(d,'div',null,'table-wrap'),table=add(wrap,'table'),head=add(table,'thead'),tr=add(head,'tr');
+  headers.forEach(h=>add(tr,'th',h));
+  const body=add(table,'tbody');
+  rows.forEach(row=>{const r=add(body,'tr');row.forEach(v=>add(r,'td',v));});
+}
+function chart(parent,points,unit,bars=false){
+  const data=points.filter(p=>Number.isFinite(p.value));
+  if(!data.length){message(parent,'No supported observations yet.');return;}
+  const w=640,h=220,l=54,r=14,t=16,b=44,iw=w-l-r,ih=h-t-b;
+  const values=data.map(p=>p.value+(bars&&Number.isFinite(p.extra)?p.extra:0));
+  let lo=bars?0:Math.min(...values),hi=Math.max(...values);
+  if(!bars){const pad=Math.max((hi-lo)*.12,1);lo-=pad;hi+=pad;}
+  if(hi<=lo)hi=lo+1;
+  const y=v=>t+(hi-v)/(hi-lo)*ih;
+  const dateMs=d=>Date.parse(d+'T00:00:00Z');
+  const first=dateMs(data[0].date),last=dateMs(data[data.length-1].date);
+  const x=(p,i)=>bars?l+(i+.5)*iw/data.length:(last>first?l+(dateMs(p.date)-first)/(last-first)*iw:l+iw/2);
+  const root=svg('svg',{viewBox:'0 0 '+w+' '+h,class:'chart',role:'img','aria-label':unit+' by observation date'});
+  for(let i=0;i<=4;i++){const value=lo+(hi-lo)*i/4,py=y(value);root.append(svg('line',{x1:l,y1:py,x2:w-r,y2:py,class:'gridline'}));root.append(svg('text',{x:l-6,y:py+4,'text-anchor':'end',class:'axis'},num(value)));}
+  const ticks=new Set([0,data.length-1]);for(let i=1;i<4;i++)ticks.add(Math.round((data.length-1)*i/4));
+  [...ticks].sort((a,b)=>a-b).forEach(i=>root.append(svg('text',{x:x(data[i],i),y:h-16,'text-anchor':i===0?'start':i===data.length-1?'end':'middle',class:'axis'},data[i].date.slice(5))));
+  if(bars){
+    const bw=Math.max(1,Math.min(40,iw/data.length*.67));
+    data.forEach((p,i)=>{const cx=x(p,i),rect=svg('rect',{x:cx-bw/2,y:y(p.value),width:bw,height:Math.max(0,y(0)-y(p.value)),class:'recorded-bar'});
+      rect.append(svg('title',{},p.date+': '+num(p.value)+' '+unit));root.append(rect);
+      if(Number.isFinite(p.extra)&&p.extra>0){const q=svg('rect',{x:cx-bw/2,y:y(p.value+p.extra),width:bw,height:y(p.value)-y(p.value+p.extra),class:'reported-bar'});q.append(svg('title',{},p.date+': '+num(p.extra)+' reported '+unit));root.append(q);}
+    });
+  }else{
+    if(data.length>1)root.append(svg('polyline',{points:data.map((p,i)=>x(p,i)+','+y(p.value)).join(' '),class:'observed-line'}));
+    data.forEach((p,i)=>{const c=svg('circle',{cx:x(p,i),cy:y(p.value),r:3.5,class:'observed-dot'});c.append(svg('title',{},p.date+': '+num(p.value)+' '+unit+(p.seconds==null?'':' · '+p.seconds+' paired sec')));root.append(c);});
+  }
+  parent.append(root);
+}
+function weekPanel(parent,title,weeks,key,unit,extra){
+  const p=panel(parent,title,key==='activeMinutes');
+  const points=weeks.filter(w=>Number.isFinite(w[key])).map(w=>({date:w.date,value:w[key],extra:extra?w.reportedMinutes:undefined}));
+  chart(p,points,unit,true);
+  if(extra){const legend=add(p,'div',null,'legend');add(legend,'span','Recorded');add(legend,'span','Legacy reported','reported');}
+  else message(p,key==='trainingDays'?'Training days per observed UTC week.':'Recorded active duration only; not a fitness test.');
+  detailTable(p,key,extra?['Week (UTC)','Recorded min','Reported min']:['Week (UTC)',unit],points.map(x=>extra?[x.date,num(x.value),num(x.extra)]:[x.date,num(x.value)]));
+}
+function observed(parent,title,series,bandUnit,unit,key){
+  const p=panel(parent,title);
+  if(!series.length){message(p,'No workload band has at least 60 paired seconds in a workout yet.');return;}
+  const label=add(p,'label','Workload band '),select=add(label,'select');
+  const holder=add(p,'div');
+  const keys=series.map(s=>JSON.stringify([s.context,s.band]));
+  series.forEach((s,i)=>{const o=add(select,'option',s.context+' · '+s.band+'–'+(s.band+9)+' '+bandUnit+' · '+s.points.length+' dates');o.value=keys[i];});
+  select.value=keys.includes(selectedBands.get(key))?selectedBands.get(key):keys[0];
+  function render(){
+    selectedBands.set(key,select.value);holder.replaceChildren();
+    const s=series[keys.indexOf(select.value)];if(!s)return;
+    const points=list(s.points),mapped=points.map(x=>({date:x.date,value:x.mean,seconds:x.seconds}));
+    chart(holder,mapped,unit);
+    if(points.length){const first=points[0],last=points[points.length-1];add(holder,'strong','Observed: '+(points.length>1?num(first.mean)+' → ':'')+num(last.mean)+' '+unit);message(holder,points.length+' observed dates · latest '+last.seconds+'s paired');}
+    detailTable(holder,key+select.value,['Date',unit,'Paired seconds'],points.map(x=>[x.date,num(x.mean),x.seconds]),'Show sample time');
+  }
+  select.addEventListener('change',render);render();
+  message(p,'Observed work-phase or trimmed-ride averages. Variable cadence and effort can affect these values; not a fitness estimate or prescription.');
+}
+function controlled(parent,title,series,unit,empty,key){
+  const p=panel(parent,title);
+  if(!series){message(p,empty);return;}
+  message(p,series.context+' · '+series.points.length+' observed dates');
+  chart(p,series.points,unit);
+  detailTable(p,key,['Date',unit],series.points.map(x=>[x.date,num(x.value)]));
+}
+function learning(value){
+  const parent=byId('learning');parent.replaceChildren();add(parent,'h2','What FitBaus has learned');
+  const l=value.learning||{},rec=l.recommendation;
+  if(l.recommendationStatus==='ready'&&rec){add(parent,'h3','Suggested next: '+(rec.name||rec.planId));add(parent,'p',rec.reason);}
+  else message(parent,l.recommendationStatus==='failed'?'Workout recommendation temporarily unavailable.':l.recommendationStatus==='empty'?'No workout recommendation available.':'Finding your next workout…');
+  if(!l.adaptiveEnabled){message(parent,'Adaptive personalization is off.');return;}
+  if(l.adaptiveStatus!=='ready'){message(parent,l.adaptiveStatus==='failed'?'Workout learning temporarily unavailable.':'Reviewing previous rides…');return;}
+  const adjustments=list(l.adjustments);
+  if(!adjustments.length){message(parent,'No supported workout adjustments yet. Keep riding to build your training history.');return;}
+  const group=add(parent,'div',null,'adjustments');
+  adjustments.forEach(a=>{const card=add(group,'article',null,'adjustment');add(card,'h3',a.name);add(card,'p','Duration: '+mins(a.catalogTotalSec)+' → '+mins(a.totalSec)+' min');add(card,'p','Starting resistance: R'+a.catalogInitialResistance+' → R'+a.initialResistance);add(card,'p','HR target: '+a.min+'–'+a.max+' BPM');message(card,a.explanation);});
+}
+function renderCharts(value){
+  const summary=byId('summary'),primary=byId('primary'),diag=byId('diagnostic-content');
+  summary.replaceChildren();primary.replaceChildren();diag.replaceChildren();
+  const weeks=list(value.weeks),latest=weeks[weeks.length-1];
+  [['Latest recorded week',latest?num(latest.activeMinutes)+' min':'—',latest?'Week of '+latest.date:'No recorded training'],
+   ['Training days',latest?num(latest.trainingDays):'—','Latest observed week'],
+   ['Longest recorded session',latest?num(latest.longestActiveMinutes)+(latest.longestActiveMinutes==null?'':' min'):'—','Latest observed week']].forEach(([name,v,caption])=>{
+    const p=add(summary,'div',null,'metric');message(p,name);add(p,'strong',v);add(p,'small',caption);
+  });
+  weekPanel(primary,'Weekly training time',weeks,'activeMinutes','min',true);
+  weekPanel(primary,'Training consistency',weeks,'trainingDays','days',false);
+  weekPanel(primary,'Longest recorded session per week',weeks,'longestActiveMinutes','min',false);
+  observed(primary,'Observed HR at reported power',list(value.observed?.heartRate),'W','BPM','hr-band');
+  observed(primary,'Observed power at heart rate',list(value.observed?.power),'BPM','W','power-band');
+  const recovery=panel(primary,'Cooldown HR recovery',true),contexts=Object.entries(value.recovery||{});
+  if(!contexts.length)message(recovery,'No supported cooldown readings.');
+  contexts.forEach(([context,points])=>{add(recovery,'h3',context);chart(recovery,points,'BPM');detailTable(recovery,'recovery'+context,['Date','BPM drop'],points.map(p=>[p.date,num(p.value)]));});
+  message(recovery,'Active-clock drops, not a clinical recovery test. Raw, trace, recorded and inferred cooldowns remain separate.');
+  controlled(diag,'HR at matched reported workload',value.hrAtLoad,'BPM','Not enough comparable settled observations.','controlled-hr');
+  controlled(diag,'Reported workload at matched HR',value.loadAtHr,'W','Not enough comparable settled observations.','controlled-power');
+  controlled(diag,'HR drift at steady reported workload',value.drift,'BPM','No comparable imported ten-minute holds. Native drift is not yet calculated.','drift');
+  const zones=panel(diag,'Reported HR zone distribution');
+  if(!value.zoneRides)message(zones,'No internally consistent reported zone totals.');
+  else list(value.zoneMinutes).forEach((m,i)=>add(zones,'p','Z'+(i+1)+' · '+num(m)+' min'));
+  message(zones,'Imported reported zones only. Native zone totals are not yet available. Missing HR time is not a zone.');
+  const evidence=panel(diag,'Evidence coverage',true);
+  add(evidence,'p',weeks.reduce((a,w)=>a+w.rides,0)+' / '+value.rides+' workouts with usable duration');
+  add(evidence,'p',value.nativeRides+' native bike rides · '+value.importedRides+' assigned imported workouts');
+  add(evidence,'p',value.matchedWindows+' settled windows · '+value.algorithm);
+  message(evidence,'Sources remain separate; reported power is not calibrated. No prescription authority.');
+  detailTable(evidence,'exclusions',['Reason','Count'],Object.entries(value.reasons||{}),'Show exclusions');
+}
+function clear(){
+  lastSnapshot=null;lastChartKey='';lastLearningKey='';selectedBands.clear();detailsState.clear();
+  byId('athlete').textContent='Current console athlete';
+  ['learning','summary','primary','diagnostic-content'].forEach(id=>byId(id).replaceChildren());
+  byId('dashboard').hidden=true;
+}
+function render(value){
+  const chartKey=JSON.stringify([value.athleteName,value.revision,value.generatedWallMs,value.algorithm,value.weeks,value.observed,value.recovery,value.zoneMinutes,value.zoneRides,value.hrAtLoad,value.loadAtHr,value.drift,value.reasons,value.rides,value.nativeRides,value.importedRides,value.matchedWindows]);
+  if(lastSnapshot&&lastSnapshot.athleteName!==value.athleteName){selectedBands.clear();detailsState.clear();}
+  if(chartKey!==lastChartKey){renderCharts(value);lastChartKey=chartKey;}
+  const learningKey=JSON.stringify([value.athleteName,value.learning]);
+  if(learningKey!==lastLearningKey){learning(value);lastLearningKey=learningKey;}
+  lastSnapshot=value;byId('athlete').textContent=value.athleteName;byId('dashboard').hidden=false;
+  byId('status').textContent='Snapshot calculated '+new Date(value.generatedWallMs).toLocaleString()+' · '+value.algorithm;
+}
+function schedule(id,ms){clearTimeout(timer);timer=setTimeout(()=>load(id),ms);}
+async function load(id){
+  if(id!==generation||document.hidden)return;
+  controller=new AbortController();
+  try{
+    const response=await fetch('/api/v1/progression',{cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal});
+    if(id!==generation)return;
+    if(response.status===202){clear();byId('status').textContent='Analyzing training history…';schedule(id,2000);return;}
+    if(!response.ok){clear();byId('status').textContent='Progression temporarily unavailable. Refresh to retry.';schedule(id,15000);return;}
+    const value=await response.json();
+    if(id!==generation)return;
+    if(value.schemaVersion!==1||value.status!=='ready')throw Error('Unsupported snapshot');
+    render(value);schedule(id,10000);
+  }catch(e){if(id===generation){clear();byId('status').textContent='Unable to load progression. Refresh to retry.';schedule(id,15000);}}
+}
+function refresh(){generation++;clearTimeout(timer);if(controller)controller.abort();load(generation);}
+byId('refresh').addEventListener('click',refresh);
+document.addEventListener('visibilitychange',()=>{if(document.hidden){generation++;clearTimeout(timer);if(controller)controller.abort();clear();}else refresh();});
+refresh();

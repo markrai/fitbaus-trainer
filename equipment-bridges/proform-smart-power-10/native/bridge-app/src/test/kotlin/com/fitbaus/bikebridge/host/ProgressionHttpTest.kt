@@ -21,52 +21,52 @@ class ProgressionHttpTest {
             listOf(ObservedBandPoint(day, "native", 80, 130.0, 100))))))
 
     @Test
-    fun codeIsTemporaryScopedRevocableAndIndependentOfEquipmentPairing() {
-        var now = 100L
-        val access = ProgressionAccess { now }
-        assertFalse(access.accepts(a, "ABCDEFGH"))
-        val code = access.grant(a)
-        assertEquals(12, code.length)
-        assertTrue(access.accepts(a, code))
-        assertFalse(access.accepts(b, code))
-        assertFalse(access.accepts(a.copy(token = "new"), code))
-        now += 3_600_000L
-        assertFalse(access.accepts(a, code))
-        val next = access.grant(a)
-        access.revokeOtherScope(b)
-        assertFalse(access.accepts(a, next))
-        val last = access.grant(b)
-        access.revoke()
-        assertFalse(access.accepts(b, last))
-    }
-
-    @Test
-    fun authorizationPrecedesDataAccessAndRechecksAfterCalculation() {
-        val access = ProgressionAccess { 0L }
-        var selected = a
+    fun openReadOnlyRoutesRecheckAthleteScope() {
+        var selected: AthleteScope? = a
         var reads = 0
-        val code = access.grant(a)
-        fun call(method: String = "GET", path: String = "/api/v1/progression", token: String? = null,
-            switch: Boolean = false) = ProgressionHttpRoutes.dispatch(method, path, token, access, { selected }) {
+        fun call(method: String = "GET", path: String = "/api/v1/progression",
+            switch: Boolean = false) = ProgressionHttpRoutes.dispatch(method, path, { selected }, { "asset:$it" }) {
             reads++
             if (switch) selected = b
-            BridgeHttpResult(200, "OK", """{"private":"value"}""")
+            BridgeHttpResult(200, "OK", """{"progression":"value"}""")
         }
-        assertEquals(401, call().statusCode)
-        assertEquals(405, call("POST", token = code).statusCode)
-        assertEquals(405, call("OPTIONS", token = code).statusCode)
-        assertEquals(404, call(path = "/api/v1/progression?code=$code").statusCode)
+        assertEquals(405, call("POST").statusCode)
+        assertEquals(405, call("OPTIONS").statusCode)
+        assertEquals(404, call(path = "/api/v1/progression?athlete=other").statusCode)
         val page = call(path = "/progression")
         assertEquals(200, page.statusCode)
         assertTrue(page.contentType.startsWith("text/html"))
-        assertFalse(page.body.contains(code))
+        assertEquals("asset:index.html", page.body)
+        assertEquals("asset:dashboard.js", call(path = "/progression/dashboard.js").body)
+        assertEquals("asset:dashboard.css", call(path = "/progression/dashboard.css").body)
+        assertEquals(404, call(path = "/progression/../anything").statusCode)
         assertEquals(0, reads)
-        val result = call(token = code)
+        val result = call()
         assertEquals(200, result.statusCode)
         assertEquals("no-store", result.headers["Cache-Control"])
         assertFalse(result.headers.keys.any { it.startsWith("Access-Control") })
-        assertEquals(401, call(token = code, switch = true).statusCode)
+        assertEquals(503, call(switch = true).statusCode)
         assertEquals(2, reads)
+        selected = null
+        assertEquals(503, call().statusCode)
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun dashboardAssetsUseSharedMetricsWithoutExternalDependenciesOrCredentials() {
+        val folder = java.io.File("src/main/assets/progression")
+        val html = folder.resolve("index.html").readText()
+        val js = folder.resolve("dashboard.js").readText()
+        assertTrue(html.contains("/progression/dashboard.js"))
+        assertTrue(html.contains("/progression/dashboard.css"))
+        assertFalse(html.contains("Access code"))
+        assertFalse(js.contains("X-Fitbaus-Progression-Code"))
+        assertFalse(js.contains("innerHTML"))
+        assertTrue(js.contains("fetch('/api/v1/progression'"))
+        for (field in listOf("weeks", "trainingDays", "longestActiveMinutes", "heartRate", "power",
+            "recovery", "hrAtLoad", "loadAtHr", "drift", "zoneMinutes", "reasons", "learning")) {
+            assertTrue(js.contains(field), field)
+        }
     }
 
     @Test
