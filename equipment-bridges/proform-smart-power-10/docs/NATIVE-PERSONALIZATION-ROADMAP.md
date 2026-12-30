@@ -1069,3 +1069,23 @@ claims and equipment-period changes invalidate existing recommendation
 publications. The user still chooses and starts workouts explicitly.
 No changes to the machine Analytics tab or its storage, physiological
 policies, or workout controller.
+
+## HE.6.7A — Idle training admission and failed recommendation state
+
+The retained-data qualification reported imported stationary sessions
+inflating athlete training totals. Both progression and recommendation
+history now share an imported-idle check: cycling records with no valid
+HR, complete integral active-clock coverage by distinct fresh
+owner-bound measured zero-cadence observations, and no contradictory
+positive cadence or power are excluded from derived training totals.
+Missing cadence, missing HR alone, sparse or stale telemetry, unknown
+original ownership and incomplete evidence do not prove inactivity.
+The imported records remain intact and inspectable in History. This
+deliberately conservative admission rule requires retained-data replay
+to determine whether all fifteen reported sessions satisfy it; absent
+telemetry cannot establish the proposed 173-minute correction.
+
+The learning card distinguishes an absent recommendation publication
+(loading), failed publication (temporarily unavailable) and successful
+publication without a recommendation. No retry loop or cache change.
+No machine Analytics, database schema, hardware or prescription change.

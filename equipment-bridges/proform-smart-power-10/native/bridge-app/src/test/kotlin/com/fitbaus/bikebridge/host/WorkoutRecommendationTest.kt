@@ -127,6 +127,7 @@ class WorkoutRecommendationTest {
         assertTrue(reader.contains("HistoricalProgressionPolicy.nativeTraining"))
         assertTrue(reader.contains("completedDemandingMinutes"))
         assertTrue(reader.contains("importedDemandingMinutes"))
+        assertTrue(reader.contains("idleReader.confirmed("))
         assertTrue(reader.contains("LIMIT 1001"))
         assertTrue(reader.contains("THEN w.original_row_json ELSE NULL END"))
         assertFalse(reader.contains("workout_sample"))

@@ -383,14 +383,19 @@ class AthleteProfileActivity : Activity() {
         val runtime = NativeBridgeService.instance?.workoutRuntime() ?: return
         if (runtime.athleteScope() != scope) return
         runtime.requestRecommendation()
-        val recommendation = runtime.recommendation()?.takeIf { it.scope == scope && !it.failed }?.recommendation
+        val publication = runtime.recommendation()?.takeIf { it.scope == scope }
+        val recommendation = publication?.takeUnless { it.failed }?.recommendation
         val plans = runtime.plans()
         val enabled = runtime.adaptiveEnabled()
         val text = buildString {
             if (recommendation != null) {
                 val plan = plans.firstOrNull { it.id == recommendation.planId }
                 if (plan != null) append("Suggested next: ${plan.name}\n${recommendation.reason}\n\n")
-            } else append("Finding your next workout…\n\n")
+            } else when {
+                publication?.failed == true -> append("Workout recommendation temporarily unavailable. You can still choose a workout.\n\n")
+                publication != null -> append("No workout recommendation available.\n\n")
+                else -> append("Finding your next workout…\n\n")
+            }
             when {
                 !enabled -> append("Adaptive personalization is off.")
                 runtime.adaptiveEvidenceFailed() -> append("Workout learning is temporarily unavailable.")
