@@ -99,7 +99,7 @@ internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabas
         val nativeKeys = db.rawQuery("SELECT s.session_id FROM workout_summary s JOIN workout_session w ON w.id=s.session_id " +
             "WHERE s.athlete_id=? AND s.ended_ms>=? AND s.ended_ms<=? AND w.status='COMPLETED' " +
             "AND w.frozen_plan IS NOT NULL AND w.same_bike_epoch=(SELECT epoch_id FROM same_bike_epoch WHERE slot=1) " +
-            "ORDER BY s.ended_ms DESC,s.session_id LIMIT 16", args).use { cursor ->
+            "ORDER BY s.ended_ms DESC,s.session_id", args).use { cursor ->
             buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
         }
         for (key in nativeKeys) {

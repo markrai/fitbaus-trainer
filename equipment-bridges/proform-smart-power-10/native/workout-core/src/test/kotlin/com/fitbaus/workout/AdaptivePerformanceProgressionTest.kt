@@ -92,9 +92,57 @@ class AdaptivePerformanceProgressionTest {
             assertEquals(3600, freeze(old, other).plan.sustainSec)
         }
         val missing = attempt("missing", 3000, valid = false)
-        assertEquals(base, freeze(old, recent, missing))
-        assertNull(AdaptivePerformanceProgression.decide(base.plan, listOf(old, recent, missing)))
+        assertEquals(freeze(old, recent), freeze(old, recent, missing))
+        assertEquals(AdaptivePerformanceProgression.decide(base.plan, listOf(old, recent)),
+            AdaptivePerformanceProgression.decide(base.plan, listOf(old, recent, missing)))
+        assertEquals(3600, freeze(old, missing, recent.copy(endedMs = 4000,
+            response = requireNotNull(recent.response).copy(endedMs = 4000))).plan.sustainSec)
         assertEquals(3600, freeze(old, old).plan.sustainSec)
+    }
+
+    @Test
+    fun inconclusiveAttemptsRetainLastSupportedAdjustmentWithoutCompoundingIt() {
+        val high = attempt("aerobic", 1000, completed = 928, hr = 135.18, resistance = 3)
+        val learned = high.copy(response = requireNotNull(high.response).copy(
+            kind = AdaptiveResponseKind.REQUESTED_LEVEL_PHASE))
+        val original = freeze(learned)
+        assertEquals(3420, original.plan.sustainSec)
+        assertEquals(3, original.adaptiveReceipt?.initialResistance)
+        val short = attempt("short", 2000, planned = 3420, completed = 100, seed = 3, valid = false)
+        val wrongTarget = attempt("wrong-target", 3000, min = 110, max = 130)
+        val actualOnly = attempt("actual-only", 4000).let {
+            it.copy(response = requireNotNull(it.response).copy(kind = AdaptiveResponseKind.ACTUAL_LEVEL_PHASE))
+        }
+        val noElevatedHr = attempt("no-elevated-hr", 5000).let {
+            it.copy(response = requireNotNull(it.response).copy(kind = AdaptiveResponseKind.REQUESTED_LEVEL_PHASE))
+        }
+        val later = listOf(short, wrongTarget, actualOnly, noElevatedHr)
+        assertEquals(original, freeze(learned, *later.toTypedArray()))
+        assertEquals(original, freeze(*later.reversed().toTypedArray(), learned))
+        assertEquals(base, freeze(*later.toTypedArray()))
+        val manyShort = (1..20).map { attempt("short-$it", 6000L + it, completed = 100, valid = false) }
+        assertEquals(original, freeze(learned, *manyShort.toTypedArray()))
+        assertEquals(original, FrozenWorkoutPlan(original.payload))
+        val newer = attempt("newer", 9000, planned = 3420, completed = 3420, hr = 124.0, resistance = 3, seed = 3)
+        val next = freeze(learned, short, newer)
+        assertEquals(3420, next.plan.sustainSec)
+        assertEquals(3, next.adaptiveReceipt?.initialResistance)
+        assertEquals("newer", next.adaptiveReceipt?.evidence?.sessionId)
+        assertEquals(AdaptiveDurationDecision.HOLD, next.adaptiveReceipt?.progression?.decision)
+    }
+
+    @Test
+    fun inconclusiveAttemptCannotBridgeTwoSuccessfulRidesOrCauseNewExtension() {
+        val first = attempt("first", 1000)
+        val second = attempt("second", 2000)
+        val gap = attempt("gap", 3000, completed = 100, valid = false)
+        val third = attempt("third", 4000, planned = 3780)
+        val fourth = attempt("fourth", 5000, planned = 3780)
+        val earned = freeze(first, second)
+        assertEquals(3780, earned.plan.sustainSec)
+        assertEquals(earned, freeze(first, second, gap))
+        assertEquals(3780, freeze(first, second, gap, third).plan.sustainSec)
+        assertEquals(3960, freeze(first, second, gap, third, fourth).plan.sustainSec)
     }
 
     @Test

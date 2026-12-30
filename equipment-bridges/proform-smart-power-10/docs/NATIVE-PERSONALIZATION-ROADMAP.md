@@ -946,3 +946,25 @@ bounds and evidence age are unchanged. Retained-ride replay is required
 to qualify the expected corrected prescription. Physical calibration
 and preservation of earlier learning after an inconclusive attempt are
 separate work.
+
+## HE.6.2 — Retain the last supported native adjustment
+
+An inconclusive exact-plan attempt no longer resets a previously
+supported prescription to the catalog. Select the newest admissible
+attempt and reproduce its original decision using only that attempt and
+its immediately preceding exact-plan attempt. Newer inconclusive
+attempts do not count as evidence, do not bridge the two-success
+extension requirement and do not apply the same reduction a second
+time. An already-supported extension can be retained; a new extension
+still requires two adjacent comparable successful attempts. A later
+admissible response supersedes the older decision.
+
+No valid exact-plan response still means the catalog prescription, as
+before. Legacy actual-only evidence is not admissible. The native
+query no longer limits the 90-day athlete/current-equipment history to
+16 structured rides, so a series of short attempts or other plans
+cannot evict a usable lesson merely by count. The imported evidence
+limit, age window, equipment period and all physiological gates remain
+unchanged. No additional persisted state or receipt format is needed:
+the original retained evidence is replayed. Retained-snapshot replay
+and performance on longer histories remain qualification tasks.
