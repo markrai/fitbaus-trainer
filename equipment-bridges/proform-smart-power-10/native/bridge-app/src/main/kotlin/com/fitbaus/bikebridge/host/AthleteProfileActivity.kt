@@ -5,6 +5,8 @@ package com.fitbaus.bikebridge.host
 import android.app.Activity
 import android.app.AlertDialog
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -45,7 +47,17 @@ class AthleteProfileActivity : Activity() {
     private lateinit var workload: TextView
     private lateinit var progressionAction: Button
     private lateinit var historicalProgression: LinearLayout
-    private var progressionLoading = false
+    private lateinit var diagnosticProgression: LinearLayout
+    private lateinit var learning: TextView
+    private val learningHandler = Handler(Looper.getMainLooper())
+    private var profileResumed = false
+    private val learningRefresh = object : Runnable {
+        override fun run() {
+            if (!profileResumed || isFinishing || isDestroyed || !scopeCurrent()) return
+            if (loaded && !busy) renderLearning()
+            learningHandler.postDelayed(this, 1000L)
+        }
+    }
     private lateinit var fitnessDetails: TextView
     private lateinit var sameBikeDetails: TextView
     private lateinit var diagnostics: LinearLayout
@@ -111,40 +123,25 @@ class AthleteProfileActivity : Activity() {
         showDemographics()
         status = label("", 14f)
         content.addView(status)
-        val adaptiveCard = card(content, "Workout personalization")
+        val adaptiveCard = card(content, "What FitBaus has learned")
+        learning = label("Reading your recent training…", 16f)
+        adaptiveCard.addView(learning)
         adaptiveToggle = Button(this).apply { text = "Adaptive personalization"; setOnClickListener { toggleAdaptive() } }
         adaptiveCard.addView(adaptiveToggle)
-        adaptiveCard.addView(label("Adjust sustained aerobic and threshold targets from previous responses. Switch off to restore standard workouts.", 13f))
-        val fitnessRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        content.addView(fitnessRow)
-        val fitnessCard = card(fitnessRow, "Fitness", horizontal = true)
-        fitness = label("Loading fitness summary…", 17f)
-        fitnessCard.addView(fitness)
-        val progressionCard = card(fitnessRow, "Same-bike progression", horizontal = true)
-        sameBike = label("Loading comparison…", 17f)
-        progressionCard.addView(sameBike)
-        equipment = Button(this).apply { text = "Confirm bike configuration"; setOnClickListener { confirmEquipment() } }
-        progressionCard.addView(equipment)
-        val historyCard = card(content, "Historical evidence")
-        historical = label("Reading saved workout summaries…", 16f)
-        historyCard.addView(historical)
         claimHistory = Button(this).apply {
             text = "Claim unassigned workouts"
             visibility = View.GONE
             setOnClickListener { confirmHistoryClaim() }
         }
-        historyCard.addView(claimHistory)
-        workload = label("Workload comparison: not analyzed", 16f)
-        historyCard.addView(workload)
-        val progressionHistory = card(content, "Training & cardiovascular trends")
+        content.addView(claimHistory)
+        val progressionHistory = card(content, "Your training & progression")
+        historicalProgression = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        progressionHistory.addView(historicalProgression)
         progressionAction = Button(this).apply {
-            text = "Analyze progression"
+            text = "Refresh progression"
             setOnClickListener { loadProgression() }
         }
         progressionHistory.addView(progressionAction)
-        historicalProgression = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        progressionHistory.addView(historicalProgression)
-        resetProgression()
         val details = Button(this).apply {
             text = "Diagnostics ▾"
             setOnClickListener {
@@ -156,6 +153,24 @@ class AthleteProfileActivity : Activity() {
         content.addView(details)
         diagnostics = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         content.addView(diagnostics)
+        val fitnessRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        diagnostics.addView(fitnessRow)
+        val fitnessCard = card(fitnessRow, "Fitness", horizontal = true)
+        fitness = label("Loading fitness summary…", 17f)
+        fitnessCard.addView(fitness)
+        val progressionCard = card(fitnessRow, "Same-bike progression", horizontal = true)
+        sameBike = label("Loading comparison…", 17f)
+        progressionCard.addView(sameBike)
+        equipment = Button(this).apply { text = "Confirm bike configuration"; setOnClickListener { confirmEquipment() } }
+        progressionCard.addView(equipment)
+        val historyCard = card(diagnostics, "Historical evidence")
+        historical = label("Reading saved workout summaries…", 16f)
+        historyCard.addView(historical)
+        workload = label("Workload comparison: not analyzed", 16f)
+        historyCard.addView(workload)
+        diagnosticProgression = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        diagnostics.addView(diagnosticProgression)
+        resetProgression()
         fitnessDetails = label("", 14f)
         diagnostics.addView(fitnessDetails)
         sameBikeDetails = label("", 14f)
@@ -351,7 +366,56 @@ class AthleteProfileActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (!scopeCurrent()) finish()
+        if (!scopeCurrent()) { finish(); return }
+        profileResumed = true
+        learningHandler.removeCallbacks(learningRefresh)
+        learningHandler.post(learningRefresh)
+    }
+
+    override fun onPause() {
+        profileResumed = false
+        learningHandler.removeCallbacks(learningRefresh)
+        super.onPause()
+    }
+
+    private fun renderLearning() {
+        val scope = openedScope ?: return
+        val runtime = NativeBridgeService.instance?.workoutRuntime() ?: return
+        if (runtime.athleteScope() != scope) return
+        runtime.requestRecommendation()
+        val recommendation = runtime.recommendation()?.takeIf { it.scope == scope && !it.failed }?.recommendation
+        val plans = runtime.plans()
+        val enabled = runtime.adaptiveEnabled()
+        val text = buildString {
+            if (recommendation != null) {
+                val plan = plans.firstOrNull { it.id == recommendation.planId }
+                if (plan != null) append("Suggested next: ${plan.name}\n${recommendation.reason}\n\n")
+            } else append("Finding your next workout…\n\n")
+            when {
+                !enabled -> append("Adaptive personalization is off.")
+                runtime.adaptiveEvidenceFailed() -> append("Workout learning is temporarily unavailable.")
+                !runtime.adaptiveEvidenceReady() -> append("Reviewing previous rides…")
+                else -> {
+                    val previews = plans.mapNotNull { plan ->
+                        runtime.adaptivePreview(plan.id)?.let { plan to it }
+                    }
+                    if (previews.isEmpty()) append("No supported workout adjustments yet. Keep riding to build your training history.")
+                    else for ((index, entry) in previews.withIndex()) {
+                        if (index > 0) append("\n\n")
+                        val (plan, adapted) = entry
+                        val receipt = adapted.adaptiveReceipt ?: continue
+                        append(plan.name)
+                        append("\nDuration: ${plan.totalSec / 60} → ${adapted.plan.totalSec / 60} min")
+                        append(" · Start: R8 → R${receipt.initialResistance}")
+                        if (receipt.targetShift != 0)
+                            append("\nHR target: ${receipt.originalMin}–${receipt.originalMax} → ${receipt.min}–${receipt.max} BPM")
+                        else append("\nHR target: ${receipt.min}–${receipt.max} BPM")
+                        append("\nBased on a previous ${if (receipt.evidence.origin == com.fitbaus.workout.AdaptiveEvidenceOrigin.NATIVE) "ride" else "imported response"}.")
+                    }
+                }
+            }
+        }
+        if (scopeCurrent() && learning.text.toString() != text) learning.text = text
     }
 
     private fun controls() {
@@ -404,6 +468,7 @@ class AthleteProfileActivity : Activity() {
                 controls()
                 status.text = ""
                 showAdaptiveSetting()
+                renderLearning()
                 renderFitness()
                 loadEvidence(includeHistory = false)
             }.onFailure { status.text = "Unable to load profile. Reopen Profile to retry." }
@@ -428,6 +493,7 @@ class AthleteProfileActivity : Activity() {
                 busy = false
                 controls()
                 showAdaptiveSetting()
+                renderLearning()
                 status.text = if (result == com.fitbaus.workout.WorkoutResult.APPLIED) "Workout preference saved"
                     else "Unable to change personalization. Finish any workout first."
             }
@@ -485,6 +551,7 @@ class AthleteProfileActivity : Activity() {
         historicalComparison = null
         claimHistory.visibility = View.GONE
         resetProgression()
+        learning.text = "Updating athlete…"
         busy = true
         controls()
         status.text = "Updating athlete…"
@@ -528,7 +595,12 @@ class AthleteProfileActivity : Activity() {
                 sameBike.text = "Starting new equipment period…"
                 val owner = athletes.single { it.active }.id
                 runDatabase({ it.confirmSameBikeConfiguration(owner) }) { result ->
-                    result.onSuccess { loadEvidence(includeHistory = false) }.onFailure {
+                    result.onSuccess {
+                        NativeBridgeService.instance?.workoutRuntime()?.takeIf { it.athleteScope() == openedScope }
+                            ?.invalidateRecommendation()
+                        learning.text = "Reviewing updated equipment evidence…"
+                        loadEvidence(includeHistory = false)
+                    }.onFailure {
                         sameBike.text = "Unable to change equipment period. Finish any active workout and refresh evidence."
                     }
                 }
@@ -666,7 +738,12 @@ class AthleteProfileActivity : Activity() {
                     resetProgression()
                     claimHistory.visibility = View.GONE
                     renderFitness()
-                    result.onSuccess { status.text = "$it workouts assigned to your profile" }
+                    result.onSuccess {
+                        status.text = "$it workouts assigned to your profile"
+                        NativeBridgeService.instance?.workoutRuntime()?.takeIf { it.athleteScope() == openedScope }
+                            ?.invalidateRecommendation()
+                        learning.text = "Reviewing updated training history…"
+                    }
                         .onFailure { status.text = "Unable to claim workouts. Finish any active workout, refresh and confirm again." }
                     loadEvidence(includeHistory = false)
                 }
@@ -686,54 +763,28 @@ class AthleteProfileActivity : Activity() {
     }
 
     private fun resetProgression() {
-        progressionLoading = false
-        progressionAction.text = "Analyze progression"
+        progressionAction.text = "Refresh progression"
         historicalProgression.removeAllViews()
-        historicalProgression.addView(label("Explore your recorded bike rides and assigned imported workouts. Analysis runs in the background and does not change workout targets.", 14f))
+        diagnosticProgression.removeAllViews()
+        historicalProgression.addView(label("Reading your training history…", 14f))
     }
 
     private fun loadProgression() {
         if (!loaded || busy || evidenceBusy) return
-        val scope = openedScope ?: return
-        if (!scopeCurrent()) { finish(); return }
-        evidenceTask?.cancel(true)
-        val generation = ++evidenceGeneration
-        evidenceBusy = true
-        progressionLoading = true
-        progressionAction.text = "Analyzing progression…"
-        historicalProgression.removeAllViews()
-        historicalProgression.addView(label("Reading retained training and cardiovascular evidence. You can edit your profile or leave this screen.", 14f))
-        controls()
-        evidenceTask = evidenceWorker.submit {
-            val result = runCatching {
-                val db = NativeWorkoutDatabase(applicationContext)
-                try { db.readForAthlete(scope.athleteId) { db.historicalProgression(detailed = true) } } finally { db.close() }
-            }
-            runOnUiThread {
-                if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
-                if (!scopeCurrent()) { finish(); return@runOnUiThread }
-                evidenceBusy = false
-                progressionLoading = false
-                progressionAction.text = "Refresh progression"
-                controls()
-                result.onSuccess(::renderProgression).onFailure {
-                    historicalProgression.removeAllViews()
-                    historicalProgression.addView(label("Historical progression unavailable. Refresh to retry.", 14f))
-                }
-            }
-        }
+        loadEvidence(includeHistory = false)
     }
 
     private fun renderProgression(value: HistoricalProgression) {
         historicalProgression.removeAllViews()
+        diagnosticProgression.removeAllViews()
         fun number(value: Double) = HistoryPresentation.number(value)
-        fun panel(heading: String) = card(historicalProgression, heading)
+        fun panel(heading: String, parent: LinearLayout = historicalProgression) = card(parent, heading)
         fun chart(parent: LinearLayout, marks: List<HistoricalChartMark>, unit: String, bars: Boolean = false) {
             if (marks.isEmpty()) return
             parent.addView(HistoricalChartView(this, marks, unit, bars), LinearLayout.LayoutParams(-1, dp(140)))
         }
         fun series(heading: String, value: HistoricalSeries?, unit: String, unavailable: String) {
-            val item = panel(heading)
+            val item = panel(heading, diagnosticProgression)
             if (value == null) {
                 item.addView(label(unavailable, 14f))
                 return
@@ -751,12 +802,15 @@ class AthleteProfileActivity : Activity() {
             }
             chart(item, points.map { HistoricalChartMark(it.date, it.value) }, unit)
         }
-        val volume = panel("Weekly training time · UTC")
-        val included = value.weeks.sumOf { it.rides }
-        volume.addView(label("$included / ${value.rides} workouts with usable duration", 16f))
-        volume.addView(label("${value.nativeRides} native bike rides · ${value.importedRides} assigned imported workouts", 14f))
-        volume.addView(label("${number(value.weeks.sumOf { it.active })} recorded active min · ${number(value.weeks.sumOf { it.reported })} legacy reported min", 16f))
-        volume.addView(label("Blue: recorded active time. Amber: reported duration only. Weeks without admitted records have no bar; workouts grouped by start date.", 13f))
+        val volume = panel("Weekly training time")
+        val latestWeek = value.weeks.lastOrNull()
+        if (latestWeek == null) volume.addView(label("No recorded training yet.", 16f))
+        else {
+            volume.addView(label("Week of ${latestWeek.date}", 14f))
+            volume.addView(label("${number(latestWeek.active)} recorded min · ${latestWeek.trainingDays} training days", 20f))
+            if (latestWeek.reported > 0) volume.addView(label("+ ${number(latestWeek.reported)} legacy reported min", 14f))
+        }
+        volume.addView(label("Blue: recorded time · Amber: reported time", 13f))
         chart(volume, value.weeks.map { HistoricalChartMark(it.date, it.active, it.reported) }, "min", bars = true)
         val consistency = panel("Training consistency")
         chart(consistency, value.weeks.map { HistoricalChartMark(it.date, it.trainingDays.toDouble()) }, "days", bars = true)
@@ -784,7 +838,11 @@ class AthleteProfileActivity : Activity() {
                 val points = selected.points
                 chart(holder, points.map { HistoricalChartMark(it.date, it.mean) }, unit)
                 val latest = points.last()
-                holder.addView(label("Latest: ${number(latest.mean)} $unit · ${latest.seconds}s paired", 16f))
+                val first = points.first()
+                holder.addView(label(if (points.size > 1)
+                    "Observed: ${number(first.mean)} → ${number(latest.mean)} $unit"
+                    else "Observed: ${number(latest.mean)} $unit", 18f))
+                holder.addView(label("${points.size} observed dates · latest ${latest.seconds}s paired", 13f))
                 val detail = points.takeLast(120).joinToString("\n") {
                     "${it.date}: ${number(it.mean)} $unit · ${it.seconds}s paired"
                 }
@@ -811,7 +869,7 @@ class AthleteProfileActivity : Activity() {
         }
         observed("Observed HR at reported power", value.observed.heartRate, "W", "BPM")
         observed("Observed power at heart rate", value.observed.power, "BPM", "W")
-        val zones = panel("Reported HR zone distribution")
+        val zones = panel("Reported HR zone distribution", diagnosticProgression)
         if (value.zoneRides == 0) zones.addView(label("No internally consistent reported zone totals.", 14f))
         else {
             val sum = value.zoneMinutes.sum()
@@ -844,7 +902,10 @@ class AthleteProfileActivity : Activity() {
             chart(recoveryPanel, points.map { HistoricalChartMark(it.date, it.value) }, "BPM")
         }
         recoveryPanel.addView(label("Active-clock drops, not a clinical recovery test. Raw, trace, recorded and inferred cooldowns remain separate.", 13f))
-        val details = panel("Evidence coverage")
+        val details = panel("Evidence coverage", diagnosticProgression)
+        details.addView(label("${value.weeks.sumOf { it.rides }} / ${value.rides} workouts with usable duration", 14f))
+        details.addView(label("${value.nativeRides} native bike rides · ${value.importedRides} assigned imported workouts", 14f))
+        details.addView(label("${number(value.weeks.sumOf { it.active })} recorded active min · ${number(value.weeks.sumOf { it.reported })} legacy reported min", 14f))
         details.addView(label("${value.matchedWindows} settled native and imported windows · ${HistoricalProgressionPolicy.algorithm}", 14f))
         details.addView(label("Native comparisons use the confirmed equipment period; imported machine selection is reported metadata. Sources remain separate. Reported power is not calibrated. No prescription authority.", 13f))
         if (value.reasons.isNotEmpty()) {
@@ -889,28 +950,67 @@ class AthleteProfileActivity : Activity() {
     private fun loadEvidence(includeHistory: Boolean) {
         val scope = openedScope ?: return
         if (!scopeCurrent()) { finish(); return }
-        if (progressionLoading) resetProgression()
         evidenceTask?.cancel(true)
         val generation = ++evidenceGeneration
         evidenceBusy = true
         controls()
-        sameBike.text = "Updating same-bike comparison…"
         historical.text = "Reading saved workout summaries…"
         if (includeHistory) {
+            sameBike.text = "Updating same-bike comparison…"
             refresh.text = "Analyzing historical evidence…"
             historicalInventory = null
             historicalComparison = null
             renderFitness()
             inventory.text = "Reading historical workout evidence… You can edit your profile or leave this screen."
-        } else if (historicalComparison == null) {
-            refresh.text = "Analyze historical evidence"
-            inventory.text = "Historical analysis is optional. Tap Analyze historical evidence to run it."
+        } else {
+            resetProgression()
+            progressionAction.text = "Updating progression…"
+            sameBike.text = "Analyze historical evidence to inspect the controlled comparison."
+            sameBikeDetails.text = ""
+            if (historicalComparison == null) {
+                refresh.text = "Analyze historical evidence"
+                inventory.text = "Historical analysis is optional. Tap Analyze historical evidence to run it."
+            }
         }
         evidenceTask = evidenceWorker.submit {
-            val sameBikeResult = runCatching {
+            fun <T> read(task: (NativeWorkoutDatabase) -> T): Result<T> = runCatching {
                 val db = NativeWorkoutDatabase(applicationContext)
-                try { db.readForAthlete(scope.athleteId) { db.sameBikeComparison() } } finally { db.close() }
+                try { db.readForAthlete(scope.athleteId) { task(db) } } finally { db.close() }
             }
+            val overviewResult = read { db ->
+                db.historicalProfileOverview() to SameBikeReader(db.readableDatabase).epoch()
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
+                if (!scopeCurrent()) { finish(); return@runOnUiThread }
+                overviewResult.onSuccess { (overview, epoch) ->
+                    renderHistoricalOverview(overview)
+                    equipment.text = if (epoch == null) "Confirm bike configuration" else "Start new equipment period"
+                    if (!includeHistory && epoch == null) sameBike.text = "Confirm bike to start controlled comparisons."
+                }.onFailure {
+                    historicalOverview = null
+                    claimHistory.visibility = View.GONE
+                    historical.text = "Historical summary unavailable. Refresh to retry."
+                    fitness.text = "Historical estimate unavailable. Refresh to retry."
+                }
+            }
+            if (Thread.currentThread().isInterrupted) return@submit
+            if (!includeHistory) {
+                val result = read { db -> db.historicalProgression(detailed = true) }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
+                    if (!scopeCurrent()) { finish(); return@runOnUiThread }
+                    evidenceBusy = false
+                    progressionAction.text = "Refresh progression"
+                    controls()
+                    result.onSuccess(::renderProgression).onFailure {
+                        historicalProgression.removeAllViews()
+                        historicalProgression.addView(label("Training progression unavailable. Refresh to retry.", 14f))
+                    }
+                }
+                return@submit
+            }
+            val sameBikeResult = read { db -> db.sameBikeComparison() }
             runOnUiThread {
                 if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
                 if (!scopeCurrent()) { finish(); return@runOnUiThread }
@@ -919,29 +1019,7 @@ class AthleteProfileActivity : Activity() {
                 }
             }
             if (Thread.currentThread().isInterrupted) return@submit
-            val overviewResult = runCatching {
-                val db = NativeWorkoutDatabase(applicationContext)
-                try { db.readForAthlete(scope.athleteId) { db.historicalProfileOverview() } } finally { db.close() }
-            }
-            runOnUiThread {
-                if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
-                if (!scopeCurrent()) { finish(); return@runOnUiThread }
-                overviewResult.onSuccess(::renderHistoricalOverview).onFailure {
-                    historicalOverview = null
-                    claimHistory.visibility = View.GONE
-                    historical.text = "Historical summary unavailable. Refresh in Diagnostics."
-                    fitness.text = "Historical estimate unavailable. Refresh in Diagnostics."
-                }
-                if (!includeHistory) {
-                    evidenceBusy = false
-                    controls()
-                }
-            }
-            if (!includeHistory || Thread.currentThread().isInterrupted) return@submit
-            val historyResult = runCatching {
-                val db = NativeWorkoutDatabase(applicationContext)
-                try { db.readForAthlete(scope.athleteId) { db.profileEvidenceInventory() to db.historicalWorkloadComparison() } } finally { db.close() }
-            }
+            val historyResult = read { db -> db.profileEvidenceInventory() to db.historicalWorkloadComparison() }
             runOnUiThread {
                 if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
                 if (!scopeCurrent()) { finish(); return@runOnUiThread }
@@ -962,6 +1040,8 @@ class AthleteProfileActivity : Activity() {
     }
 
     override fun onDestroy() {
+        profileResumed = false
+        learningHandler.removeCallbacks(learningRefresh)
         evidenceGeneration++
         evidenceTask?.cancel(true)
         evidenceWorker.shutdownNow()

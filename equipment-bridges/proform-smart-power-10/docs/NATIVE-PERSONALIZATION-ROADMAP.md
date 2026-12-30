@@ -1044,3 +1044,28 @@ and recovery remain available; native drift is not fabricated.
 No change to the bike Analytics tab, its storage, collection, or
 presentation. No schema change. Automatic analysis and simpler profile
 presentation are deferred to HE.6.6.
+
+## HE.6.6 — Athlete-first progression presentation
+
+Opening Athlete Profile automatically refreshes the selected athlete's
+training and cardiovascular observations using the existing cancellable
+evidence worker. History claims and successful equipment-period changes
+also refresh this view; demographic writes do not trigger replay. The
+manual refresh remains available. The first useful charts are training
+time, consistency, longest session, observed HR/power bands and recovery.
+Controlled comparisons, historical VO2, reported zones and detailed
+evidence remain available in collapsed Diagnostics. The deep historical
+comparison and inventory remain explicitly requested, not part of the
+automatic profile load. Charts are rebuilt from retained data on entry
+after completed rides; no persistent chart cache or background service
+is introduced.
+
+The learning summary uses only the current athlete's published runtime
+recommendation and adaptive previews. It requests the existing loader
+while the profile is visible, polls its cached publication on the UI
+thread, and stops polling on pause/destruction. It does not calculate a
+second prescription or infer improvement from insufficient data. New
+claims and equipment-period changes invalidate existing recommendation
+publications. The user still chooses and starts workouts explicitly.
+No changes to the machine Analytics tab or its storage, physiological
+policies, or workout controller.

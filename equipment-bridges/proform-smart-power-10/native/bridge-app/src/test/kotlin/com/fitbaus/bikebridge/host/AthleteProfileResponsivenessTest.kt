@@ -31,7 +31,7 @@ class AthleteProfileResponsivenessTest {
         assertTrue(activity.contains("if (!busy) finish()"))
         assertTrue(evidence.contains("evidenceWorker.submit"))
         assertFalse(evidence.contains("runDatabase("))
-        assertTrue(evidence.indexOf("if (!includeHistory || Thread.currentThread().isInterrupted)") <
+        assertTrue(evidence.indexOf("if (!includeHistory) {\n                val result = read") in 0 until
             evidence.indexOf("db.profileEvidenceInventory()"))
         assertTrue(evidence.contains("generation != evidenceGeneration"))
         assertTrue(activity.substringAfter("override fun onDestroy()").contains("evidenceTask?.cancel(true)"))
@@ -47,9 +47,15 @@ class AthleteProfileResponsivenessTest {
         assertTrue(activity.contains("Qualifying rides this equipment period:"))
         val evidence = activity.substringAfter("private fun loadEvidence(").substringBefore("override fun onDestroy()")
         assertTrue(evidence.indexOf("db.historicalProfileOverview()") in 0 until
-            evidence.indexOf("if (!includeHistory || Thread.currentThread().isInterrupted)"))
+            evidence.indexOf("db.historicalProgression(detailed = true)"))
         assertTrue(evidence.indexOf("db.profileEvidenceInventory()") >
-            evidence.indexOf("if (!includeHistory || Thread.currentThread().isInterrupted)"))
+            evidence.indexOf("db.historicalProgression(detailed = true)"))
+        assertTrue(activity.indexOf("card(content, \"Your training & progression\")") in 0 until
+            activity.indexOf("diagnostics = LinearLayout"))
+        assertTrue(activity.indexOf("diagnostics.addView(fitnessRow)") >
+            activity.indexOf("diagnostics = LinearLayout"))
+        assertTrue(activity.contains("card(diagnostics, \"Historical evidence\")"))
+        assertTrue(activity.contains("panel(\"Evidence coverage\", diagnosticProgression)"))
     }
 
     @Test
@@ -65,19 +71,39 @@ class AthleteProfileResponsivenessTest {
     }
 
     @Test
-    fun historicalProgressionIsOptInCancelableAndIndependentOfProfileWrites() {
-        val progression = activity.substringAfter("private fun loadProgression()").substringBefore("private fun renderProgression(")
+    fun historicalProgressionIsAutomaticCancelableAndIndependentOfProfileWrites() {
+        val evidence = activity.substringAfter("private fun loadEvidence(").substringBefore("override fun onDestroy()")
         val entry = activity.substringAfter("private fun loadProfile()").substringBefore("private fun saveProfile(")
         val save = activity.substringAfter("private fun saveProfile(").substringBefore("private fun confirmEquipment()")
-        assertTrue(progression.contains("evidenceWorker.submit"))
-        assertTrue(progression.contains("db.historicalProgression(detailed = true)"))
-        assertTrue(progression.contains("generation != evidenceGeneration"))
-        assertFalse(progression.contains("runDatabase("))
-        assertFalse(entry.contains("loadProgression()"))
+        assertTrue(evidence.contains("evidenceWorker.submit"))
+        assertTrue(evidence.contains("db.historicalProgression(detailed = true)"))
+        assertTrue(evidence.contains("generation != evidenceGeneration"))
+        assertFalse(evidence.contains("runDatabase("))
+        assertTrue(entry.contains("loadEvidence(includeHistory = false)"))
         assertFalse(save.contains("loadProgression()"))
-        assertTrue(activity.contains("if (progressionLoading) resetProgression()"))
+        assertFalse(save.contains("loadEvidence("))
+        assertTrue(activity.substringAfter("private fun loadProgression()").substringBefore("private fun renderProgression(")
+            .contains("loadEvidence(includeHistory = false)"))
         assertTrue(activity.substringAfter("private fun confirmHistoryClaim()").substringBefore("private fun renderHistoricalOverview(")
             .contains("resetProgression()"))
+        assertTrue(evidence.indexOf("return@submit\n            }\n            val sameBikeResult") in 0 until
+            evidence.indexOf("db.sameBikeComparison()"))
+    }
+
+    @Test
+    fun learningSummaryUsesCurrentRuntimePublicationWithoutIndependentPrescription() {
+        val learning = activity.substringAfter("private fun renderLearning()").substringBefore("private fun controls()")
+        assertTrue(learning.contains("runtime.athleteScope() != scope"))
+        assertTrue(learning.contains("runtime.requestRecommendation()"))
+        assertTrue(learning.contains("runtime.recommendation()"))
+        assertTrue(learning.contains("runtime.adaptivePreview(plan.id)"))
+        assertTrue(learning.contains("runtime.adaptiveEvidenceReady()"))
+        assertTrue(learning.contains("scopeCurrent() && learning.text.toString() != text"))
+        assertFalse(learning.contains("AdaptiveWorkoutPrescription.freeze"))
+        assertTrue(activity.substringAfter("override fun onPause()").substringBefore("private fun renderLearning()")
+            .contains("learningHandler.removeCallbacks(learningRefresh)"))
+        assertTrue(activity.substringAfter("override fun onDestroy()").contains("learningHandler.removeCallbacks(learningRefresh)"))
+        assertTrue(activity.contains("?.invalidateRecommendation()"))
     }
 
     @Test
