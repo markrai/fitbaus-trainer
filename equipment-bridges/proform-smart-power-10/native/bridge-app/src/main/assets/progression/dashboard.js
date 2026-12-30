@@ -130,6 +130,11 @@ function renderCharts(value){
   message(evidence,'Sources remain separate; reported power is not calibrated. No prescription authority.');
   detailTable(evidence,'exclusions',['Reason','Count'],Object.entries(value.reasons||{}),'Show exclusions');
 }
+function setStatus(text,loading=false){
+  byId('status').textContent=text;
+  byId('loading-spinner').hidden=!loading;
+  byId('dashboard').setAttribute('aria-busy',String(loading));
+}
 function clear(){
   lastSnapshot=null;lastChartKey='';lastLearningKey='';selectedBands.clear();detailsState.clear();
   byId('athlete').textContent='Current console athlete';
@@ -143,24 +148,25 @@ function render(value){
   const learningKey=JSON.stringify([value.athleteName,value.learning]);
   if(learningKey!==lastLearningKey){learning(value);lastLearningKey=learningKey;}
   lastSnapshot=value;byId('athlete').textContent=value.athleteName;byId('dashboard').hidden=false;
-  byId('status').textContent='Snapshot calculated '+new Date(value.generatedWallMs).toLocaleString()+' · '+value.algorithm;
+  setStatus('Snapshot calculated '+new Date(value.generatedWallMs).toLocaleString()+' · '+value.algorithm);
 }
 function schedule(id,ms){clearTimeout(timer);timer=setTimeout(()=>load(id),ms);}
 async function load(id){
   if(id!==generation||document.hidden)return;
+  if(!lastSnapshot)setStatus('Reading training history…',true);
   controller=new AbortController();
   try{
     const response=await fetch('/api/v1/progression',{cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal});
     if(id!==generation)return;
-    if(response.status===202){clear();byId('status').textContent='Analyzing training history…';schedule(id,2000);return;}
-    if(!response.ok){clear();byId('status').textContent='Progression temporarily unavailable. Refresh to retry.';schedule(id,15000);return;}
+    if(response.status===202){clear();setStatus('Analyzing training history. Please wait…',true);schedule(id,2000);return;}
+    if(!response.ok){clear();setStatus('Progression temporarily unavailable. Refresh to retry.');schedule(id,15000);return;}
     const value=await response.json();
     if(id!==generation)return;
     if(value.schemaVersion!==1||value.status!=='ready')throw Error('Unsupported snapshot');
     render(value);schedule(id,10000);
-  }catch(e){if(id===generation){clear();byId('status').textContent='Unable to load progression. Refresh to retry.';schedule(id,15000);}}
+  }catch(e){if(id===generation){clear();setStatus('Unable to load progression. Refresh to retry.');schedule(id,15000);}}
 }
-function refresh(){generation++;clearTimeout(timer);if(controller)controller.abort();load(generation);}
+function refresh(){generation++;clearTimeout(timer);if(controller)controller.abort();setStatus(lastSnapshot?'Checking for updates…':'Reading training history…',true);load(generation);}
 byId('refresh').addEventListener('click',refresh);
 document.addEventListener('visibilitychange',()=>{if(document.hidden){generation++;clearTimeout(timer);if(controller)controller.abort();clear();}else refresh();});
 refresh();

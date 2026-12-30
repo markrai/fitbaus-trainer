@@ -10,7 +10,7 @@
 <body>
 <header class="top"><div><p class="eyebrow">FITBAUS / ATHLETE</p><h1>Training progression</h1><p id="athlete" class="muted">Current console athlete</p></div><div class="actions"><button id="refresh">Refresh</button></div></header>
 <main>
-<p id="status" role="status" aria-live="polite">Reading training history…</p>
+<div class="status-row" role="status" aria-live="polite"><span id="loading-spinner" class="loading-spinner" aria-hidden="true"></span><span id="status">Reading training history…</span></div>
 <div id="dashboard" hidden>
 <section id="learning" class="panel"></section>
 <section id="summary" class="summary"></section>
