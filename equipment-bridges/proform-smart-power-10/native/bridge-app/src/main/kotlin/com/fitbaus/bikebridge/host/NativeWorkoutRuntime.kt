@@ -56,6 +56,14 @@ internal class NativeWorkoutRuntime(
     private val database = NativeWorkoutDatabase(context)
     private val preferences = AthleteWorkoutPreferences(context)
     private val recommendationLoader = WorkoutRecommendationLoader(context)
+    private val progressionService = AthleteProgressionService(
+        available = { scope -> !closed && athleteScope() == scope && !importState.get().running },
+        load = { scope ->
+            val db = NativeWorkoutDatabase(context.applicationContext)
+            try { db.readForAthlete(scope.athleteId) { db.historicalProgression(detailed = true) } }
+            finally { db.close() }
+        },
+    )
     @Volatile private var preferredWorkout: AthleteWorkoutPreference? = null
     @Volatile private var adaptivePreference: Pair<String, Boolean>? = null
     private val importDirectory = context.applicationContext.cacheDir
@@ -163,6 +171,12 @@ internal class NativeWorkoutRuntime(
 
     fun invalidateRecommendation() = recommendationLoader.invalidate()
 
+    fun readProgression(scope: AthleteScope): AthleteProgressionSnapshot = progressionService.read(scope)
+
+    fun currentProgression(scope: AthleteScope): AthleteProgressionSnapshot? = progressionService.current(scope)
+
+    fun invalidateProgression() = progressionService.invalidate()
+
     fun requestRecommendation() {
         val scope = athleteScope() ?: return
         val available = catalog ?: return
@@ -190,6 +204,7 @@ internal class NativeWorkoutRuntime(
         val scope = selection?.scope?.takeIf { it.athleteId == athlete.id }
             ?: AthleteScope(athlete.id, UUID.randomUUID().toString())
         selection = AthleteSelection(withAvatar(athlete), scope)
+        if (previous != athlete.id) invalidateProgression()
         if (previous != athlete.id) runCatching { onAthleteSelected(scope, onlyAthlete) }
             .onFailure { Log.w(TAG, "Athlete peripheral binding unavailable") }
     }
@@ -254,6 +269,7 @@ internal class NativeWorkoutRuntime(
         val previous = importState.get()
         if (previous.running || !importState.compareAndSet(previous,
                 HistoryImportStatus(running = true, message = "Verifying archive…"))) return false
+        invalidateProgression()
         worker.execute {
             var copy: java.io.File? = null
             try {
@@ -267,6 +283,7 @@ internal class NativeWorkoutRuntime(
                     importState.set(HistoryImportStatus(true, processed, total,
                         if (processed == total) "Verifying and committing history…" else "Importing history…"))
                 }
+                invalidateProgression()
                 val count = result.receipt.counts.getValue(HistoryStore.WORKOUTS)
                 val total = result.receipt.counts.values.sum()
                 importState.set(HistoryImportStatus(false, total, total,
@@ -277,6 +294,7 @@ internal class NativeWorkoutRuntime(
                 importState.set(HistoryImportStatus(message = reason ?: "History import failed. Check storage and archive."))
                 Log.w(TAG, "History import failed: " + error.javaClass.simpleName)
             } finally {
+                invalidateProgression()
                 invalidateRecommendation()
                 copy?.delete()
             }
@@ -427,6 +445,7 @@ internal class NativeWorkoutRuntime(
                 }
             }
             if (result == WorkoutResult.APPLIED) invalidateRecommendation()
+            if (result == WorkoutResult.APPLIED) invalidateProgression()
             try { onResult(result) } catch (_: Exception) { Log.w(TAG, "History deletion callback failed") }
         }
     }
@@ -614,6 +633,9 @@ internal class NativeWorkoutRuntime(
         val next = coordinator.view()
         if (next.ready && next.session?.status == WorkoutStatus.PAUSED) stagingControl?.pauseAutomatic()
         latest = next
+        if (next.session?.status == WorkoutStatus.COMPLETED &&
+            (previous.session?.id != next.session?.id || previous.session?.status != WorkoutStatus.COMPLETED))
+            invalidateProgression()
         if (previous.session?.id != next.session?.id || previous.session?.status != next.session?.status || previous.ready != next.ready)
             invalidateRecommendation()
         if (next.ready && selectedAthlete == null) {
@@ -691,6 +713,7 @@ internal class NativeWorkoutRuntime(
         if (closed) return
         closed = true
         recommendationLoader.close()
+        progressionService.close()
         cancelStagingTest()
         worker.execute {
             sampling?.cancel(false)
