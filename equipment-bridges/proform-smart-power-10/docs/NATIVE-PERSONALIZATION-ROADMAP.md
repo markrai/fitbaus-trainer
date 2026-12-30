@@ -917,3 +917,32 @@ coverage, variable load, elevated HR and early cooldown; raw private
 ride data is not included. Deploy and reselect Aerobic Base to replay
 the saved ride without another workout. The exact actual-level samples,
 source and resulting prescription remain unverified until that replay.
+
+## HE.6.1 — Resistance scales in native learning
+
+This phase supersedes the equality assumption in same-bike-hr-v1 and
+the actual-level preference in HE.5.2. Field 2 is the requested command
+scale; field 18 is an independent actual-level observation. They are not
+interchangeable. No fixed numerical offset or mechanical calibration is
+assumed.
+
+Native steady-phase evidence requires each readback to remain constant
+independently, with the existing source, range and coverage requirements.
+The requested level is used for the adaptive prescription. Same-bike-hr-v2
+also preserves both levels in the settled window and comparison cohort,
+along with reported watts, so windows with differing actual levels are
+not combined. Freshness, cadence, HR, continuity and timing requirements
+are unchanged.
+
+For reduction-only variable-load evidence, the requested readback must
+meet the existing 50% coverage requirement. Actual-only evidence cannot
+supply a future requested resistance. Previously frozen receipts remain
+readable and unchanged, including ACTUAL_LEVEL_PHASE receipts; newly
+generated prescriptions reject that legacy evidence kind. Existing v3
+requested-level receipts remain compatible.
+
+Controller writes, protocol decoding, equipment-period scope, duration
+bounds and evidence age are unchanged. Retained-ride replay is required
+to qualify the expected corrected prescription. Physical calibration
+and preservation of earlier learning after an inconclusive attempt are
+separate work.
