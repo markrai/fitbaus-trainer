@@ -18,6 +18,8 @@ internal data class AthleteProgressionSnapshot(
     val algorithm: String get() = HistoricalProgressionPolicy.algorithm
 }
 
+internal enum class ProgressionRequestState { READY, LOADING, FAILED, UNAVAILABLE }
+
 internal class AthleteProgressionService(
     private val available: (AthleteScope) -> Boolean,
     private val load: (AthleteScope) -> HistoricalProgression,
@@ -33,40 +35,59 @@ internal class AthleteProgressionService(
     private data class Pending(val scope: AthleteScope, val revision: Long,
         val task: FutureTask<AthleteProgressionSnapshot>)
     private var pending: Pending? = null
+    private var failedAt: Long? = null
 
     @Synchronized
     fun current(scope: AthleteScope): AthleteProgressionSnapshot? =
         cached?.takeIf { !closed && available(scope) && it.scope == scope && it.revision == revision }
 
+    @Synchronized
+    fun request(scope: AthleteScope): ProgressionRequestState {
+        if (closed || !available(scope)) return ProgressionRequestState.UNAVAILABLE
+        if (current(scope) != null) return ProgressionRequestState.READY
+        if (pending?.scope == scope && pending?.revision == revision) return ProgressionRequestState.LOADING
+        if (failedAt?.let { now() - it in 0L..10_000L } == true) return ProgressionRequestState.FAILED
+        taskFor(scope)
+        return ProgressionRequestState.LOADING
+    }
+
+    private fun taskFor(scope: AthleteScope): FutureTask<AthleteProgressionSnapshot> {
+        val existing = pending
+        if (existing != null && existing.scope == scope && existing.revision == revision) return existing.task
+        if (existing != null) invalidate()
+        failedAt = null
+        val requestedRevision = revision
+        val created = FutureTask {
+            try {
+                check(available(scope)) { "Athlete progression unavailable" }
+                val value = load(scope)
+                synchronized(this) {
+                    check(!closed && available(scope) && revision == requestedRevision) {
+                        "Athlete progression changed; refresh required"
+                    }
+                    AthleteProgressionSnapshot(scope, requestedRevision, now(), value).also { cached = it }
+                }
+            } catch (error: Exception) {
+                synchronized(this) {
+                    if (!closed && available(scope) && revision == requestedRevision) failedAt = now()
+                }
+                throw error
+            } finally {
+                synchronized(this) {
+                    if (pending?.scope == scope && pending?.revision == requestedRevision) pending = null
+                }
+            }
+        }
+        pending = Pending(scope, requestedRevision, created)
+        worker.execute(created)
+        return created
+    }
+
     fun read(scope: AthleteScope): AthleteProgressionSnapshot {
         val task = synchronized(this) {
             check(!closed && available(scope)) { "Athlete progression unavailable" }
             current(scope)?.let { return it }
-            val existing = pending
-            if (existing != null && existing.scope == scope && existing.revision == revision) existing.task
-            else {
-                if (existing != null) invalidate()
-                val requestedRevision = revision
-                val created = FutureTask {
-                    try {
-                        check(available(scope)) { "Athlete progression unavailable" }
-                        val value = load(scope)
-                        synchronized(this) {
-                            check(!closed && available(scope) && revision == requestedRevision) {
-                                "Athlete progression changed; refresh required"
-                            }
-                            AthleteProgressionSnapshot(scope, requestedRevision, now(), value).also { cached = it }
-                        }
-                    } finally {
-                        synchronized(this) {
-                            if (pending?.scope == scope && pending?.revision == requestedRevision) pending = null
-                        }
-                    }
-                }
-                pending = Pending(scope, requestedRevision, created)
-                worker.execute(created)
-                created
-            }
+            taskFor(scope)
         }
         val result = try { task.get() } catch (error: ExecutionException) {
             throw error.cause ?: error
@@ -79,6 +100,7 @@ internal class AthleteProgressionService(
     fun invalidate() {
         revision++
         cached = null
+        failedAt = null
         pending?.task?.let { task ->
             task.cancel(true)
             worker.remove(task)

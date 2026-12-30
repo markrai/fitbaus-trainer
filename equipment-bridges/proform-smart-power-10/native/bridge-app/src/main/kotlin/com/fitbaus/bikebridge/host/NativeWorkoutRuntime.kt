@@ -175,6 +175,8 @@ internal class NativeWorkoutRuntime(
 
     fun currentProgression(scope: AthleteScope): AthleteProgressionSnapshot? = progressionService.current(scope)
 
+    fun requestProgression(scope: AthleteScope): ProgressionRequestState = progressionService.request(scope)
+
     fun invalidateProgression() = progressionService.invalidate()
 
     fun requestRecommendation() {

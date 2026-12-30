@@ -1118,3 +1118,27 @@ metric policy and existing optional deep diagnostics. HTTP transport,
 authorization, serialization, browser rendering, exports and physical
 performance qualification are subsequent WEB phases. Machine Analytics
 remains outside the progression service.
+
+## WEB.1 — Read-only LAN progression transport
+
+Serve a minimal access/JSON inspection page at /progression and the
+versioned calculated snapshot at GET /api/v1/progression on the existing
+8765 listener. No second listener, HTTPS certificates, external assets,
+or persistent credentials. The console's Athlete Profile provides the
+current LAN URL and an explicit opt-in temporary twelve-character code.
+Codes are process-memory only, expire after one hour, rotate on request,
+can be revoked, and are bound to the active selection scope. They are
+sent in a dedicated request header, never URLs or equipment pairing.
+Public HTML contains no athlete data; protected responses have no
+wildcard CORS, no-store and restrictive browser headers. Reject all
+non-GET methods and recheck scope/access after producing responses.
+HTTP remains unencrypted and must be limited to the trusted LAN.
+
+The API returns 202 while the shared analysis runs, without waiting
+on a request thread. Failures have a short retry cooldown, native
+explicit refresh remains available. JSON serializes existing chart
+points, sample counts, evidence reasons, algorithm/revision and
+published recommendation/adjustment summaries without exposing raw
+session identifiers or selection tokens. The browser preview is an
+inspection surface, not yet the full WEB.2 chart renderer. No
+equipment control, Analytics, schema, version or physiological changes.
