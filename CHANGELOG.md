@@ -11,10 +11,20 @@ support, is maintained on `lite/1.x`.
 
 ## [Unreleased]
 
-Planned patch release: Full 2.6.1 (`versionCode 20601`).
+## [2.6.1]
+
+Full 2.6.1 (`versionCode 20601`) includes native athlete-specific workout
+learning, training progression, and console usability improvements.
 
 ### Added
 
+- **Athlete training progression.** Automatically display weekly training time,
+  training days, longest recorded sessions, observed heart rate and power bands,
+  and cooldown recovery from assigned imported workouts and native rides.
+  Keep individual athlete progression separate from machine Analytics.
+- **Athlete profile and workout learning.** Show current recommendations and
+  supported personalized prescriptions, with compact profile controls and
+  optional detailed diagnostics. Add athlete avatars and idle athlete selection.
 - **Cycling power analytics.** Record fresh bike-reported watts during spinning
   and display red average-power bars alongside minutes and RPM on the weekly
   chart. Show weekly aggregates, lifetime average power and recorded work.
@@ -34,6 +44,11 @@ Planned patch release: Full 2.6.1 (`versionCode 20601`).
 
 ### Changed
 
+- **Workout recommendations.** Consider recorded demanding work rather than
+  workout titles, include assigned elliptical cardio in general training
+  history, and reconcile minor timing discrepancies.
+- **Native workout dashboard.** Compact outline controls and direct workout
+  selection through the centered title and previous/next controls.
 - **Native bike workouts.** Use the equipment controller's native workout lifecycle
   to retain console-selected resistance until workout termination. Pause recording
   with the controller, retire manual resistance hold, and make the physical
@@ -50,6 +65,13 @@ Planned patch release: Full 2.6.1 (`versionCode 20601`).
 
 ### Fixed
 
+- **Adaptive workout evidence.** Keep requested resistance separate from
+  actual readback, admit independently stable unequal levels, and retain
+  supported adjustments across inconclusive rides. Accept brief recorded
+  pauses with reconciled timing.
+- **Athlete training history.** Exclude confirmed stationary imported cycling
+  sessions without deleting history, and distinguish failed recommendation
+  results from pending analysis.
 - **Native workout dashboard.** Treat disabled remote resistance actuation as
   normal rather than a diagnostic fault. Highlight paused recording and
   distinguish automatic bike pause from a pause that requires explicit Resume.
@@ -1450,6 +1472,7 @@ records and are not renumbered.
   workout logic, and basic controls.
 
 [Unreleased]: https://github.com/markrai/fitbaus-trainer/commits/main/
+[2.6.1]: https://github.com/markrai/fitbaus-trainer/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/markrai/fitbaus-trainer/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/markrai/fitbaus-trainer/compare/v2.4.1...v2.5.0
 [2.4.1]: https://github.com/markrai/fitbaus-trainer/compare/v2.4.0...v2.4.1
