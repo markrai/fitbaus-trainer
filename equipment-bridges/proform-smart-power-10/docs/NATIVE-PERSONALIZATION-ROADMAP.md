@@ -968,3 +968,27 @@ limit, age window, equipment period and all physiological gates remain
 unchanged. No additional persisted state or receipt format is needed:
 the original retained evidence is replayed. Retained-snapshot replay
 and performance on longer histories remain qualification tasks.
+
+## HE.6.3 — Unified athlete training progression
+
+The Athlete Profile progression analysis now includes completed native
+workout summaries owned by the selected athlete alongside assigned
+imported workouts. Weekly UTC volume adds recorded active minutes from
+both origins and keeps legacy reported-only duration separate. Native
+timing permits up to five seconds of clock reconciliation; unknown gaps
+do not add wall-clock minutes. The two origins remain distinct records;
+no speculative cross-origin deduplication is performed.
+
+Native cooldown observations reuse the existing active-clock recovery
+collector and are labeled separately from imported raw/trace recovery.
+Native matched-workload series use current-equipment same-bike settled
+windows, with requested and actual levels kept separate. Imported
+machine cohorts are never merged with native cohorts. Imported reported
+zone totals and ten-minute drift remain unchanged; native zones and
+drift are not inferred from these summaries. All comparisons remain
+descriptive and outside adaptive prescription authority.
+
+The bike Analytics tab, its separate database, telemetry collection and
+machine-level presentation are outside this scope. Profile analysis
+remains on the existing background worker and manual refresh path;
+automatic updates are a later phase. No schema migration is required.
