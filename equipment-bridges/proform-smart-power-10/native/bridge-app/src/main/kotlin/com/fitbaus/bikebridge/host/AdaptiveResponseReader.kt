@@ -15,6 +15,18 @@ import com.fitbaus.workout.WorkoutMetric
 import kotlin.math.abs
 
 internal object AdaptiveResponsePolicy {
+    const val MAX_PAUSE_MS = 5000L
+
+    fun timingRejection(start: Long, end: Long, active: Long, paused: Long, unknownGap: Boolean,
+        completed: Long): String? = when {
+        unknownGap -> "Recording has an unknown gap"
+        paused !in 0L..MAX_PAUSE_MS -> "Ride includes more than 5 sec of recorded pauses"
+        completed < 180 || active < 180000 -> "Less than 3 min of sustained work"
+        start < 0 || end <= start || active > 10800000L ||
+            abs(end - start - active - paused) > 5000 -> "Active and wall-clock timing not reconciled"
+        else -> null
+    }
+
     fun observation(session: String, ended: Long, intensity: String, origin: AdaptiveEvidenceOrigin,
         duration: Long, hr: ResponseScalar?, rpm: ResponseScalar?, watts: ResponseScalar?,
         resistance: ResponseScalar?): AdaptiveResponseEvidence? {
@@ -110,17 +122,11 @@ internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabas
             val target = com.fitbaus.workout.AdaptiveWorkoutPrescription.phase(plan) ?: continue
             val completed = (minOf(summary.activeMs, summary.earlyCooldownMs ?: summary.activeMs) / 1000 -
                 plan.warmSec).coerceIn(0L, plan.sustainSec.toLong())
-            val timingValid = !summary.unknownGap && summary.pausedMs == 0L &&
-                summary.activeMs in 180000L..10800000L && summary.startedWallMs >= 0 &&
-                abs(summary.endedWallMs - summary.startedWallMs - summary.activeMs) <= 5000
+            val timingRejection = AdaptiveResponsePolicy.timingRejection(summary.startedWallMs, summary.endedWallMs,
+                summary.activeMs, summary.pausedMs, summary.unknownGap, completed)
+            val timingValid = timingRejection == null
             var observed: AdaptiveResponseEvidence? = null
-            var reason = when {
-                summary.unknownGap -> "Recording has an unknown gap"
-                summary.pausedMs != 0L -> "Ride includes recorded pauses"
-                !timingValid -> "Active and wall-clock timing not reconciled"
-                completed < 180 -> "Less than 3 min of sustained work"
-                else -> "No usable sustained-phase response"
-            }
+            var reason = timingRejection ?: "No usable sustained-phase response"
             val response = if (timingValid) database.nativeWorkoutResponse(summary) else null
             for (phase in response?.phases.orEmpty()) {
                 if (phase.phase.kind != NativePhaseKind.WORK || phase.phase.phaseId != "sustain") continue
@@ -151,8 +157,9 @@ internal class AdaptiveResponseReader(private val database: NativeWorkoutDatabas
             "FROM imported_workout w JOIN imported_workout_ownership o ON o.session_id=w.session_id " +
             "WHERE o.native_athlete_id=? AND w.ended_ms>=? AND w.ended_ms<=? AND w.activity='bike' " +
             "AND w.intent IN ('aerobic_base','aerobic_volume','threshold') AND w.source_athlete_id IS NOT NULL AND w.active_ms BETWEEN 180000 AND 10800000 " +
-            "AND w.started_ms>=0 AND ABS(w.ended_ms-w.started_ms-w.active_ms)<=5000 " +
-            "AND (w.paused_ms IS NULL OR w.paused_ms=0) AND (w.quality_flags & $disallowed)=0 " +
+            "AND w.started_ms>=0 AND w.ended_ms>w.started_ms " +
+            "AND ABS(w.ended_ms-w.started_ms-w.active_ms-COALESCE(w.paused_ms,0))<=5000 " +
+            "AND COALESCE(w.paused_ms,0) BETWEEN 0 AND ${AdaptiveResponsePolicy.MAX_PAUSE_MS} AND (w.quality_flags & $disallowed)=0 " +
             "ORDER BY w.ended_ms DESC,w.session_id LIMIT 16", args).use { cursor ->
             while (cursor.moveToNext()) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()

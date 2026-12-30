@@ -992,3 +992,26 @@ The bike Analytics tab, its separate database, telemetry collection and
 machine-level presentation are outside this scope. Profile analysis
 remains on the existing background worker and manual refresh path;
 automatic updates are a later phase. No schema migration is required.
+
+## HE.6.4 — Practical recommendation and adaptive timing admission
+
+Training-balance-v2 includes assigned elliptical cardio in recent volume,
+recency, aerobic background and recovery workload. Bike-specific
+experience requirements for Threshold and Long Aerobic Volume remain
+bike-specific. A demanding session now requires at least ten recorded
+active minutes including five minutes spent in threshold or VO2 work
+phases. Native phase completion is derived from the frozen plan, active
+clock and early cooldown; imported demanding work requires a structurally
+valid, owner-matched response reconciled with recorded active time. A
+plan title or legacy reported duration alone does not establish demanding
+work. This is a training heuristic, not a measured physiological load.
+
+Native recommendation timing uses the existing native training policy,
+including clock rounding tolerance. Native and imported adaptive evidence
+allow up to five seconds of recorded pause, reconciling wall duration
+against active plus paused time within the existing five-second clock
+tolerance. Longer pauses and unknown gaps remain excluded. Short work
+is reported as insufficient sustained work rather than timing failure.
+Strict controlled progression windows, physiological evidence thresholds,
+equipment-period scope and imported resistance evidence remain unchanged.
+No machine Analytics tab, database schema or hardware control changes.
