@@ -31,7 +31,7 @@ class AthleteProfileResponsivenessTest {
         assertTrue(activity.contains("if (!busy) finish()"))
         assertTrue(evidence.contains("evidenceWorker.submit"))
         assertFalse(evidence.contains("runDatabase("))
-        assertTrue(evidence.indexOf("if (!includeHistory) {\n                val result = read") in 0 until
+        assertTrue(evidence.indexOf("if (!includeHistory) {\n                val result = runCatching") in 0 until
             evidence.indexOf("db.profileEvidenceInventory()"))
         assertTrue(evidence.contains("generation != evidenceGeneration"))
         assertTrue(activity.substringAfter("override fun onDestroy()").contains("evidenceTask?.cancel(true)"))
@@ -47,9 +47,9 @@ class AthleteProfileResponsivenessTest {
         assertTrue(activity.contains("Qualifying rides this equipment period:"))
         val evidence = activity.substringAfter("private fun loadEvidence(").substringBefore("override fun onDestroy()")
         assertTrue(evidence.indexOf("db.historicalProfileOverview()") in 0 until
-            evidence.indexOf("db.historicalProgression(detailed = true)"))
+            evidence.indexOf("runtime.readProgression(scope)"))
         assertTrue(evidence.indexOf("db.profileEvidenceInventory()") >
-            evidence.indexOf("db.historicalProgression(detailed = true)"))
+            evidence.indexOf("runtime.readProgression(scope)"))
         assertTrue(activity.indexOf("card(content, \"Your training & progression\")") in 0 until
             activity.indexOf("diagnostics = LinearLayout"))
         assertTrue(activity.indexOf("diagnostics.addView(fitnessRow)") >
@@ -76,7 +76,9 @@ class AthleteProfileResponsivenessTest {
         val entry = activity.substringAfter("private fun loadProfile()").substringBefore("private fun saveProfile(")
         val save = activity.substringAfter("private fun saveProfile(").substringBefore("private fun confirmEquipment()")
         assertTrue(evidence.contains("evidenceWorker.submit"))
-        assertTrue(evidence.contains("db.historicalProgression(detailed = true)"))
+        assertTrue(evidence.contains("runtime.readProgression(scope)"))
+        assertTrue(evidence.contains("runtime.currentProgression(scope) === snapshot"))
+        assertTrue(evidence.contains("renderProgression(snapshot.progression)"))
         assertTrue(evidence.contains("generation != evidenceGeneration"))
         assertFalse(evidence.contains("runDatabase("))
         assertTrue(entry.contains("loadEvidence(includeHistory = false)"))

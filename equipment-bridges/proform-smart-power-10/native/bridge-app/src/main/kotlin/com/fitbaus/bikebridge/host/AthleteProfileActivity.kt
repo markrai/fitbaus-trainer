@@ -599,7 +599,10 @@ class AthleteProfileActivity : Activity() {
             .setPositiveButton("Confirm") { _, _ ->
                 sameBike.text = "Starting new equipment period…"
                 val owner = athletes.single { it.active }.id
-                runDatabase({ it.confirmSameBikeConfiguration(owner) }) { result ->
+                val runtime = NativeBridgeService.instance?.workoutRuntime()
+                runDatabase({ it.confirmSameBikeConfiguration(owner).also {
+                    runtime?.invalidateProgression()
+                } }) { result ->
                     result.onSuccess {
                         NativeBridgeService.instance?.workoutRuntime()?.takeIf { it.athleteScope() == openedScope }
                             ?.invalidateRecommendation()
@@ -736,7 +739,10 @@ class AthleteProfileActivity : Activity() {
             .setPositiveButton("Claim all") { _, _ ->
                 status.text = "Claiming workouts…"
                 val owner = athletes.single { it.active }.id
-                runDatabase({ it.claimUnassignedHistory(count, owner) }) { result ->
+                val runtime = NativeBridgeService.instance?.workoutRuntime()
+                runDatabase({ it.claimUnassignedHistory(count, owner).also {
+                    runtime?.invalidateProgression()
+                } }) { result ->
                     historicalOverview = null
                     historicalComparison = null
                     historicalInventory = null
@@ -776,6 +782,8 @@ class AthleteProfileActivity : Activity() {
 
     private fun loadProgression() {
         if (!loaded || busy || evidenceBusy) return
+        if (!scopeCurrent()) { finish(); return }
+        NativeBridgeService.instance?.workoutRuntime()?.invalidateProgression()
         loadEvidence(includeHistory = false)
     }
 
@@ -954,7 +962,8 @@ class AthleteProfileActivity : Activity() {
 
     private fun loadEvidence(includeHistory: Boolean) {
         val scope = openedScope ?: return
-        if (!scopeCurrent()) { finish(); return }
+        val runtime = NativeBridgeService.instance?.workoutRuntime() ?: return
+        if (!scopeCurrent() || runtime.athleteScope() != scope) { finish(); return }
         evidenceTask?.cancel(true)
         val generation = ++evidenceGeneration
         evidenceBusy = true
@@ -1001,14 +1010,18 @@ class AthleteProfileActivity : Activity() {
             }
             if (Thread.currentThread().isInterrupted) return@submit
             if (!includeHistory) {
-                val result = read { db -> db.historicalProgression(detailed = true) }
+                val result = runCatching { runtime.readProgression(scope) }
                 runOnUiThread {
                     if (isFinishing || isDestroyed || generation != evidenceGeneration) return@runOnUiThread
                     if (!scopeCurrent()) { finish(); return@runOnUiThread }
                     evidenceBusy = false
                     progressionAction.text = "Refresh progression"
                     controls()
-                    result.onSuccess(::renderProgression).onFailure {
+                    val snapshot = result.getOrNull()
+                    if (snapshot != null && NativeBridgeService.instance?.workoutRuntime() === runtime &&
+                        runtime.currentProgression(scope) === snapshot) {
+                        renderProgression(snapshot.progression)
+                    } else {
                         historicalProgression.removeAllViews()
                         historicalProgression.addView(label("Training progression unavailable. Refresh to retry.", 14f))
                     }

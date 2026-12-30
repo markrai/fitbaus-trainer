@@ -1089,3 +1089,32 @@ The learning card distinguishes an absent recommendation publication
 (loading), failed publication (temporarily unavailable) and successful
 publication without a recommendation. No retry loop or cache change.
 No machine Analytics, database schema, hardware or prescription change.
+
+## WEB.0 — Shared athlete progression snapshot
+
+The native workout runtime owns one in-memory, athlete-selection-scoped
+progression service. Its versioned snapshot contains the existing
+HistoricalProgression model, algorithm identifier, calculation time and
+process-local revision. The current selection token is internal scope,
+not a future HTTP credential or export field. Recommendation and adaptive
+prescription publications remain the existing runtime source of truth;
+no second learning engine is introduced.
+
+The service loads the detailed Kotlin progression reader once per valid
+revision on a dedicated single worker. Concurrent consumers share the
+same calculation; reopening a profile reuses the completed snapshot.
+A cancelled consumer stops waiting without cancelling work needed by
+another consumer. Invalidation cancels obsolete work, clears the cache
+and fences publication by revision and selected athlete. Failures are
+not cached. Service shutdown cancels pending work. No persistent cache,
+periodic analysis, or duplicate raw history storage is introduced.
+
+Invalidate on newly completed workouts, deleted history, imports,
+athlete changes, successful history claims and equipment confirmation.
+Explicit native Refresh invalidates before requesting a new snapshot.
+Demographic changes and dashboard resumes do not invalidate progression.
+Native rendering consumes the same typed model, with unchanged charts,
+metric policy and existing optional deep diagnostics. HTTP transport,
+authorization, serialization, browser rendering, exports and physical
+performance qualification are subsequent WEB phases. Machine Analytics
+remains outside the progression service.
