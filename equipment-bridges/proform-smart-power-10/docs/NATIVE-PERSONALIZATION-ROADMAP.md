@@ -1192,3 +1192,27 @@ publication at download time. Root URL serves the same dashboard;
 the loading spinner indicates pending computation and stops on errors
 or successful rendering. No profile interaction needed. No changes to
 Analytics, workout controls or calculation policies.
+
+## Imported training admission correction
+
+The first retained-data export after HE.6.7A still showed about 260
+minutes in the week of November 9. The previous stationary-only
+filter required a fresh zero-cadence observation for every active
+second, so sparse or absent observations could not be excluded.
+The export is aggregate evidence, not the original per-session rows.
+
+For imported cycling sessions lacking valid HR, training-description-v4
+and training-balance-v3 now require at least one fresh owner-bound
+measured positive cadence or measured/calibrated positive power
+observation within the session's active bound (wall-clock bound for
+legacy reported-duration sessions). A fully observed stationary
+session retains its distinct exclusion reason; otherwise absence of
+valid movement evidence is classified as unverified, not proven idle.
+Unknown owner, missing or unusable telemetry without HR is therefore
+not credited as verified training. This deliberately sacrifices
+unverifiable older cycling sessions in derived totals. Valid HR,
+positive movement without HR, non-bike imports and native rides
+retain their existing admission paths. No deletion or mutation of
+imported history, adaptive prescription algorithm, Analytics or
+schema change. Retained-data replay must verify the actual fifteen
+sessions and report any additional excluded sessions.

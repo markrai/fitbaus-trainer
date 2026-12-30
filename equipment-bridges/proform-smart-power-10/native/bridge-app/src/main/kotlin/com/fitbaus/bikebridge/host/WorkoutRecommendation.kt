@@ -24,7 +24,7 @@ internal data class WorkoutRecommendation(
     val reportedMinutes: Int,
     val recentDays: Int,
 ) {
-    val algorithm: String get() = "training-balance-v2"
+    val algorithm: String get() = "training-balance-v3"
 }
 
 internal object WorkoutRecommendationPolicy {
