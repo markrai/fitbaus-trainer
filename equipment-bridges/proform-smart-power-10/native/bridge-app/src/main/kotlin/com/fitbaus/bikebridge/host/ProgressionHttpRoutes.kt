@@ -12,7 +12,7 @@ internal object ProgressionHttpRoutes {
 
     fun matches(path: String): Boolean {
         val route = path.substringBefore('?')
-        return route == "/progression" || route.startsWith("/progression/") ||
+        return route == "/" || route == "/progression" || route.startsWith("/progression/") ||
             route == "/api/v1/progression" || route.startsWith("/api/v1/progression/")
     }
 
@@ -49,7 +49,7 @@ internal object ProgressionHttpRoutes {
         if (method != "GET") return reply(405, "Method Not Allowed", """{"status":"method_not_allowed"}""",
             extra = mapOf("Allow" to "GET"))
         val file = when (path) {
-            "/progression", "/progression/" -> "index.html" to "text/html; charset=utf-8"
+            "/", "/progression", "/progression/" -> "index.html" to "text/html; charset=utf-8"
             "/progression/dashboard.js" -> "dashboard.js" to "application/javascript; charset=utf-8"
             "/progression/dashboard.css" -> "dashboard.css" to "text/css; charset=utf-8"
             else -> null

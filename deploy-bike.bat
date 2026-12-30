@@ -134,8 +134,13 @@ if errorlevel 1 (
 echo.
 
 REM ---- launch --------------------------------------------------------------------------
-echo Stopping stock iFIT ^(Wolf / ERU^) so the bridge can own USB...
-"%ADB%" -s !BIKE! shell "am force-stop com.ifit.standalone; am force-stop com.ifit.eru"
+for %%P in (com.ifit.standalone com.ifit.eru) do (
+    "%ADB%" -s !BIKE! shell pm list packages %%P 2>nul | findstr /x /c:"package:%%P" >nul
+    if not errorlevel 1 (
+        echo Stopping installed stock package %%P...
+        "%ADB%" -s !BIKE! shell am force-stop %%P
+    )
+)
 echo Launching %PACKAGE%...
 "%ADB%" -s !BIKE! shell monkey -p %PACKAGE% -c android.intent.category.LAUNCHER 1 >nul
 if errorlevel 1 (
