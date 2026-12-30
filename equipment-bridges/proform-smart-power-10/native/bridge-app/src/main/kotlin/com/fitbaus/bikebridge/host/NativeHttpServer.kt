@@ -25,7 +25,7 @@ internal class NativeHttpServer(
     private val onBrightness: ((Int) -> Unit)? = null,
     private val onResistance: ((Int) -> BridgeHttpResult)? = null,
     private val pairingToken: () -> String? = { null },
-    private val progressionRoute: ((String, String, String?) -> BridgeHttpResult)? = null,
+    private val progressionRoute: ((String, String) -> BridgeHttpResult)? = null,
 ) {
     private val running = AtomicBoolean(false)
     private val lastError = AtomicReference<String?>(null)
@@ -140,7 +140,8 @@ internal class NativeHttpServer(
                     val request = parsed.request
                     val privateRoute = ProgressionHttpRoutes.matches(request.path)
                     val result = if (privateRoute) {
-                        progressionRoute?.invoke(request.method, request.path, request.progressionCode)
+                        if (!localProgressionRequest(socket, request.host)) ProgressionHttpRoutes.forbidden()
+                        else progressionRoute?.invoke(request.method, request.path)
                             ?: ProgressionHttpRoutes.unavailable()
                     } else BridgeHttpRouter.handle(
                         method = request.method,
@@ -166,7 +167,7 @@ internal class NativeHttpServer(
     }
 
     private data class ParsedRequest(val method: String, val path: String, val body: String, val token: String?,
-        val progressionCode: String?)
+        val host: String?)
 
     private sealed class ReadOutcome {
         data class Ok(val request: ParsedRequest) : ReadOutcome()
@@ -196,8 +197,8 @@ internal class NativeHttpServer(
         val path = parts[1]
         var contentLength = 0
         var token: String? = null
-        var progressionCode: String? = null
-        var progressionCodeSeen = false
+        var host: String? = null
+        var hostSeen = false
         val tokenPrefix = BridgeHttpRouter.PAIRING_HEADER.lowercase() + ":"
         for (line in lines) {
             val lowered = line.lowercase()
@@ -205,9 +206,9 @@ internal class NativeHttpServer(
                 contentLength = line.substringAfter(':').trim().toIntOrNull() ?: -1
             } else if (lowered.startsWith(tokenPrefix)) {
                 token = line.substringAfter(':').trim()
-            } else if (lowered.startsWith("x-fitbaus-progression-code:")) {
-                progressionCode = if (progressionCodeSeen) "" else line.substringAfter(':').trim()
-                progressionCodeSeen = true
+            } else if (lowered.startsWith("host:")) {
+                host = if (hostSeen) "" else line.substringAfter(':').trim()
+                hostSeen = true
             }
         }
         if (contentLength < 0) {
@@ -230,7 +231,18 @@ internal class NativeHttpServer(
         } else {
             ""
         }
-        return ReadOutcome.Ok(ParsedRequest(method, path, body, token, progressionCode))
+        return ReadOutcome.Ok(ParsedRequest(method, path, body, token, host))
+    }
+
+    private fun localProgressionRequest(socket: Socket, host: String?): Boolean {
+        val remote = socket.inetAddress
+        if (!remote.isSiteLocalAddress && !remote.isLoopbackAddress && !remote.isLinkLocalAddress) return false
+        val local = socket.localAddress.hostAddress ?: return false
+        val authority = host?.lowercase() ?: return false
+        return authority == "$local:${socket.localPort}" ||
+            (socket.localAddress.isLoopbackAddress && authority == "localhost:${socket.localPort}") ||
+            (socket.localPort == 80 && (authority == local ||
+                (socket.localAddress.isLoopbackAddress && authority == "localhost")))
     }
 
     private fun writeHttp(out: OutputStream, result: BridgeHttpResult, allowCors: Boolean = true) {

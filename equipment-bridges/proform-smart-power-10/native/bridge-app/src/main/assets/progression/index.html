@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FitBaus Progression</title>
+<link rel="stylesheet" href="/progression/dashboard.css">
+<script src="/progression/dashboard.js" defer></script>
+</head>
+<body>
+<header class="top"><div><p class="eyebrow">FITBAUS / ATHLETE</p><h1>Training progression</h1><p id="athlete" class="muted">Current console athlete</p></div><div class="actions"><button id="refresh">Refresh</button></div></header>
+<main>
+<p id="status" role="status" aria-live="polite">Reading training history…</p>
+<div id="dashboard" hidden>
+<section id="learning" class="panel"></section>
+<section id="summary" class="summary"></section>
+<div id="primary" class="grid"></div>
+<details id="diagnostics" class="panel"><summary>Diagnostics &amp; controlled comparisons</summary><div id="diagnostic-content" class="grid"></div></details>
+</div>
+</main>
+<footer>Read-only · Current console athlete · Trusted home network only · HTTP is unencrypted</footer>
+</body>
+</html>
