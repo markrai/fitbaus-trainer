@@ -138,6 +138,25 @@ class AdaptiveResponseTest {
     }
 
     @Test
+    fun briefPausesAndClockRoundingAreAcceptedButLongPausesAndGapsAreNot() {
+        val start = 100000L
+        val active = 600000L
+        fun reason(paused: Long = 0, error: Long = 0, gap: Boolean = false, completed: Long = 300,
+            activeMs: Long = active) = AdaptiveResponsePolicy.timingRejection(start,
+                start + activeMs + paused + error, activeMs, paused, gap, completed)
+        assertNull(reason())
+        assertNull(reason(paused = 1000))
+        assertNull(reason(paused = 5000))
+        assertNull(reason(error = -1))
+        assertNull(reason(paused = 5000, error = 5000))
+        assertTrue(requireNotNull(reason(paused = 5001)).contains("pauses"))
+        assertTrue(requireNotNull(reason(error = 5001)).contains("timing"))
+        assertTrue(requireNotNull(reason(gap = true)).contains("gap"))
+        assertTrue(requireNotNull(reason(completed = 92)).contains("Less than 3 min"))
+        assertTrue(requireNotNull(reason(completed = 100, activeMs = 100000)).contains("Less than 3 min"))
+    }
+
+    @Test
     fun adaptiveAnalysisAndAcceptanceRemainScopedAndDoNotBlockRecordingThread() {
         val host = File("src/main/kotlin/com/fitbaus/bikebridge/host")
         val reader = host.resolve("AdaptiveResponseReader.kt").readText()

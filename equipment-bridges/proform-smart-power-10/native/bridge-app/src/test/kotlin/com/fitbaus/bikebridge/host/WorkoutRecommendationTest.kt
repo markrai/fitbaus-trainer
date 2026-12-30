@@ -17,7 +17,10 @@ class WorkoutRecommendationTest {
 
     private fun ride(daysAgo: Long, minutes: Int, intent: String?, reported: Boolean = false): RecommendationRide {
         val end = now - daysAgo * day - 60_000L
-        return RecommendationRide(end - minutes * 60_000L, end, minutes.toDouble(), intent, reported)
+        val hard = if (!reported && intent in setOf("threshold", "vo2_primer", "vo2_priority", "vo2_estimation"))
+            (minutes - 10).coerceAtLeast(0).toDouble() else 0.0
+        return RecommendationRide(end - minutes * 60_000L, end, minutes.toDouble(), intent, reported,
+            demandingMinutes = hard)
     }
 
     private fun recommend(vararg rides: RecommendationRide): WorkoutRecommendation =
@@ -93,14 +96,39 @@ class WorkoutRecommendationTest {
     }
 
     @Test
-    fun recommendationReaderUsesOnlyAssignedMetadataAndNoSampleScan() {
+    fun earlyCooldownAndEllipticalTrainingChangeRecommendationWithoutBikeSpecificPromotion() {
+        val earlyThreshold = ride(0, 16, "threshold").copy(demandingMinutes = 92.0 / 60)
+        val elliptical = ride(14, 54, "aerobic_base").copy(activity = "elliptical")
+        val result = recommend(earlyThreshold, elliptical)
+        assertEquals("aerobic_base", intent(result))
+        assertEquals(1, result.recentRides)
+        assertEquals(16, result.recentMinutes)
+        assertEquals("recovery", intent(recommend(earlyThreshold.copy(demandingMinutes = 5.0), elliptical)))
+        val aerobic = listOf(ride(1, 45, "aerobic_base"), ride(3, 50, "aerobic_base"), ride(5, 40, "aerobic_base"))
+            .map { it.copy(activity = "elliptical") }
+        assertEquals("aerobic_base", intent(recommend(*(aerobic + ride(10, 30, "threshold")).toTypedArray())))
+        assertEquals("recovery", intent(recommend(earlyThreshold, elliptical.copy(activity = "strength"))))
+        val plan = NativeWorkoutCatalog.loadBundled().plans.first { it.intent == "threshold" }
+        val frozen = NativeWorkoutCatalog.loadBundled().freeze(plan.id)
+        val workStart = plan.warmSec * 1000L
+        assertEquals(0.0, WorkoutRecommendationPolicy.completedDemandingMinutes(frozen, workStart, null))
+        assertEquals(92.0 / 60, WorkoutRecommendationPolicy.completedDemandingMinutes(frozen,
+            workStart + 392000, workStart + 92000), 0.000001)
+        assertEquals(0.0, WorkoutRecommendationPolicy.importedDemandingMinutes(emptyMap<String, Any>(), "ride", "owner", 600000))
+    }
+
+    @Test
+    fun recommendationReaderUsesAssignedHistoryAndNoSampleScan() {
         val host = File("src/main/kotlin/com/fitbaus/bikebridge/host")
         val reader = host.resolve("RecommendationHistoryReader.kt").readText()
         assertTrue(reader.contains("s.athlete_id=?"))
         assertTrue(reader.contains("o.native_athlete_id=?"))
-        assertTrue(reader.contains("w.activity='bike'"))
+        assertTrue(reader.contains("w.activity IN ('bike','elliptical')"))
+        assertTrue(reader.contains("HistoricalProgressionPolicy.nativeTraining"))
+        assertTrue(reader.contains("completedDemandingMinutes"))
+        assertTrue(reader.contains("importedDemandingMinutes"))
         assertTrue(reader.contains("LIMIT 1001"))
-        assertFalse(reader.contains("original_row_json"))
+        assertTrue(reader.contains("THEN w.original_row_json ELSE NULL END"))
         assertFalse(reader.contains("workout_sample"))
         val loader = host.resolve("WorkoutRecommendationLoader.kt").readText()
         assertTrue(loader.contains("Executors.newSingleThreadExecutor()"))
