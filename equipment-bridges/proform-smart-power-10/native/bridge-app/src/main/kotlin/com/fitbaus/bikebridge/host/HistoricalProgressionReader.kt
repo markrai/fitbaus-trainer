@@ -125,6 +125,7 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
         val rejected = sortedMapOf<String, Int>()
         fun reject(reason: String) { rejected[reason] = (rejected[reason] ?: 0) + 1 }
         val repository = UnifiedHistoryRepository(db)
+        val idleReader = ImportedIdleReader(db)
         for (ride in snapshot) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val record = repository.importedWorkout(HistoryKey(HistoryOrigin.IMPORTED, ride.id)) ?: continue
@@ -139,6 +140,11 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                     ride.reported, ride.flags, summary)
                 if (volume == null) {
                     reject("Training time unavailable or inconsistent")
+                    continue
+                }
+                if (idleReader.confirmed(ride.id, ride.owner, ride.archive, ride.activity,
+                        ride.start, ride.end, ride.active, ride.flags)) {
+                    reject("Confirmed stationary imported bike session")
                     continue
                 }
                 training.add(volume)
