@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FitBaus Progression</title>
+<title>My Fitness · FitBaus</title>
 <link rel="stylesheet" href="/progression/dashboard.css">
 <script src="/progression/dashboard.js" defer></script>
 </head>
 <body>
-<header class="top"><div><p class="eyebrow">FITBAUS / ATHLETE</p><h1>Training progression</h1><p id="athlete" class="muted">Current console athlete</p></div><div class="actions"><button id="refresh">Refresh</button><button id="export-csv" disabled>Export CSV</button><button id="export-json" disabled>Export JSON</button></div></header>
+<header class="top"><div><p class="eyebrow">FITBAUS / ATHLETE</p><h1>My Fitness</h1><p id="athlete" class="muted">Current console athlete</p></div><div class="actions"><button id="refresh">Refresh</button><button id="export-csv" disabled>Export CSV</button><button id="export-json" disabled>Export JSON</button></div></header>
 <main>
 <div class="status-row" role="status" aria-live="polite"><span id="loading-spinner" class="loading-spinner" aria-hidden="true"></span><span id="status">Reading training history…</span></div>
 <p id="export-status" role="status" aria-live="polite" hidden></p>
 <div id="dashboard" hidden>
-<section id="learning" class="panel"></section>
-<section id="summary" class="summary"></section>
+<section id="summary" class="summary" aria-label="Latest recorded week"></section>
 <div id="primary" class="grid"></div>
-<details id="diagnostics" class="panel"><summary>Diagnostics &amp; controlled comparisons</summary><div id="diagnostic-content" class="grid"></div></details>
+<section id="learning" class="panel next-workout"></section>
+<details id="diagnostics" class="panel"><summary>Detailed statistics &amp; diagnostics</summary><div id="diagnostic-content" class="grid"></div></details>
 </div>
 </main>
 <footer>Read-only · Current console athlete · Trusted home network only · HTTP is unencrypted</footer>

@@ -87,6 +87,27 @@ class ProgressionHttpTest {
     }
 
     @Test
+    fun dashboardGroupsUserQuestionsAndKeepsRecoveryProvenance() {
+        val folder = java.io.File("src/main/assets/progression")
+        val html = folder.resolve("index.html").readText()
+        val js = folder.resolve("dashboard.js").readText()
+        assertTrue(html.contains("<h1>My Fitness</h1>"))
+        assertTrue(html.indexOf("id=\"summary\"") < html.indexOf("id=\"primary\""))
+        assertTrue(html.indexOf("id=\"primary\"") < html.indexOf("id=\"learning\""))
+        assertTrue(html.indexOf("id=\"learning\"") < html.indexOf("id=\"diagnostics\""))
+        assertTrue(js.contains("aerobicPanel(primary,value.aerobicPerformance)"))
+        assertTrue(js.contains("endurancePanel(primary,weeks)"))
+        assertTrue(js.contains("consistencyPanel(primary,weeks)"))
+        assertTrue(js.contains("recoveryPanel(primary,value.recovery)"))
+        assertTrue(js.contains("recoveryDiagnostics(diag,value.recovery)"))
+        assertTrue(js.contains("observed(diag,'Observed HR at reported power'"))
+        assertTrue(js.contains("observed(diag,'Observed power at heart rate'"))
+        assertTrue(js.contains("a.planId===rec.planId"))
+        assertTrue(js.contains("Daily medians, not necessarily from one ride"))
+        assertTrue(js.contains("No fitness trend or percentage change is established"))
+    }
+
+    @Test
     fun snapshotSerializesExistingMetricsWithoutInternalIdentityOrCredentials() {
         val snapshot = AthleteProgressionSnapshot(a, 7, 123L, data())
         val text = ProgressionHttpJson.snapshot(snapshot, "Athlete <name>", JSONObject().put("adaptiveEnabled", false))

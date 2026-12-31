@@ -7,3 +7,6 @@ h1{font-size:clamp(1.7rem,3vw,2.5rem);margin:0;line-height:1.15}h2{font-size:1.0
 
 .actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}button:disabled{opacity:.45;cursor:default}#export-status{color:var(--muted);font-size:.9rem}
 @media(max-width:720px){.top{flex-direction:column;align-items:stretch}.actions{justify-content:flex-start}}
+
+.next-workout{margin-top:12px}.next-title{font-size:1.45rem;margin-top:0}.pilot-value{display:block;font-size:2.5rem;font-variant-numeric:tabular-nums;line-height:1.2}.panel progress{width:100%;height:10px;accent-color:var(--blue)}.recovery-metrics,.prescription-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:10px 0}.prescription-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.recovery-value,.prescription-value{border:1px solid var(--line);border-radius:8px;padding:12px}.recovery-value strong,.prescription-value strong{display:block;font-size:1.55rem;font-variant-numeric:tabular-nums;line-height:1.3}.recovery-value p,.prescription-value p{margin:4px 0 0}.recovery-group+.recovery-group{border-top:1px solid var(--line);margin-top:14px;padding-top:8px}.next-workout .adjustments{margin-top:12px}
+@media(max-width:480px){.prescription-metrics{grid-template-columns:1fr}.recovery-value strong{font-size:1.3rem}}

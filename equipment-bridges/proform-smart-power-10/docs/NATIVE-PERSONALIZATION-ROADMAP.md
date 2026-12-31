@@ -1249,3 +1249,21 @@ observed-band panels into browser diagnostics. AP.2 dashboard
 consolidation remains separate. AP.3/AP.4 require more ordinary rides,
 Freestyle evidence and retained-data verification. Analytics and
 prescription logic unchanged.
+
+## AP.2 - My Fitness web dashboard
+
+Organize the browser around aerobic performance, endurance, consistency,
+recovery and the next workout. Keep the experimental AP.1 algorithm
+unchanged. The latest recorded week is dated explicitly; legacy minutes
+remain distinct from recorded time. Combine volume and training days in
+one consistency panel, and label longest recorded session as a duration
+observation, not a fitness test. Show the latest native recovery date
+(prefer native evidence, otherwise imported), with separate source and
+cooldown contexts and missing one/two-minute values left missing.
+Daily medians need not originate from a single ride. Preserve all
+recovery series and the two workload-band selectors in diagnostics.
+Summarize the suggested workout using only a matching plan's existing
+personalized settings; retain all adjustments and explanations in
+collapsed details. No new physiological calculation, API shape,
+database scan, native UI, prescription, Analytics or schema change.
+AP.3 remains an ordinary-ride evidence collection checkpoint.

@@ -52,13 +52,65 @@ function chart(parent,points,unit,bars=false,dotsOnly=false){
   }
   parent.append(root);
 }
-function weekPanel(parent,title,weeks,key,unit,extra){
-  const p=panel(parent,title,key==='activeMinutes');
-  const points=weeks.filter(w=>Number.isFinite(w[key])).map(w=>({date:w.date,value:w[key],extra:extra?w.reportedMinutes:undefined}));
-  chart(p,points,unit,true);
-  if(extra){const legend=add(p,'div',null,'legend');add(legend,'span','Recorded');add(legend,'span','Legacy reported','reported');}
-  else message(p,key==='trainingDays'?'Training days per observed UTC week.':'Recorded active duration only; not a fitness test.');
-  detailTable(p,key,extra?['Week (UTC)','Recorded min','Reported min']:['Week (UTC)',unit],points.map(x=>extra?[x.date,num(x.value),num(x.extra)]:[x.date,num(x.value)]));
+function weeklyPoints(weeks,key,extra=false){
+  return weeks.filter(w=>Number.isFinite(w[key])).map(w=>({date:w.date,value:w[key],extra:extra?w.reportedMinutes:undefined}));
+}
+function consistencyPanel(parent,weeks){
+  const p=panel(parent,'Consistency');
+  message(p,'How regularly are you exercising?');
+  add(p,'h3','Training time each week');
+  chart(p,weeklyPoints(weeks,'activeMinutes',true),'min',true);
+  const legend=add(p,'div',null,'legend');add(legend,'span','Recorded');add(legend,'span','Legacy reported','reported');
+  add(p,'h3','Training days each week');
+  chart(p,weeklyPoints(weeks,'trainingDays'),'days',true);
+  message(p,'Only weeks with usable training records are shown.');
+  detailTable(p,'consistency',['Week (UTC)','Recorded min','Legacy reported min','Training days','Workouts'],
+    weeks.map(w=>[w.date,num(w.activeMinutes),num(w.reportedMinutes),num(w.trainingDays),num(w.rides)]),'Show weekly values');
+}
+function endurancePanel(parent,weeks){
+  const p=panel(parent,'Endurance');
+  message(p,'How long are your exercise sessions lasting?');
+  add(p,'h3','Longest recorded session each week');
+  const points=weeklyPoints(weeks,'longestActiveMinutes');
+  chart(p,points,'min',true);
+  message(p,'Recorded active duration, not a measure of continuous aerobic capacity.');
+  detailTable(p,'endurance',['Week (UTC)','Minutes'],points.map(x=>[x.date,num(x.value)]));
+}
+function recoveryPanel(parent,recovery){
+  const p=panel(parent,'Heart rate recovery',true);
+  message(p,'How much did your heart rate fall during cooldown?');
+  const entries=Object.entries(recovery||{}).flatMap(([context,points])=>{
+    const match=context.match(/^([12]) min · (.+)$/);
+    if(!match)return [];
+    return list(points).filter(x=>Number.isFinite(x.value)).map(x=>({date:x.date,value:x.value,
+      minute:Number(match[1]),context:match[2],native:match[2].startsWith('native raw HR · ')}));
+  });
+  const native=entries.filter(x=>x.native),source=native.length?native:entries;
+  if(!source.length){message(p,'No supported cooldown readings yet.');return;}
+  const date=source.map(x=>x.date).sort().pop(),groups=new Map();
+  source.filter(x=>x.date===date).forEach(x=>{
+    if(!groups.has(x.context))groups.set(x.context,new Map());
+    groups.get(x.context).set(x.minute,x.value);
+  });
+  message(p,'Latest '+(native.length?'native':'imported')+' recovery date · '+date+' (UTC)');
+  for(const [context,values] of groups){
+    const block=add(p,'div',null,'recovery-group');
+    const label=context.split(' · ').slice(0,2).join(' · ');
+    add(block,'h3',label);
+    const metrics=add(block,'div',null,'recovery-metrics');
+    [1,2].forEach(minute=>{
+      const metric=add(metrics,'div',null,'recovery-value'),v=values.get(minute);
+      add(metric,'strong',Number.isFinite(v)?num(v)+' BPM':'—');
+      message(metric,'Drop after '+minute+' min');
+    });
+  }
+  message(p,'Daily medians, not necessarily from one ride. Recorded and inferred cooldowns are shown separately. Full recovery history is in diagnostics.');
+}
+function recoveryDiagnostics(parent,recovery){
+  const p=panel(parent,'Full cooldown HR recovery history',true),contexts=Object.entries(recovery||{});
+  if(!contexts.length)message(p,'No supported cooldown readings.');
+  contexts.forEach(([context,points])=>{add(p,'h3',context);chart(p,points,'BPM');detailTable(p,'recovery'+context,['Date','BPM drop'],points.map(x=>[x.date,num(x.value)]));});
+  message(p,'Active-clock drops, not a clinical recovery test. Raw, trace, recorded and inferred cooldowns remain separate.');
 }
 function observed(parent,title,series,bandUnit,unit,key){
   const p=panel(parent,title);
@@ -87,22 +139,38 @@ function controlled(parent,title,series,unit,empty,key){
   detailTable(p,key,['Date',unit],series.points.map(x=>[x.date,num(x.value)]));
 }
 function learning(value){
-  const parent=byId('learning');parent.replaceChildren();add(parent,'h2','What FitBaus has learned');
-  const l=value.learning||{},rec=l.recommendation;
-  if(l.recommendationStatus==='ready'&&rec){add(parent,'h3','Suggested next: '+(rec.name||rec.planId));add(parent,'p',rec.reason);}
+  const parent=byId('learning');parent.replaceChildren();add(parent,'h2','Your next workout');
+  const l=value.learning||{},rec=l.recommendation,ready=l.recommendationStatus==='ready'&&rec;
+  if(ready){add(parent,'h3',rec.name||rec.planId,'next-title');add(parent,'p',rec.reason);}
   else message(parent,l.recommendationStatus==='failed'?'Workout recommendation temporarily unavailable.':l.recommendationStatus==='empty'?'No workout recommendation available.':'Finding your next workout…');
   if(!l.adaptiveEnabled){message(parent,'Adaptive personalization is off.');return;}
   if(l.adaptiveStatus!=='ready'){message(parent,l.adaptiveStatus==='failed'?'Workout learning temporarily unavailable.':'Reviewing previous rides…');return;}
   const adjustments=list(l.adjustments);
   if(!adjustments.length){message(parent,'No supported workout adjustments yet. Keep riding to build your training history.');return;}
-  const group=add(parent,'div',null,'adjustments');
-  adjustments.forEach(a=>{const card=add(group,'article',null,'adjustment');add(card,'h3',a.name);add(card,'p','Duration: '+mins(a.catalogTotalSec)+' → '+mins(a.totalSec)+' min');add(card,'p','Starting resistance: R'+a.catalogInitialResistance+' → R'+a.initialResistance);add(card,'p','HR target: '+a.min+'–'+a.max+' BPM');message(card,a.explanation);});
+  const selected=ready?adjustments.find(a=>a.planId===rec.planId):null;
+  if(selected){
+    const metrics=add(parent,'div',null,'prescription-metrics');
+    [['Duration',mins(selected.totalSec)+' min'],['Starting resistance','R'+selected.initialResistance],
+      ['Target heart rate',selected.min+'–'+selected.max+' BPM']].forEach(([label,v])=>{
+      const metric=add(metrics,'div',null,'prescription-value');add(metric,'strong',v);message(metric,label);
+    });
+    message(parent,'Personalized workout settings');
+  }else if(ready)message(parent,'No personalized adjustments for this workout yet.');
+  const details=add(parent,'details');details.open=detailsState.get('learning-details')||false;
+  details.addEventListener('toggle',()=>detailsState.set('learning-details',details.open));
+  add(details,'summary','Personalization details');
+  const group=add(details,'div',null,'adjustments');
+  adjustments.forEach(a=>{const card=add(group,'article',null,'adjustment');add(card,'h3',a.name);
+    add(card,'p','Duration: '+mins(a.catalogTotalSec)+' → '+mins(a.totalSec)+' min');
+    add(card,'p','Starting resistance: R'+a.catalogInitialResistance+' → R'+a.initialResistance);
+    add(card,'p','HR target: '+a.min+'–'+a.max+' BPM');message(card,a.explanation);});
 }
 function aerobicPanel(parent,pilot){
   const p=panel(parent,'Aerobic performance · experimental',true);
   if(!pilot){message(p,'Pilot data unavailable.');return;}
   const rides=list(pilot.rides),goal=pilot.feasibilityRides,freestyle=rides.filter(r=>r.freestyle).length;
-  message(p,'Estimated reported cycling power at '+pilot.referenceHr+' BPM. Higher power at comparable effort may indicate improved aerobic performance.');
+  message(p,'How much power can you produce at a comparable heart rate?');
+  message(p,'Estimated reported cycling power at '+pilot.referenceHr+' BPM.');
   if(!pilot.equipmentConfirmed)message(p,'Confirm the current bike equipment period in Athlete Profile to begin collecting observations.');
   if(rides.length){
     const latest=rides[rides.length-1];
@@ -132,21 +200,19 @@ function renderCharts(value){
   const summary=byId('summary'),primary=byId('primary'),diag=byId('diagnostic-content');
   summary.replaceChildren();primary.replaceChildren();diag.replaceChildren();
   const weeks=list(value.weeks),latest=weeks[weeks.length-1];
-  [['Latest recorded week',latest?num(latest.activeMinutes)+' min':'—',latest?'Week of '+latest.date:'No recorded training'],
-   ['Training days',latest?num(latest.trainingDays):'—','Latest observed week'],
-   ['Longest recorded session',latest?num(latest.longestActiveMinutes)+(latest.longestActiveMinutes==null?'':' min'):'—','Latest observed week']].forEach(([name,v,caption])=>{
+  const weekLabel=latest?'Week of '+latest.date+' (UTC)':'No recorded training';
+  [['Training time',latest?num(latest.activeMinutes)+' min':'—',weekLabel+(latest&&latest.reportedMinutes>0?' · +'+num(latest.reportedMinutes)+' legacy min':'')],
+   ['Training days',latest?num(latest.trainingDays):'—',weekLabel],
+   ['Longest session',latest&&Number.isFinite(latest.longestActiveMinutes)?num(latest.longestActiveMinutes)+' min':'—',weekLabel]].forEach(([name,v,caption])=>{
     const p=add(summary,'div',null,'metric');message(p,name);add(p,'strong',v);add(p,'small',caption);
   });
   aerobicPanel(primary,value.aerobicPerformance);
-  weekPanel(primary,'Weekly training time',weeks,'activeMinutes','min',true);
-  weekPanel(primary,'Training consistency',weeks,'trainingDays','days',false);
-  weekPanel(primary,'Longest recorded session per week',weeks,'longestActiveMinutes','min',false);
+  endurancePanel(primary,weeks);
+  consistencyPanel(primary,weeks);
+  recoveryPanel(primary,value.recovery);
   observed(diag,'Observed HR at reported power',list(value.observed?.heartRate),'W','BPM','hr-band');
   observed(diag,'Observed power at heart rate',list(value.observed?.power),'BPM','W','power-band');
-  const recovery=panel(primary,'Cooldown HR recovery',true),contexts=Object.entries(value.recovery||{});
-  if(!contexts.length)message(recovery,'No supported cooldown readings.');
-  contexts.forEach(([context,points])=>{add(recovery,'h3',context);chart(recovery,points,'BPM');detailTable(recovery,'recovery'+context,['Date','BPM drop'],points.map(p=>[p.date,num(p.value)]));});
-  message(recovery,'Active-clock drops, not a clinical recovery test. Raw, trace, recorded and inferred cooldowns remain separate.');
+  recoveryDiagnostics(diag,value.recovery);
   controlled(diag,'HR at matched reported workload',value.hrAtLoad,'BPM','Not enough comparable settled observations.','controlled-hr');
   controlled(diag,'Reported workload at matched HR',value.loadAtHr,'W','Not enough comparable settled observations.','controlled-power');
   controlled(diag,'HR drift at steady reported workload',value.drift,'BPM','No comparable imported ten-minute holds. Native drift is not yet calculated.','drift');
@@ -204,12 +270,12 @@ function clear(){
   lastSnapshot=null;lastChartKey='';lastLearningKey='';selectedBands.clear();detailsState.clear();
   byId('athlete').textContent='Current console athlete';
   ['learning','summary','primary','diagnostic-content'].forEach(id=>byId(id).replaceChildren());
-  byId('dashboard').hidden=true;
+  byId('dashboard').hidden=true;byId('diagnostics').open=false;
   exportControls();
 }
 function render(value){
   const chartKey=JSON.stringify([value.athleteName,value.revision,value.generatedWallMs,value.algorithm,value.weeks,value.observed,value.aerobicPerformance,value.recovery,value.zoneMinutes,value.zoneRides,value.hrAtLoad,value.loadAtHr,value.drift,value.reasons,value.rides,value.nativeRides,value.importedRides,value.matchedWindows]);
-  if(lastSnapshot&&lastSnapshot.athleteName!==value.athleteName){selectedBands.clear();detailsState.clear();}
+  if(lastSnapshot&&lastSnapshot.athleteName!==value.athleteName){selectedBands.clear();detailsState.clear();byId('diagnostics').open=false;}
   if(chartKey!==lastChartKey){renderCharts(value);lastChartKey=chartKey;}
   const learningKey=JSON.stringify([value.athleteName,value.learning]);
   if(learningKey!==lastLearningKey){learning(value);lastLearningKey=learningKey;}
