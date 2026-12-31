@@ -150,6 +150,20 @@ class HistoricalProgressionTest {
     }
 
     @Test
+    fun sparseWindowEarlyExitPreservesMinimumAdmissibleEvidence() {
+        val removed = setOf(2L, 6L, 10L, 14L, 18L, 22L, 26L)
+        val paired = (310L until 370L).filter { (it - 310) % 30 !in removed }
+        val hr = paired.associateWith { 135.0 }
+        val load = (paired + listOf(300L, 301L, 303L, 304L, 306L, 308L, 309L))
+            .associateWith { HistoricalLoad(it, 70.0, 6, 87.0) }
+        assertEquals(46, hr.size)
+        assertEquals(53, load.size)
+        assertEquals(1, HistoricalProgressionPolicy.windows(day, "profile", 370, hr, load).size)
+        assertTrue(HistoricalProgressionPolicy.windows(day, "profile", 370, hr - paired.first(), load).isEmpty())
+        assertTrue(HistoricalProgressionPolicy.windows(day, "profile", 370, hr, load - 301L).isEmpty())
+    }
+
+    @Test
     fun comparesOnlyIndependentDatesAndMatchingMachineAndWorkloadCohorts() {
         val first = HistoricalWindow(day, "profile-1", 6, 87.0, 135.0)
         val later = first.copy(date = day.plusDays(7), hr = 129.0)
