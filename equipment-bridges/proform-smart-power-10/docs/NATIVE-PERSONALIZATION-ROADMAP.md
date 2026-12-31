@@ -1216,3 +1216,36 @@ retain their existing admission paths. No deletion or mutation of
 imported history, adaptive prescription algorithm, Analytics or
 schema change. Retained-data replay must verify the actual fifteen
 sessions and report any additional excluded sessions.
+
+## AP.1 - Experimental web aerobic performance
+
+AP.0 reported AP0_MORE_DATA_NEEDED, with candidate B preferred over
+power/HR ratio and exponentially weighted regression. The pilot is
+descriptive only, not a fitness score, clinical measurement or adaptive
+input. Only current-equipment completed native rides are displayed;
+phone/imported cohorts remain separate in existing diagnostics.
+
+Reference HR 130 BPM, lag 45 s, HR observations in active seconds
+300 through 899; power and cadence 45 s earlier. Both observations must
+belong to the same admitted work segment. Use fresh direct HR and
+same-poll cadence/reported watts, unique source IDs, consistent
+continuity generations and receipt-time alignment. Reject pauses,
+gaps, overlaps and equipment mismatch. Use nonoverlapping minute bins
+with at least 45 paired seconds, at least five usable minutes, HR
+span at least 8 BPM, interpolation only, positive ordinary least
+squares slope (watts on HR), and report fit R-squared and residual
+RMSE. Flag abrupt HR jumps by rejecting the affected minute. These
+implementation gates are pilot choices and require replay against
+AP.0; the private research scripts are not in the repository.
+
+Reuse existing native progression cursor; collect only the bounded
+pilot interval. No additional database scan, schema or native UI
+change. Export all observations and rejection counts with algorithm
+identity. Show latest ride and daily median dots without trend arrows,
+percent gains or a fitness claim. Eight qualifying rides is a
+feasibility checkpoint, not a validated baseline or proof of
+improvement. Cadence is recorded, not corrected. Move the two
+observed-band panels into browser diagnostics. AP.2 dashboard
+consolidation remains separate. AP.3/AP.4 require more ordinary rides,
+Freestyle evidence and retained-data verification. Analytics and
+prescription logic unchanged.

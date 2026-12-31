@@ -21,6 +21,23 @@ internal object ProgressionHttpJson {
             }))
     })
 
+    private fun aerobic(pilot: AerobicPilot) = JSONObject()
+        .put("algorithm", AerobicPerformance.algorithm)
+        .put("referenceHr", AerobicPerformance.referenceHr)
+        .put("lagSeconds", AerobicPerformance.lagSeconds)
+        .put("startSecond", AerobicPerformance.startSecond)
+        .put("endSecond", AerobicPerformance.endSecond)
+        .put("feasibilityRides", AerobicPerformance.feasibilityRides)
+        .put("equipmentConfirmed", pilot.equipmentConfirmed)
+        .put("status", "experimental")
+        .put("rides", JSONArray(pilot.rides.map {
+            JSONObject().put("date", it.date.toString()).put("freestyle", it.freestyle)
+                .put("watts", it.watts).put("meanCadence", it.meanCadence).put("minutes", it.minutes)
+                .put("pairedSeconds", it.pairedSeconds).put("hrMin", it.hrMin).put("hrMax", it.hrMax)
+                .put("fitR2", it.fitR2).put("rmseWatts", it.rmseWatts)
+        }))
+        .put("reasons", JSONObject(pilot.rejected))
+
     fun snapshot(snapshot: AthleteProgressionSnapshot, athleteName: String, learning: JSONObject): String {
         val p = snapshot.progression
         return JSONObject().put("schemaVersion", snapshot.schemaVersion).put("algorithm", snapshot.algorithm)
@@ -39,6 +56,7 @@ internal object ProgressionHttpJson {
             .put("detailed", p.detailed)
             .put("observed", JSONObject().put("heartRate", observed(p.observed.heartRate))
                 .put("power", observed(p.observed.power)))
+            .put("aerobicPerformance", aerobic(p.aerobic))
             .put("learning", learning).toString()
     }
 
