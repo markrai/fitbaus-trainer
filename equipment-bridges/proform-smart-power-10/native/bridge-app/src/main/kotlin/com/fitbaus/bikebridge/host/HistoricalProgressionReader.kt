@@ -54,7 +54,9 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
     }
 
     private data class NativeObservedSample(val value: Double, val source: String?, val received: Long)
-    private data class NativeObservations(val recovery: HistoryRecovery, val pairs: List<ObservedPair>)
+    private data class NativeObservations(val recovery: HistoryRecovery, val pairs: List<ObservedPair>,
+        val aerobicHr: Map<Long, AerobicReading>, val aerobicWatts: Map<Long, AerobicReading>,
+        val aerobicCadence: Map<Long, AerobicReading>)
 
     private fun nativeObservations(summary: WorkoutSummary, collectPairs: Boolean): NativeObservations {
         val duration = summary.activeMs / 1000
@@ -64,7 +66,10 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                 abs(summary.endedWallMs - summary.startedWallMs - summary.activeMs - summary.pausedMs) > 5000)
         val hr = hashMapOf<Long, NativeObservedSample>()
         val watts = hashMapOf<Long, NativeObservedSample>()
-        db.rawQuery("SELECT active_sec,metric,value,evidence_source,received_elapsed_ms FROM workout_sample WHERE session_id=? AND active_sec<? " +
+        val aerobicHr = hashMapOf<Long, AerobicReading>()
+        val aerobicWatts = hashMapOf<Long, AerobicReading>()
+        val aerobicCadence = hashMapOf<Long, AerobicReading>()
+        db.rawQuery("SELECT active_sec,metric,value,evidence_source,received_elapsed_ms,source_id FROM workout_sample WHERE session_id=? AND active_sec<? " +
             "AND EXISTS(SELECT 1 FROM workout_summary s JOIN athlete_identity a ON a.slot=1 AND a.athlete_id=s.athlete_id " +
             "WHERE s.session_id=workout_sample.session_id) ORDER BY active_sec,metric",
             arrayOf(summary.sessionId, duration.toString())).use { cursor ->
@@ -74,6 +79,17 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                 val second = cursor.getLong(0)
                 val value = cursor.getDouble(2)
                 collector.observe(metric, second, value)
+                if (collectPairs && second in (AerobicPerformance.startSecond - AerobicPerformance.lagSeconds).toLong()
+                        until AerobicPerformance.endSecond.toLong() && !cursor.isNull(3) &&
+                    !cursor.isNull(4) && !cursor.isNull(5)) {
+                    val target = when {
+                        metric == WorkoutMetric.HR && cursor.getString(3) == WorkoutEvidenceSource.DIRECT_HR.name -> aerobicHr
+                        metric == WorkoutMetric.WATTS && cursor.getString(3) == WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS.name -> aerobicWatts
+                        metric == WorkoutMetric.RPM && cursor.getString(3) == WorkoutEvidenceSource.CONTROLLER_CADENCE.name -> aerobicCadence
+                        else -> null
+                    }
+                    target?.put(second, AerobicReading(value, cursor.getLong(4), cursor.getString(5)))
+                }
                 if (collectPairs && metric in setOf(WorkoutMetric.HR, WorkoutMetric.WATTS)) {
                     val source = if (cursor.isNull(3)) null else cursor.getString(3)
                     val expected = if (metric == WorkoutMetric.HR) WorkoutEvidenceSource.DIRECT_HR
@@ -89,7 +105,7 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
             val power = watts[second] ?: return@mapNotNull null
             if (abs(heart.received - power.received) > 1000) null else ObservedPair(second, heart.value, power.value)
         }
-        return NativeObservations(collector.result(), pairs)
+        return NativeObservations(collector.result(), pairs, aerobicHr, aerobicWatts, aerobicCadence)
     }
 
     private fun samples(ride: Ride, store: HistoryStore, duration: Long,
@@ -116,6 +132,11 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
         val windows = mutableListOf<HistoricalWindow>()
         val observedHr = mutableListOf<ObservedBandPoint>()
         val observedPower = mutableListOf<ObservedBandPoint>()
+        val aerobicRides = mutableListOf<AerobicRide>()
+        val aerobicRejected = sortedMapOf<String, Int>()
+        fun rejectAerobic(reason: String) {
+            aerobicRejected[reason] = (aerobicRejected[reason] ?: 0) + 1
+        }
         fun addObserved(date: java.time.LocalDate, context: String, ranges: List<LongRange>, pairs: Sequence<ObservedPair>) {
             val (hr, power) = ObservedProgression.points(date, context, ranges, pairs)
             observedHr.addAll(hr)
@@ -256,7 +277,12 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                     if (end > it.first) it.first until end else null
                 }
                 addObserved(volume.date, "Native bike · current equipment period", work, native.pairs.asSequence())
-            }
+                if (summary.pausedMs == 0L) {
+                    val fit = AerobicPerformance.estimate(volume.date, summary.frozenPlan == null, work,
+                        native.aerobicHr, native.aerobicWatts, native.aerobicCadence)
+                    fit.ride?.let { aerobicRides.add(it) } ?: rejectAerobic(requireNotNull(fit.reason))
+                } else rejectAerobic("Paused ride")
+            } else rejectAerobic("Outside current equipment period or inconsistent ride timing")
             if (result.readings.isEmpty()) reject("No supported native cooldown recovery readings")
             for (reading in result.readings) {
                 val kind = if (result.boundary?.estimated == true) "inferred cooldown" else "recorded cooldown"
@@ -287,6 +313,7 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
             training.count { it.zones != null }, comparisons.first, comparisons.second, comparisons.third,
             recovery.mapValues { HistoricalProgressionPolicy.daily(it.value) }, windows.count { it.drift == null },
             rejected, detailed, nativeRides = nativeSnapshot.size, importedRides = snapshot.size,
-            observed = ObservedBands(ObservedProgression.series(observedHr), ObservedProgression.series(observedPower)))
+            observed = ObservedBands(ObservedProgression.series(observedHr), ObservedProgression.series(observedPower)),
+            aerobic = AerobicPilot(aerobicRides, aerobicRejected, epoch != null))
     }
 }

@@ -24,7 +24,7 @@ function detailTable(parent,key,headers,rows,label='Show values'){
   const body=add(table,'tbody');
   rows.forEach(row=>{const r=add(body,'tr');row.forEach(v=>add(r,'td',v));});
 }
-function chart(parent,points,unit,bars=false){
+function chart(parent,points,unit,bars=false,dotsOnly=false){
   const data=points.filter(p=>Number.isFinite(p.value));
   if(!data.length){message(parent,'No supported observations yet.');return;}
   const w=640,h=220,l=54,r=14,t=16,b=44,iw=w-l-r,ih=h-t-b;
@@ -47,7 +47,7 @@ function chart(parent,points,unit,bars=false){
       if(Number.isFinite(p.extra)&&p.extra>0){const q=svg('rect',{x:cx-bw/2,y:y(p.value+p.extra),width:bw,height:y(p.value)-y(p.value+p.extra),class:'reported-bar'});q.append(svg('title',{},p.date+': '+num(p.extra)+' reported '+unit));root.append(q);}
     });
   }else{
-    if(data.length>1)root.append(svg('polyline',{points:data.map((p,i)=>x(p,i)+','+y(p.value)).join(' '),class:'observed-line'}));
+    if(data.length>1&&!dotsOnly)root.append(svg('polyline',{points:data.map((p,i)=>x(p,i)+','+y(p.value)).join(' '),class:'observed-line'}));
     data.forEach((p,i)=>{const c=svg('circle',{cx:x(p,i),cy:y(p.value),r:3.5,class:'observed-dot'});c.append(svg('title',{},p.date+': '+num(p.value)+' '+unit+(p.seconds==null?'':' · '+p.seconds+' paired sec')));root.append(c);});
   }
   parent.append(root);
@@ -98,6 +98,36 @@ function learning(value){
   const group=add(parent,'div',null,'adjustments');
   adjustments.forEach(a=>{const card=add(group,'article',null,'adjustment');add(card,'h3',a.name);add(card,'p','Duration: '+mins(a.catalogTotalSec)+' → '+mins(a.totalSec)+' min');add(card,'p','Starting resistance: R'+a.catalogInitialResistance+' → R'+a.initialResistance);add(card,'p','HR target: '+a.min+'–'+a.max+' BPM');message(card,a.explanation);});
 }
+function aerobicPanel(parent,pilot){
+  const p=panel(parent,'Aerobic performance · experimental',true);
+  if(!pilot){message(p,'Pilot data unavailable.');return;}
+  const rides=list(pilot.rides),goal=pilot.feasibilityRides,freestyle=rides.filter(r=>r.freestyle).length;
+  message(p,'Estimated reported cycling power at '+pilot.referenceHr+' BPM. Higher power at comparable effort may indicate improved aerobic performance.');
+  if(!pilot.equipmentConfirmed)message(p,'Confirm the current bike equipment period in Athlete Profile to begin collecting observations.');
+  if(rides.length){
+    const latest=rides[rides.length-1];
+    add(p,'strong',num(latest.watts)+' W','pilot-value');
+    message(p,'Latest qualifying ride · '+latest.date+' · '+(latest.freestyle?'Freestyle':'Structured'));
+    const daily=new Map();
+    rides.forEach(r=>{if(!daily.has(r.date))daily.set(r.date,[]);daily.get(r.date).push(r.watts);});
+    const points=[...daily].sort((a,b)=>a[0].localeCompare(b[0])).map(([date,values])=>{
+      const sorted=values.slice().sort((a,b)=>a-b),m=Math.floor(sorted.length/2);
+      return {date,value:sorted.length%2?sorted[m]:(sorted[m-1]+sorted[m])/2};
+    });
+    chart(p,points,'W',false,true);
+    detailTable(p,'aerobic-observations',['Date (UTC)','Ride','Estimated W','Cadence RPM','Minutes','Paired seconds','HR range','Fit R²','Fit error W'],
+      rides.map(r=>[r.date,r.freestyle?'Freestyle':'Structured',num(r.watts),num(r.meanCadence),r.minutes,r.pairedSeconds,
+        num(r.hrMin)+'–'+num(r.hrMax),num(r.fitR2),num(r.rmseWatts)]),'Show observation details');
+  }else message(p,'No qualifying rides yet. Ordinary rides with at least 15 minutes before cooldown can help build evidence.');
+  add(p,'p',rides.length+' qualifying rides · '+new Set(rides.map(r=>r.date)).size+' training dates · '+freestyle+' Freestyle');
+  if(rides.length<goal){
+    const progress=add(p,'progress');progress.max=goal;progress.value=rides.length;
+    progress.setAttribute('aria-label','Pilot feasibility checkpoint');
+    message(p,rides.length+' / '+goal+' rides toward the initial feasibility checkpoint.');
+  }else message(p,'Initial ride-count checkpoint reached. Reliability still needs review.');
+  message(p,'Early observations only. No fitness trend or percentage change is established. Cadence effects remain unresolved.');
+  detailTable(p,'aerobic-exclusions',['Reason','Rides'],Object.entries(pilot.reasons||{}),'Show pilot exclusions');
+}
 function renderCharts(value){
   const summary=byId('summary'),primary=byId('primary'),diag=byId('diagnostic-content');
   summary.replaceChildren();primary.replaceChildren();diag.replaceChildren();
@@ -107,11 +137,12 @@ function renderCharts(value){
    ['Longest recorded session',latest?num(latest.longestActiveMinutes)+(latest.longestActiveMinutes==null?'':' min'):'—','Latest observed week']].forEach(([name,v,caption])=>{
     const p=add(summary,'div',null,'metric');message(p,name);add(p,'strong',v);add(p,'small',caption);
   });
+  aerobicPanel(primary,value.aerobicPerformance);
   weekPanel(primary,'Weekly training time',weeks,'activeMinutes','min',true);
   weekPanel(primary,'Training consistency',weeks,'trainingDays','days',false);
   weekPanel(primary,'Longest recorded session per week',weeks,'longestActiveMinutes','min',false);
-  observed(primary,'Observed HR at reported power',list(value.observed?.heartRate),'W','BPM','hr-band');
-  observed(primary,'Observed power at heart rate',list(value.observed?.power),'BPM','W','power-band');
+  observed(diag,'Observed HR at reported power',list(value.observed?.heartRate),'W','BPM','hr-band');
+  observed(diag,'Observed power at heart rate',list(value.observed?.power),'BPM','W','power-band');
   const recovery=panel(primary,'Cooldown HR recovery',true),contexts=Object.entries(value.recovery||{});
   if(!contexts.length)message(recovery,'No supported cooldown readings.');
   contexts.forEach(([context,points])=>{add(recovery,'h3',context);chart(recovery,points,'BPM');detailTable(recovery,'recovery'+context,['Date','BPM drop'],points.map(p=>[p.date,num(p.value)]));});
@@ -177,7 +208,7 @@ function clear(){
   exportControls();
 }
 function render(value){
-  const chartKey=JSON.stringify([value.athleteName,value.revision,value.generatedWallMs,value.algorithm,value.weeks,value.observed,value.recovery,value.zoneMinutes,value.zoneRides,value.hrAtLoad,value.loadAtHr,value.drift,value.reasons,value.rides,value.nativeRides,value.importedRides,value.matchedWindows]);
+  const chartKey=JSON.stringify([value.athleteName,value.revision,value.generatedWallMs,value.algorithm,value.weeks,value.observed,value.aerobicPerformance,value.recovery,value.zoneMinutes,value.zoneRides,value.hrAtLoad,value.loadAtHr,value.drift,value.reasons,value.rides,value.nativeRides,value.importedRides,value.matchedWindows]);
   if(lastSnapshot&&lastSnapshot.athleteName!==value.athleteName){selectedBands.clear();detailsState.clear();}
   if(chartKey!==lastChartKey){renderCharts(value);lastChartKey=chartKey;}
   const learningKey=JSON.stringify([value.athleteName,value.learning]);

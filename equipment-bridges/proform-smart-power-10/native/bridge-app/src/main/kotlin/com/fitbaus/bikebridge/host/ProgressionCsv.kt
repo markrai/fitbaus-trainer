@@ -75,6 +75,24 @@ internal object ProgressionCsv {
         }
         val reasons = root.getJSONObject("reasons")
         for (reason in reasons.keys()) row("exclusions", "count", reasons.getInt(reason), "records", context = reason)
+        root.optJSONObject("aerobicPerformance")?.let { pilot ->
+            for ((key, unit) in listOf("algorithm" to "", "status" to "", "referenceHr" to "BPM",
+                "lagSeconds" to "s", "startSecond" to "s", "endSecond" to "s",
+                "feasibilityRides" to "rides", "equipmentConfirmed" to "")) {
+                row("aerobicPilot", key, pilot.opt(key), unit)
+            }
+            for ((index, ride) in objects(pilot.optJSONArray("rides")).withIndex()) {
+                val context = "Current equipment · observation " + (index + 1)
+                for ((key, unit) in listOf("watts" to "W", "meanCadence" to "RPM", "minutes" to "min",
+                    "freestyle" to "", "hrMin" to "BPM", "hrMax" to "BPM", "fitR2" to "", "rmseWatts" to "W")) {
+                    row("aerobicObservation", key, ride.opt(key), unit, ride.getString("date"), context,
+                        seconds = ride.getInt("pairedSeconds"))
+                }
+            }
+            pilot.optJSONObject("reasons")?.let { reasons ->
+                for (reason in reasons.keys()) row("aerobicExclusions", "count", reasons.getInt(reason), "rides", context = reason)
+            }
+        }
         val learning = root.getJSONObject("learning")
         for (metric in listOf("recommendationStatus", "adaptiveEnabled", "adaptiveStatus")) {
             row("learning", metric, learning.opt(metric))

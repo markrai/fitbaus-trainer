@@ -38,6 +38,7 @@ internal data class HistoricalProgression(
     val nativeRides: Int = 0,
     val importedRides: Int = 0,
     val observed: ObservedBands = ObservedBands(),
+    val aerobic: AerobicPilot = AerobicPilot(),
 )
 
 internal object HistoricalProgressionPolicy {
