@@ -1267,3 +1267,36 @@ personalized settings; retain all adjustments and explanations in
 collapsed details. No new physiological calculation, API shape,
 database scan, native UI, prescription, Analytics or schema change.
 AP.3 remains an ordinary-ride evidence collection checkpoint.
+
+## WEB.P0 - Progression performance measurement
+
+AP.0 reported a 95-second analysis on the physical Android console.
+No stage timings were retained in that report. Before restructuring
+history storage or caching, measure the current implementation on
+the same bike and retained history. A completed or interrupted
+analysis logs one aggregate FITBAUS_PROGRESSION entry: total elapsed
+monotonic time, accumulated stage elapsed times and call counts,
+and processed imported HR/bike row counts. Imported sample stages
+include query, strict JSON decoding, validation and their consumers;
+native sample time includes recovery and pairing. The measurements
+are stage totals, not pure SQL timings; uninstrumented overhead may
+remain. No session identifiers, athlete names, HR, power, or raw
+records are logged. Cache hits do not run another analysis.
+
+A mathematically impossible sparse imported settled-workload scan
+now exits before iterating windows: both the 70-second and 610-second
+criteria need at least 53 workload rows and 46 HR rows in the ride.
+This does not change admission thresholds or results. A boundary
+fixture verifies the minimum admissible 70-second window.
+
+On the physical console, obtain cold analysis timings on unchanged
+retained data after a process restart (normal deployment/restart),
+open the web progression page, then read
+adb -s 192.168.1.226:5555 logcat -d -s FITBAUS_PROGRESSION:I
+(or use the actual console serial). Compare three cold runs and a
+cached request; export JSON and compare all derived metrics apart
+from snapshot revision/time and independently published learning.
+Do not restart during a ride. Determine the largest measured stage
+before proposing further optimization. No performance target is
+claimed until physical evidence exists. AP.3 continues independently;
+no UI, schema, Analytics or prescription change.

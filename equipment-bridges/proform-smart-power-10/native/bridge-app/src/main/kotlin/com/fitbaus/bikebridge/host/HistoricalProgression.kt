@@ -120,7 +120,7 @@ internal object HistoricalProgressionPolicy {
 
     fun windows(date: LocalDate, machine: String, duration: Long, hr: Map<Long, Double>,
         load: Map<Long, HistoricalLoad>): List<HistoricalWindow> {
-        if (duration !in 370L..10799L) return emptyList()
+        if (duration !in 370L..10799L || load.size < 53 || hr.size < 46) return emptyList()
         val result = mutableListOf<HistoricalWindow>()
         fun block(start: Long, length: Int): List<HistoricalLoad>? {
             val end = start + length

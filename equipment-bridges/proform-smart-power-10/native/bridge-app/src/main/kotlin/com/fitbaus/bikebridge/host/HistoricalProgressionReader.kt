@@ -3,6 +3,7 @@
 package com.fitbaus.bikebridge.host
 
 import android.database.sqlite.SQLiteDatabase
+import android.util.Log
 import com.fitbaus.workout.WorkoutMetric
 import com.fitbaus.workout.WorkoutEvidenceSource
 import com.fitbaus.workout.FinishReason
@@ -108,26 +109,45 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
         return NativeObservations(collector.result(), pairs, aerobicHr, aerobicWatts, aerobicCadence)
     }
 
-    private fun samples(ride: Ride, store: HistoryStore, duration: Long,
+    private fun samples(ride: Ride, store: HistoryStore, duration: Long, timing: ProgressionTiming,
         consume: (Long, Map<*, *>) -> Unit) {
         val column = requireNotNull(store.secondColumn)
-        db.rawQuery("SELECT $column,original_row_json FROM ${store.table} WHERE session_id=? AND archive_sha256=? " +
-            "AND quality_flags=0 AND $column<? ORDER BY $column",
-            arrayOf(ride.id, ride.archive, duration.toString())).use { cursor ->
-            while (cursor.moveToNext()) {
-                if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                val row = HistoryJson.parse(cursor.getBlob(1)).historyObject()
-                val second = cursor.getLong(0)
-                if (row["session_id"] == ride.id && row[column] == second) consume(second, row)
+        val stage = if (store == HistoryStore.HR) "imported_hr" else "imported_bike"
+        var rows = 0L
+        try {
+            timing.measure(stage) {
+                db.rawQuery("SELECT $column,original_row_json FROM ${store.table} WHERE session_id=? AND archive_sha256=? " +
+                    "AND quality_flags=0 AND $column<? ORDER BY $column",
+                    arrayOf(ride.id, ride.archive, duration.toString())).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                        rows++
+                        val row = HistoryJson.parse(cursor.getBlob(1)).historyObject()
+                        val second = cursor.getLong(0)
+                        if (row["session_id"] == ride.id && row[column] == second) consume(second, row)
+                    }
+                }
             }
+        } finally {
+            timing.rows(stage, rows)
         }
     }
 
     fun read(detailed: Boolean): HistoricalProgression {
-        val snapshot = rides()
-        val nativeSnapshot = nativeRides()
+        val timing = ProgressionTiming()
+        var completed = false
+        try {
+            return analyze(detailed, timing).also { completed = true }
+        } finally {
+            Log.i("FITBAUS_PROGRESSION", timing.report(completed, detailed))
+        }
+    }
+
+    private fun analyze(detailed: Boolean, timing: ProgressionTiming): HistoricalProgression {
+        val snapshot = timing.measure("imported_inventory") { rides() }
+        val nativeSnapshot = timing.measure("native_inventory") { nativeRides() }
         val sameBike = SameBikeReader(db)
-        val epoch = sameBike.epoch()
+        val epoch = timing.measure("equipment") { sameBike.epoch() }
         val training = mutableListOf<HistoricalTrainingRide>()
         val windows = mutableListOf<HistoricalWindow>()
         val observedHr = mutableListOf<ObservedBandPoint>()
@@ -149,9 +169,13 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
         val idleReader = ImportedIdleReader(db)
         for (ride in snapshot) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            val record = repository.importedWorkout(HistoryKey(HistoryOrigin.IMPORTED, ride.id)) ?: continue
+            val record = timing.measure("imported_summary_read") {
+                repository.importedWorkout(HistoryKey(HistoryOrigin.IMPORTED, ride.id))
+            } ?: continue
             try {
-                val summary = HistoryJson.parse(record.raw).historyObject()["summary"].historyObject()
+                val summary = timing.measure("imported_summary_decode") {
+                    HistoryJson.parse(record.raw).historyObject()["summary"].historyObject()
+                }
                 if (summary["external_session_id"] != ride.id ||
                     HistoryQuality.string(summary["athlete_id"]) != ride.owner) {
                     reject("Summary identity mismatch")
@@ -163,8 +187,10 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                     reject("Training time unavailable or inconsistent")
                     continue
                 }
-                val exclusion = idleReader.exclusionReason(ride.id, ride.owner, ride.archive, ride.activity,
-                    ride.start, ride.end, ride.active, ride.flags)
+                val exclusion = timing.measure("imported_idle_admission") {
+                    idleReader.exclusionReason(ride.id, ride.owner, ride.archive, ride.activity,
+                        ride.start, ride.end, ride.active, ride.flags)
+                }
                 if (exclusion != null) {
                     reject(exclusion)
                     continue
@@ -189,7 +215,7 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                     ?.toLong()?.takeIf { it in 1L..60L } ?: 60L
                 val collector = RecoveryCollector(duration, boundary, canInfer, timingCaution, traceInterval)
                 val hr = sortedMapOf<Long, Double>()
-                samples(ride, HistoryStore.HR, duration) { second, row ->
+                samples(ride, HistoryStore.HR, duration, timing) { second, row ->
                     val value = (row["hr"] as? Number)?.toDouble()
                     if (value != null && HistoryQuality.validHr(value)) {
                         hr[second] = value
@@ -199,7 +225,7 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                 val load = sortedMapOf<Long, HistoricalLoad>()
                 val sourceIds = hashSetOf<String>()
                 if (owner != null && (machine != null || canInfer)) {
-                    samples(ride, HistoryStore.BIKE, duration) { second, row ->
+                    samples(ride, HistoryStore.BIKE, duration, timing) { second, row ->
                         val observation = HistoricalProgressionPolicy.load(row, ride.id, owner, second, start, end)
                         if (observation != null && sourceIds.add(observation.first)) {
                             val value = observation.second
@@ -218,7 +244,7 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                         collector.observe(WorkoutMetric.HR, second.toLong(), bpm, trace = true)
                     }
                 }
-                val result = collector.result()
+                val result = timing.measure("imported_recovery") { collector.result() }
                 if (result.readings.isEmpty()) reject("No supported cooldown recovery readings")
                 for (reading in result.readings) {
                     val source = if (result.trace) "summary trace" else "raw HR"
@@ -230,10 +256,12 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                 if (machine != null && owner != null && (ride.paused ?: 0L) in 0L..5000L &&
                     abs(end - start - ride.active - (ride.paused ?: 0L)) <= 5000) {
                     val context = "Imported · $machine" + if (ride.paused == null) " · pause metadata absent" else ""
-                    addObserved(volume.date, context, ObservedProgression.importedWork(summary, ride.id, owner,
-                        duration, result.boundary ?: boundary), load.asSequence().mapNotNull { (second, value) ->
-                        hr[second]?.let { ObservedPair(second, it, value.watts) }
-                    })
+                    timing.measure("imported_observed") {
+                        addObserved(volume.date, context, ObservedProgression.importedWork(summary, ride.id, owner,
+                            duration, result.boundary ?: boundary), load.asSequence().mapNotNull { (second, value) ->
+                            hr[second]?.let { ObservedPair(second, it, value.watts) }
+                        })
+                    }
                 }
                 val uninterrupted = (ride.paused == null || ride.paused == 0L) && end - start - ride.active <= 5000
                 if (machine == null || owner == null || !uninterrupted) {
@@ -241,7 +269,9 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                     continue
                 }
                 val context = if (ride.paused == null) "$machine · pause metadata absent" else machine
-                val observations = HistoricalProgressionPolicy.windows(volume.date, context, duration, hr, load)
+                val observations = timing.measure("imported_windows") {
+                    HistoricalProgressionPolicy.windows(volume.date, context, duration, hr, load)
+                }
                 if (observations.isEmpty()) reject("No settled paired HR and reported workload window")
                 windows.addAll(observations)
             } catch (_: HistoryFormatException) {
@@ -266,7 +296,7 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                 summary.activeMs <= 14_400_000L && epoch != null && ride.epoch == epoch.id &&
                 summary.startedWallMs >= epoch.confirmedMs &&
                 HistoricalProgressionPolicy.date(summary.endedWallMs) == volume.date
-            val native = nativeObservations(summary, collectPairs)
+            val native = timing.measure("native_samples") { nativeObservations(summary, collectPairs) }
             val result = native.recovery
             if (collectPairs) {
                 val ranges = ObservedProgression.nativeWork(summary.frozenPlan, summary.activeMs / 1000,
@@ -276,10 +306,14 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                     val end = minOf(it.last + 1, cooldown)
                     if (end > it.first) it.first until end else null
                 }
-                addObserved(volume.date, "Native bike · current equipment period", work, native.pairs.asSequence())
+                timing.measure("native_observed") {
+                    addObserved(volume.date, "Native bike · current equipment period", work, native.pairs.asSequence())
+                }
                 if (summary.pausedMs == 0L) {
-                    val fit = AerobicPerformance.estimate(volume.date, summary.frozenPlan == null, work,
-                        native.aerobicHr, native.aerobicWatts, native.aerobicCadence)
+                    val fit = timing.measure("native_aerobic") {
+                        AerobicPerformance.estimate(volume.date, summary.frozenPlan == null, work,
+                            native.aerobicHr, native.aerobicWatts, native.aerobicCadence)
+                    }
                     fit.ride?.let { aerobicRides.add(it) } ?: rejectAerobic(requireNotNull(fit.reason))
                 } else rejectAerobic("Paused ride")
             } else rejectAerobic("Outside current equipment period or inconsistent ride timing")
@@ -297,23 +331,29 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                 reject("Native matched workload lacks current equipment period or uninterrupted timing")
                 continue
             }
-            val observations = sameBike.windows(summary.sessionId, summary.activeMs)
+            val observations = timing.measure("native_windows") {
+                sameBike.windows(summary.sessionId, summary.activeMs)
+            }
             if (observations.isEmpty()) reject("No qualifying native settled HR and workload window")
             windows.addAll(observations.map {
                 HistoricalWindow(volume.date, "Native bike · current equipment period", it.resistance,
                     it.reportedWatts.toDouble(), it.steadyHr, actualResistance = it.actualResistance)
             })
         }
-        check(snapshot == rides() && nativeSnapshot == nativeRides() && epoch == sameBike.epoch()) {
-            "History, ownership or equipment changed during analysis; refresh required"
+        timing.measure("verify_inventory") {
+            check(snapshot == rides() && nativeSnapshot == nativeRides() && epoch == sameBike.epoch()) {
+                "History, ownership or equipment changed during analysis; refresh required"
+            }
         }
-        val comparisons = HistoricalProgressionPolicy.comparisons(windows)
-        val zones = (0..4).map { index -> training.sumOf { it.zones?.get(index) ?: 0.0 } }
-        return HistoricalProgression(snapshot.size + nativeSnapshot.size, HistoricalProgressionPolicy.weeks(training), zones,
-            training.count { it.zones != null }, comparisons.first, comparisons.second, comparisons.third,
-            recovery.mapValues { HistoricalProgressionPolicy.daily(it.value) }, windows.count { it.drift == null },
-            rejected, detailed, nativeRides = nativeSnapshot.size, importedRides = snapshot.size,
-            observed = ObservedBands(ObservedProgression.series(observedHr), ObservedProgression.series(observedPower)),
-            aerobic = AerobicPilot(aerobicRides, aerobicRejected, epoch != null))
+        return timing.measure("aggregate") {
+            val comparisons = HistoricalProgressionPolicy.comparisons(windows)
+            val zones = (0..4).map { index -> training.sumOf { it.zones?.get(index) ?: 0.0 } }
+            HistoricalProgression(snapshot.size + nativeSnapshot.size, HistoricalProgressionPolicy.weeks(training), zones,
+                training.count { it.zones != null }, comparisons.first, comparisons.second, comparisons.third,
+                recovery.mapValues { HistoricalProgressionPolicy.daily(it.value) }, windows.count { it.drift == null },
+                rejected, detailed, nativeRides = nativeSnapshot.size, importedRides = snapshot.size,
+                observed = ObservedBands(ObservedProgression.series(observedHr), ObservedProgression.series(observedPower)),
+                aerobic = AerobicPilot(aerobicRides, aerobicRejected, epoch != null))
+        }
     }
 }
