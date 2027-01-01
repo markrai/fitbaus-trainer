@@ -94,9 +94,8 @@ function recoveryScale(parent,minute,value,id){
   const root=svg('svg',{viewBox:'0 0 '+width+' 77',class:'recovery-scale',role:'img',
     'aria-label':minute+'-minute heart rate drop: '+(known?num(value)+' BPM':'unavailable')+'. Illustrative reference scale, not a clinical classification.'});
   const defs=svg('defs'),gradient=svg('linearGradient',{id,x1:'0%',x2:'100%',y1:'0%',y2:'0%'});
-  const stops=[[0,'#f04461'],[ref.low,'#fb795d'],[ref.typicalStart,'#f4cf58'],[ref.typicalStart,'#72dc68'],
-    [ref.typicalEnd,'#28cfa3'],[ref.typicalEnd,'#f4cf58'],[ref.high,'#f4cf58'],[ref.high,'#38bdf8'],[ref.max,'#5273ec']];
-  stops.forEach(([v,color])=>gradient.append(svg('stop',{offset:(100*v/ref.max)+'%','stop-color':color})));
+  const stops=['#f04461','#fb9250','#f4cf58','#38ce87','#429cf0','#9165e8'];
+  stops.forEach((color,i)=>gradient.append(svg('stop',{offset:(100*i/(stops.length-1))+'%','stop-color':color})));
   defs.append(gradient);root.append(defs);
   root.append(svg('rect',{x:left,y:40,width:span,height:16,rx:8,fill:'url(#'+id+')'}));
   if(known){
