@@ -1396,3 +1396,45 @@ navigation. No Analytics, database schema, physiological or prescription
 changes. WEB.5 must qualify screen navigation, real console layout,
 loading/refresh, athlete isolation, web parity and imported cache
 invalidation on retained data.
+
+## AP.3R - Recover usable historical work and allow moving starts
+
+The 2027-01-01 retained-data report found a 37.9-minute Freestyle
+ride with 11.6 seconds paused, 554 paired seconds in the original
+5–15 minute window, but HR 97–114 there and 130 BPM reached near
+minutes 30–32. The previous whole-ride five-second observed and
+zero-second pilot gates excluded useful evidence.
+
+For native current-equipment descriptive comparisons and the
+experimental pilot, accept up to 60,000 ms cumulative pause time.
+Keep ownership, completed status, equipment epoch, wall/active
+reconciliation, unknown-gap, overlap and date guards. For paused
+rides require continuous controller cadence/power receipt evidence;
+split on source-generation changes, >5-second sample gaps or >2-second
+elapsed-minus-active clock spread; omit the first 60 active seconds
+of each run. Lagged pairs must remain in one safe work range.
+Sub-two-second interruptions may be indistinguishable from jitter;
+this is a conservative evidence heuristic, not exact pause event
+reconstruction. Native matched windows must fit entirely in a safe
+range including the ten-second settle interval. Do not change adaptive
+prescription inputs or imported evidence policy.
+
+Version the experimental reference-HR algorithm to v2, fixed
+minutes 5–35, still 130 BPM and 45-second lag. Use all eligible
+minutes, no favorable window selection or reference extrapolation.
+Longer-window drift and cadence confounding require AP.4 validation;
+do not claim fitness changes. Recalculate all completed retained
+native rides automatically on a fresh snapshot, with explicit rejection
+reasons and unchanged original records. Earlier equipment periods
+cannot be retrospectively attested from absent metadata. No recovery
+of discarded samples, no Analytics changes. Export the pause and
+resume parameters in JSON and CSV. Imported cache semantics unchanged.
+
+Controller Start (including resumed-from-Idle recording) no longer
+requires zero RPM/watts; fresh nonnegative motion, Idle, requested
+level zero, lockout off, baseline timeout, ownership, single Running
+write and independent Running readback remain required. End still
+requires stationary readback before Results/Idle. Physically qualify
+moving Start in Freestyle and structured workouts at unloaded
+comfortable cadence; if rejected or unresolved, do not retry writes
+automatically. No new resistance authority.

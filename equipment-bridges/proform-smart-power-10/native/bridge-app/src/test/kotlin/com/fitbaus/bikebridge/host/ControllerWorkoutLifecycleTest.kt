@@ -41,7 +41,8 @@ class ControllerWorkoutLifecycleTest {
     @Test
     fun refusesEntryOnUnqualifiedFreshEvidence() {
         for (before in listOf(
-            evidence(WorkoutMode.PAUSE), evidence(null), evidence(WorkoutMode.IDLE, rpm = 5),
+            evidence(WorkoutMode.PAUSE), evidence(null), evidence(WorkoutMode.IDLE, rpm = null),
+            evidence(WorkoutMode.IDLE, rpm = -1), evidence(WorkoutMode.IDLE, watts = -1),
             evidence(WorkoutMode.IDLE, watts = null), evidence(WorkoutMode.IDLE, zero = false),
             evidence(WorkoutMode.IDLE, lockout = true), evidence(WorkoutMode.IDLE, pause = 600),
         )) {
@@ -51,6 +52,22 @@ class ControllerWorkoutLifecycleTest {
             )
             assertFalse(result.confirmed)
         }
+    }
+
+    @Test
+    fun movingStartConfirmsRunningWithoutChangingStationaryEnd() {
+        val before = evidence(WorkoutMode.IDLE, rpm = 65, watts = 12)
+        val after = evidence(WorkoutMode.RUNNING, rpm = 66, watts = 13)
+        val reads = ArrayDeque(listOf(before, after))
+        val writes = mutableListOf<WorkoutMode>()
+        val start = ControllerWorkoutTransition.execute(ControllerWorkoutIntent.Start, false,
+            { reads.removeFirst() }, { writes.add(it); true }, {}, { true })
+        assertTrue(start.confirmed)
+        assertTrue(start.owned)
+        assertEquals(listOf(WorkoutMode.RUNNING), writes)
+        val end = ControllerWorkoutTransition.execute(ControllerWorkoutIntent.End, true,
+            { after }, { error("Unexpected moving end write") }, {}, { true })
+        assertFalse(end.confirmed)
     }
 
     @Test

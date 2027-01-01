@@ -171,6 +171,7 @@ function aerobicPanel(parent,pilot){
   const rides=list(pilot.rides),goal=pilot.feasibilityRides,freestyle=rides.filter(r=>r.freestyle).length;
   message(p,'How much power can you produce at a comparable heart rate?');
   message(p,'Estimated reported cycling power at '+pilot.referenceHr+' BPM.');
+  message(p,'Work minutes '+(pilot.startSecond/60)+'–'+(pilot.endSecond/60)+'; up to '+(pilot.maxPausedSeconds??60)+' seconds total paused. Only supported continuous segments are used.');
   if(!pilot.equipmentConfirmed)message(p,'Confirm the current bike equipment period in Athlete Profile to begin collecting observations.');
   if(rides.length){
     const latest=rides[rides.length-1];
@@ -186,7 +187,7 @@ function aerobicPanel(parent,pilot){
     detailTable(p,'aerobic-observations',['Date (UTC)','Ride','Estimated W','Cadence RPM','Minutes','Paired seconds','HR range','Fit R²','Fit error W'],
       rides.map(r=>[r.date,r.freestyle?'Freestyle':'Structured',num(r.watts),num(r.meanCadence),r.minutes,r.pairedSeconds,
         num(r.hrMin)+'–'+num(r.hrMax),num(r.fitR2),num(r.rmseWatts)]),'Show observation details');
-  }else message(p,'No qualifying rides yet. Ordinary rides with at least 15 minutes before cooldown can help build evidence.');
+  }else message(p,'No qualifying rides yet. Continue ordinary rides; a fixed reference must be supported by the recorded heart rate.');
   add(p,'p',rides.length+' qualifying rides · '+new Set(rides.map(r=>r.date)).size+' training dates · '+freestyle+' Freestyle');
   if(rides.length<goal){
     const progress=add(p,'progress');progress.max=goal;progress.value=rides.length;

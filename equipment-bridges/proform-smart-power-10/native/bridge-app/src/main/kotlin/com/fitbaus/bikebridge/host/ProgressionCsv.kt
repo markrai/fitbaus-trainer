@@ -78,6 +78,7 @@ internal object ProgressionCsv {
         root.optJSONObject("aerobicPerformance")?.let { pilot ->
             for ((key, unit) in listOf("algorithm" to "", "status" to "", "referenceHr" to "BPM",
                 "lagSeconds" to "s", "startSecond" to "s", "endSecond" to "s",
+                "maxPausedSeconds" to "s", "resumeSettleSeconds" to "s",
                 "feasibilityRides" to "rides", "equipmentConfirmed" to "")) {
                 row("aerobicPilot", key, pilot.opt(key), unit)
             }

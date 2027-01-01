@@ -58,7 +58,8 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase,
     private data class NativeObservedSample(val value: Double, val source: String?, val received: Long)
     private data class NativeObservations(val recovery: HistoryRecovery, val pairs: List<ObservedPair>,
         val aerobicHr: Map<Long, AerobicReading>, val aerobicWatts: Map<Long, AerobicReading>,
-        val aerobicCadence: Map<Long, AerobicReading>)
+        val aerobicCadence: Map<Long, AerobicReading>,
+        val safeRanges: List<LongRange>)
 
     private fun nativeObservations(summary: WorkoutSummary, collectPairs: Boolean): NativeObservations {
         val duration = summary.activeMs / 1000
@@ -71,6 +72,8 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase,
         val aerobicHr = hashMapOf<Long, AerobicReading>()
         val aerobicWatts = hashMapOf<Long, AerobicReading>()
         val aerobicCadence = hashMapOf<Long, AerobicReading>()
+        val continuityWatts = hashMapOf<Long, AerobicReading>()
+        val continuityCadence = hashMapOf<Long, AerobicReading>()
         db.rawQuery("SELECT active_sec,metric,value,evidence_source,received_elapsed_ms,source_id FROM workout_sample WHERE session_id=? AND active_sec<? " +
             "AND EXISTS(SELECT 1 FROM workout_summary s JOIN athlete_identity a ON a.slot=1 AND a.athlete_id=s.athlete_id " +
             "WHERE s.session_id=workout_sample.session_id) ORDER BY active_sec,metric",
@@ -81,16 +84,27 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase,
                 val second = cursor.getLong(0)
                 val value = cursor.getDouble(2)
                 collector.observe(metric, second, value)
-                if (collectPairs && second in (AerobicPerformance.startSecond - AerobicPerformance.lagSeconds).toLong()
-                        until AerobicPerformance.endSecond.toLong() && !cursor.isNull(3) &&
-                    !cursor.isNull(4) && !cursor.isNull(5)) {
+                if (collectPairs && !cursor.isNull(3) && !cursor.isNull(4) && !cursor.isNull(5)) {
+                    val source = cursor.getString(3)
+                    val inPilot = second in ((AerobicPerformance.startSecond - AerobicPerformance.lagSeconds).toLong()
+                        until AerobicPerformance.endSecond.toLong())
                     val target = when {
-                        metric == WorkoutMetric.HR && cursor.getString(3) == WorkoutEvidenceSource.DIRECT_HR.name -> aerobicHr
-                        metric == WorkoutMetric.WATTS && cursor.getString(3) == WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS.name -> aerobicWatts
-                        metric == WorkoutMetric.RPM && cursor.getString(3) == WorkoutEvidenceSource.CONTROLLER_CADENCE.name -> aerobicCadence
+                        metric == WorkoutMetric.HR && source == WorkoutEvidenceSource.DIRECT_HR.name ->
+                            aerobicHr.takeIf { inPilot }
+                        metric == WorkoutMetric.WATTS && source == WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS.name ->
+                            aerobicWatts.takeIf { inPilot }
+                        metric == WorkoutMetric.RPM && source == WorkoutEvidenceSource.CONTROLLER_CADENCE.name ->
+                            aerobicCadence.takeIf { inPilot }
                         else -> null
                     }
-                    target?.put(second, AerobicReading(value, cursor.getLong(4), cursor.getString(5)))
+                    val reading = AerobicReading(value, cursor.getLong(4), cursor.getString(5))
+                    target?.put(second, reading)
+                    if (summary.pausedMs > 0) {
+                        if (metric == WorkoutMetric.WATTS && source == WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS.name)
+                            continuityWatts[second] = reading
+                        if (metric == WorkoutMetric.RPM && source == WorkoutEvidenceSource.CONTROLLER_CADENCE.name)
+                            continuityCadence[second] = reading
+                    }
                 }
                 if (collectPairs && metric in setOf(WorkoutMetric.HR, WorkoutMetric.WATTS)) {
                     val source = if (cursor.isNull(3)) null else cursor.getString(3)
@@ -107,7 +121,9 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase,
             val power = watts[second] ?: return@mapNotNull null
             if (abs(heart.received - power.received) > 1000) null else ObservedPair(second, heart.value, power.value)
         }
-        return NativeObservations(collector.result(), pairs, aerobicHr, aerobicWatts, aerobicCadence)
+        val safe = if (summary.pausedMs == 0L) listOf(0L until duration)
+            else ProgressionContinuity.safeRanges(continuityWatts, continuityCadence)
+        return NativeObservations(collector.result(), pairs, aerobicHr, aerobicWatts, aerobicCadence, safe)
     }
 
     private fun samples(ride: Ride, store: HistoryStore, duration: Long, timing: ProgressionTiming,
@@ -328,11 +344,11 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase,
             if (!detailed) continue
             val overlapping = nativeSnapshot.take(index).any { it.summary.endedWallMs > summary.startedWallMs } ||
                 (index < nativeSnapshot.lastIndex && nativeSnapshot[index + 1].summary.startedWallMs < summary.endedWallMs)
-            val collectPairs = !summary.unknownGap && !overlapping && summary.pausedMs in 0L..5000L &&
-                abs(summary.endedWallMs - summary.startedWallMs - summary.activeMs - summary.pausedMs) <= 5000 &&
-                summary.activeMs <= 14_400_000L && epoch != null && ride.epoch == epoch.id &&
-                summary.startedWallMs >= epoch.confirmedMs &&
-                HistoricalProgressionPolicy.date(summary.endedWallMs) == volume.date
+            val rejection = ProgressionContinuity.rejection(summary.unknownGap, overlapping, summary.pausedMs,
+                summary.activeMs, summary.endedWallMs - summary.startedWallMs,
+                epoch != null && ride.epoch == epoch.id && summary.startedWallMs >= epoch.confirmedMs,
+                HistoricalProgressionPolicy.date(summary.endedWallMs) == volume.date)
+            val collectPairs = rejection == null
             val native = timing.measure("native_samples") { nativeObservations(summary, collectPairs) }
             val result = native.recovery
             if (collectPairs) {
@@ -343,17 +359,20 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase,
                     val end = minOf(it.last + 1, cooldown)
                     if (end > it.first) it.first until end else null
                 }
+                val safeWork = ProgressionContinuity.intersect(work, native.safeRanges)
                 timing.measure("native_observed") {
-                    addObserved(volume.date, "Native bike · current equipment period", work, native.pairs.asSequence())
+                    addObserved(volume.date, "Native bike · current equipment period", safeWork, native.pairs.asSequence())
                 }
-                if (summary.pausedMs == 0L) {
+                if (summary.pausedMs > 0 && native.safeRanges.isEmpty()) {
+                    rejectAerobic("No verified continuous segment after pauses")
+                } else {
                     val fit = timing.measure("native_aerobic") {
-                        AerobicPerformance.estimate(volume.date, summary.frozenPlan == null, work,
+                        AerobicPerformance.estimate(volume.date, summary.frozenPlan == null, safeWork,
                             native.aerobicHr, native.aerobicWatts, native.aerobicCadence)
                     }
                     fit.ride?.let { aerobicRides.add(it) } ?: rejectAerobic(requireNotNull(fit.reason))
-                } else rejectAerobic("Paused ride")
-            } else rejectAerobic("Outside current equipment period or inconsistent ride timing")
+                }
+            } else rejectAerobic(requireNotNull(rejection))
             if (result.readings.isEmpty()) reject("No supported native cooldown recovery readings")
             for (reading in result.readings) {
                 val kind = if (result.boundary?.estimated == true) "inferred cooldown" else "recorded cooldown"
@@ -361,15 +380,13 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase,
                 val key = "${reading.targetSecond / 60} min · native raw HR · $kind · $timing"
                 recovery.getOrPut(key) { mutableListOf() }.add(HistoricalPoint(volume.date, reading.drop))
             }
-            if (epoch == null || ride.epoch != epoch.id || summary.startedWallMs < epoch.confirmedMs ||
-                summary.unknownGap || summary.pausedMs != 0L || overlapping ||
-                abs(summary.endedWallMs - summary.startedWallMs - summary.activeMs) > 5000 ||
-                HistoricalProgressionPolicy.date(summary.endedWallMs) != volume.date) {
-                reject("Native matched workload lacks current equipment period or uninterrupted timing")
+            if (rejection != null) {
+                reject("Native matched workload: " + rejection)
                 continue
             }
             val observations = timing.measure("native_windows") {
-                sameBike.windows(summary.sessionId, summary.activeMs)
+                if (summary.pausedMs == 0L) sameBike.windows(summary.sessionId, summary.activeMs)
+                else sameBike.windows(summary.sessionId, summary.activeMs, native.safeRanges)
             }
             if (observations.isEmpty()) reject("No qualifying native settled HR and workload window")
             windows.addAll(observations.map {

@@ -50,13 +50,14 @@ internal class SameBikeReader(private val db: SQLiteDatabase) {
         }
     }
 
-    fun windows(sessionId: String, activeMs: Long): List<SameBikeWindow> =
+    fun windows(sessionId: String, activeMs: Long, safeRanges: List<LongRange>? = null): List<SameBikeWindow> =
         db.rawQuery("SELECT active_sec,metric,value,source_id,received_elapsed_ms,evidence_source FROM workout_sample " +
             "WHERE session_id=? AND active_sec<? ORDER BY active_sec,metric",
             arrayOf(sessionId, (activeMs / 1000).toString())).use { cursor ->
             val samples = sequence {
                 while (cursor.moveToNext()) {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                    if (safeRanges != null && safeRanges.none { cursor.getLong(0) in it }) continue
                     val source = if (cursor.isNull(5)) WorkoutEvidenceSource.UNKNOWN else
                         WorkoutEvidenceSource.values().firstOrNull { it.name == cursor.getString(5) }
                             ?: WorkoutEvidenceSource.UNKNOWN
@@ -64,8 +65,32 @@ internal class SameBikeReader(private val db: SQLiteDatabase) {
                         WorkoutMetricReading(cursor.getInt(2), cursor.getString(3), cursor.getLong(4), source)))
                 }
             }
-            SameBikeProgression.windows(activeMs / 1000, samples)
+            SameBikeProgression.windows(activeMs / 1000, samples).filter { window ->
+                safeRanges == null || safeRanges.any {
+                    window.startSecond - 10 in it && window.startSecond + 119 in it
+                }
+            }
         }
+
+    private fun pauseRanges(sessionId: String, activeMs: Long): List<LongRange> {
+        val watts = hashMapOf<Long, AerobicReading>()
+        val cadence = hashMapOf<Long, AerobicReading>()
+        db.rawQuery("SELECT active_sec,metric,value,source_id,received_elapsed_ms,evidence_source FROM workout_sample " +
+            "WHERE session_id=? AND active_sec<? AND metric IN ('WATTS','RPM') ORDER BY active_sec,metric",
+            arrayOf(sessionId, (activeMs / 1000).toString())).use { cursor ->
+            while (cursor.moveToNext()) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                if (cursor.isNull(3) || cursor.isNull(4) || cursor.isNull(5)) continue
+                val target = when {
+                    cursor.getString(1) == "WATTS" && cursor.getString(5) == WorkoutEvidenceSource.CONTROLLER_REPORTED_WATTS.name -> watts
+                    cursor.getString(1) == "RPM" && cursor.getString(5) == WorkoutEvidenceSource.CONTROLLER_CADENCE.name -> cadence
+                    else -> continue
+                }
+                target[cursor.getLong(0)] = AerobicReading(cursor.getDouble(2), cursor.getLong(4), cursor.getString(3))
+            }
+        }
+        return ProgressionContinuity.safeRanges(watts, cadence)
+    }
 
     fun read(): SameBikeComparison {
         val epoch = epoch() ?: return SameBikeComparison(null)
@@ -79,9 +104,10 @@ internal class SameBikeReader(private val db: SQLiteDatabase) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val overlapping = (index > 0 && snapshot[index - 1].ended > ride.started) ||
                 (index < snapshot.lastIndex && snapshot[index + 1].started < ride.ended)
-            if (ride.unknownGap || ride.paused != 0L || ride.ended < ride.started || ride.active < 0 ||
-                abs(ride.ended - ride.started - ride.active) > 5000 || overlapping) {
-                reject("Interrupted, paused, overlapping or inconsistent timing")
+            if (ride.unknownGap || ride.paused !in 0L..ProgressionContinuity.MAX_PAUSED_MS ||
+                ride.ended < ride.started || ride.active < 0 ||
+                abs(ride.ended - ride.started - ride.active - ride.paused) > 5000 || overlapping) {
+                reject("Interrupted, excessively paused, overlapping or inconsistent timing")
                 continue
             }
             val startDate = Instant.ofEpochMilli(ride.started).atOffset(ZoneOffset.UTC).toLocalDate()
@@ -90,7 +116,8 @@ internal class SameBikeReader(private val db: SQLiteDatabase) {
                 reject("Crosses UTC date boundary")
                 continue
             }
-            val windows = windows(ride.id, ride.active)
+            val windows = if (ride.paused == 0L) windows(ride.id, ride.active)
+                else windows(ride.id, ride.active, pauseRanges(ride.id, ride.active))
             if (windows.isEmpty()) {
                 reject("No qualifying settled HR and workload window")
                 continue
