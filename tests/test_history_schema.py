@@ -31,6 +31,7 @@ PROVENANCE = native_statements("private fun addEvidenceProvenance(", "private fu
 SAME_BIKE = native_statements("private fun createSameBikeEpoch(", "private fun createHistoryClaims(")
 CLAIMS = native_statements("private fun createHistoryClaims(", "private fun expandAthleteIdentity(")
 ATHLETES = native_statements("private fun expandAthleteIdentity(", "private fun activeId(")
+HRV = native_statements("private fun createPreWorkoutHrv(", "fun attachPreWorkoutHrv(")
 
 
 def execute(db, statements):
@@ -58,6 +59,8 @@ def initialize(db, version):
         execute(db, CLAIMS)
     if version >= 10:
         expand_athletes(db)
+    if version >= 11:
+        execute(db, HRV)
 
 
 def upgrade(db, version):
@@ -148,12 +151,16 @@ class HistorySchemaTest(unittest.TestCase):
         self.assertEqual(2, len(CLAIMS))
         self.assertEqual(5, len(ATHLETES))
         self.assertIn('databaseName: String = "fitbaus-workouts.db"', NATIVE)
-        self.assertIn('databaseName, null, 10', NATIVE)
+        self.assertIn('databaseName, null, 11', NATIVE)
+        self.assertEqual(1, len(HRV))
         create = NATIVE.split("override fun onCreate(", 1)[1].split("private fun createImportedHistory(", 1)[0]
         self.assertIn("createImportedHistory(db)", create)
         self.assertIn("ImportedHistorySchema.statements.forEach { db.execSQL(it) }", NATIVE)
         migration = NATIVE.split("override fun onUpgrade(", 1)[1].split("fun clearPending(", 1)[0]
-        self.assertIn("oldVersion in 1..9 && newVersion == 10", migration)
+        self.assertIn("oldVersion in 1..10 && newVersion == 11", migration)
+        self.assertIn("if (oldVersion < 10) expandAthleteIdentity(db)", migration)
+        self.assertIn("createPreWorkoutHrv(db)", create)
+        self.assertIn("createPreWorkoutHrv(db)", migration)
         self.assertIn("if (oldVersion < 2) createEvidence(db)", migration)
         self.assertIn("if (oldVersion < 3) addStructuredColumns(db)", migration)
         self.assertIn("if (oldVersion < 4) createImportedHistory(db)", migration)
@@ -175,10 +182,10 @@ class HistorySchemaTest(unittest.TestCase):
 
     def test_upgrade_preserves_all_native_rows_and_matches_fresh_schema(self):
         fresh = self.database()
-        initialize(fresh, 10)
+        initialize(fresh, 11)
         expected_schema = fresh.execute(
             "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall()
-        for version in (1, 2, 3, 4, 5, 6, 7, 8, 9):
+        for version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
             with self.subTest(version=version):
                 db = self.database()
                 initialize(db, version)
@@ -193,7 +200,9 @@ class HistorySchemaTest(unittest.TestCase):
                     before[query] = db.execute(query).fetchall()
                 with db:
                     upgrade(db, version)
-                expand_athletes(db)
+                if version < 10:
+                    expand_athletes(db)
+                execute(db, HRV)
                 for query, rows in before.items():
                     self.assertEqual(rows, db.execute(query).fetchall())
                 self.assertEqual("active-native", db.execute(
@@ -202,6 +211,22 @@ class HistorySchemaTest(unittest.TestCase):
                     "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name").fetchall())
                 self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
                 self.assertEqual((0,), db.execute("SELECT COUNT(*) FROM imported_workout").fetchone())
+
+    def test_v11_hrv_rows_are_workout_owned_and_removed_with_session(self):
+        db = self.database()
+        initialize(db, 11)
+        self.seed_native(db, 11)
+        db.execute("INSERT INTO pre_workout_hrv VALUES (?,?,?,?,?,?,?,?,?)",
+                   ("old-native", "stationary-preworkout-rmssd-v1", 900, 42.0, 65.0, 60000, 65, 64, 0))
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO pre_workout_hrv VALUES (?,?,?,?,?,?,?,?,?)",
+                       ("missing", "stationary-preworkout-rmssd-v1", 900, 42.0, 65.0, 60000, 65, 64, 0))
+        db.execute("DELETE FROM workout_summary WHERE session_id='old-native'")
+        db.execute("DELETE FROM workout_session WHERE id='old-native'")
+        self.assertEqual((0,), db.execute("SELECT COUNT(*) FROM pre_workout_hrv").fetchone())
+        self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
+        self.assertIn('db.delete("pre_workout_hrv", "session_id=?", arrayOf(next.id))', NATIVE)
+        self.assertIn("WHERE w.athlete_id=? AND w.status='COMPLETED'", NATIVE)
 
     def test_v10_multiple_athletes_preserve_claims_profiles_and_isolate_history(self):
         db = self.database()

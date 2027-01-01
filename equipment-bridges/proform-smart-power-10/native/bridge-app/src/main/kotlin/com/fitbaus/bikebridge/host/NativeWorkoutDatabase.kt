@@ -25,7 +25,7 @@ import com.fitbaus.workout.WorkoutSummary
 import java.util.UUID
 
 internal class NativeWorkoutDatabase(context: Context, databaseName: String = "fitbaus-workouts.db") :
-    SQLiteOpenHelper(context.applicationContext, databaseName, null, 10), WorkoutRepository {
+    SQLiteOpenHelper(context.applicationContext, databaseName, null, 11), WorkoutRepository {
     private val filesDir = context.applicationContext.filesDir
     private val importedProgressionCache = if (databaseName == "fitbaus-workouts.db")
         ImportedProgressionCache(java.io.File(context.applicationContext.cacheDir, "imported-progression.cache"))
@@ -61,6 +61,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         createSameBikeEpoch(db)
         createHistoryClaims(db)
         expandAthleteIdentity(db)
+        createPreWorkoutHrv(db)
     }
 
     private fun createImportedHistory(db: SQLiteDatabase) {
@@ -98,7 +99,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        check(oldVersion in 1..9 && newVersion == 10) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
+        check(oldVersion in 1..10 && newVersion == 11) { "Unsupported native workout schema migration $oldVersion to $newVersion" }
         if (oldVersion < 2) createEvidence(db)
         if (oldVersion < 3) addStructuredColumns(db)
         if (oldVersion < 4) createImportedHistory(db)
@@ -110,7 +111,8 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
         if (oldVersion < 7) addEvidenceProvenance(db)
         if (oldVersion < 8) createSameBikeEpoch(db)
         if (oldVersion < 9) createHistoryClaims(db)
-        expandAthleteIdentity(db)
+        if (oldVersion < 10) expandAthleteIdentity(db)
+        createPreWorkoutHrv(db)
     }
 
     private fun createAthleteProfile(db: SQLiteDatabase) {
@@ -371,6 +373,54 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
 
     fun historicalWorkloadComparison(): HistoricalWorkloadComparison = HistoricalWorkloadReader(readableDatabase).read()
 
+    private fun createPreWorkoutHrv(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE pre_workout_hrv (session_id TEXT PRIMARY KEY NOT NULL " +
+            "REFERENCES workout_session(id) ON DELETE CASCADE, algorithm TEXT NOT NULL, " +
+            "ended_ms INTEGER NOT NULL CHECK(ended_ms>0), rmssd_ms REAL NOT NULL CHECK(rmssd_ms>=0), " +
+            "mean_hr REAL NOT NULL CHECK(mean_hr BETWEEN 30 AND 250), duration_ms REAL NOT NULL CHECK(duration_ms BETWEEN 59000 AND 62000), " +
+            "intervals INTEGER NOT NULL CHECK(intervals>=16), pairs INTEGER NOT NULL CHECK(pairs=intervals-1), " +
+            "retransmits INTEGER NOT NULL CHECK(retransmits>=0))")
+    }
+
+    fun attachPreWorkoutHrv(session: WorkoutSession, candidate: PreWorkoutHrv) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            check(activeId(db) == candidate.scope.athleteId && session.athleteId == candidate.scope.athleteId)
+            check(readCurrent(db) == session && session.status == WorkoutStatus.RUNNING)
+            check(session.startedWallMs - candidate.endedWallMs in 0L..30_000L)
+            db.insertOrThrow("pre_workout_hrv", null, ContentValues().apply {
+                put("session_id", session.id)
+                put("algorithm", PreWorkoutHrvCapture.ALGORITHM)
+                put("ended_ms", candidate.endedWallMs)
+                put("rmssd_ms", candidate.rmssdMs)
+                put("mean_hr", candidate.meanHrBpm)
+                put("duration_ms", candidate.durationMs)
+                put("intervals", candidate.intervals)
+                put("pairs", candidate.pairs)
+                put("retransmits", candidate.retransmits)
+            })
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun preWorkoutHrvHistory(athleteId: String): List<StoredPreWorkoutHrv> =
+        readForAthlete(athleteId) {
+            readableDatabase.rawQuery("SELECT h.ended_ms,h.rmssd_ms,h.mean_hr,h.duration_ms,h.intervals,h.pairs,h.retransmits,h.algorithm " +
+                "FROM pre_workout_hrv h JOIN workout_session w ON w.id=h.session_id " +
+                "JOIN workout_summary s ON s.session_id=w.id AND s.athlete_id=w.athlete_id " +
+                "WHERE w.athlete_id=? AND w.status='COMPLETED' ORDER BY h.ended_ms,h.session_id",
+                arrayOf(athleteId)).use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) add(StoredPreWorkoutHrv(cursor.getLong(0), cursor.getDouble(1),
+                        cursor.getDouble(2), cursor.getDouble(3), cursor.getInt(4), cursor.getInt(5),
+                        cursor.getInt(6), cursor.getString(7)))
+                }
+            }
+        }
+
     fun clearPending() = evidence.clear()
 
     fun observe(session: WorkoutSession, metric: WorkoutMetric, reading: WorkoutMetricReading, nowMs: Long) {
@@ -573,6 +623,7 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
                     arrayOf(next.id, expected.revision.toString())) == 1)
             }
             if (next.status == WorkoutStatus.DISCARDED) {
+                db.delete("pre_workout_hrv", "session_id=?", arrayOf(next.id))
                 db.delete("workout_sample", "session_id=?", arrayOf(next.id))
             } else {
                 for (sample in evidence.completed(next)) {
