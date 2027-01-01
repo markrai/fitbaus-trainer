@@ -1364,3 +1364,35 @@ imported_cache_lookup, imported_cache_hit/miss and imported_cache_store
 identify reuse; miss time includes its nested imported stages. Verify
 new ride, deletion, ownership change, and cold restart. No new database
 schema, native UI, Analytics, prescription or physiological metric.
+
+## WEB.4 - Dedicated native progression screen
+
+Physical WEB.P2 cache-hit analysis completed in 3,125 ms, versus
+95,745 ms before performance work. Imported lookup took 30 ms and
+native aerobic analysis 66 ms. Performance target met; full metric
+parity and invalidation checks remain WEB.5 qualification items.
+Skip additional speculative optimization.
+
+The native Athlete Profile retains demographic/VO2/avatar editing,
+athlete selection, adaptive workout guidance and controls, equipment
+confirmation and history claiming. Profile entry now reads only
+ownership count and equipment metadata; full historical summaries
+and comparison replay are opt-in under the existing diagnostics.
+The View progression and Web portal actions are independent of
+background ownership/evidence reads. Native progression moves to
+a nonexported landscape activity, with loading indicator, explicit
+refresh and browser address. Existing training-duration, consistency,
+endurance and recovery charts remain available. Observed HR/power
+bands and controlled comparisons are collapsed under detailed
+statistics. No AP.1 metric promotion on native before AP.4/AP.5.
+
+The dedicated activity polls the existing runtime snapshot service
+only when resumed; no independent analysis, database access or
+worker. A scope change closes the screen, stale snapshots are cleared,
+and identical snapshots are not rerendered. Leaving the activity
+stops its polling without cancelling shared analysis used by the web
+portal. Browser access continues independently of profile/progression
+navigation. No Analytics, database schema, physiological or prescription
+changes. WEB.5 must qualify screen navigation, real console layout,
+loading/refresh, athlete isolation, web parity and imported cache
+invalidation on retained data.

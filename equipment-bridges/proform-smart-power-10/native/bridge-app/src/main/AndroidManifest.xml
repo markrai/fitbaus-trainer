@@ -64,6 +64,10 @@
             android:screenOrientation="landscape"
             android:windowSoftInputMode="stateAlwaysHidden|adjustResize" />
         <activity
+            android:name=".AthleteProgressionActivity"
+            android:exported="false"
+            android:screenOrientation="landscape" />
+        <activity
             android:name=".WorkoutHistoryActivity"
             android:exported="false"
             android:screenOrientation="landscape" />

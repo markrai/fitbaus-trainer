@@ -138,7 +138,12 @@ class AthleteProgressionServiceTest {
             .contains("runtime?.invalidateProgression()"))
         assertTrue(profile.substringAfter("private fun confirmHistoryClaim()").substringBefore("private fun renderHistoricalOverview(")
             .contains("runtime?.invalidateProgression()"))
-        assertTrue(profile.contains("runtime.readProgression(scope)"))
+        val progression = host.resolve("AthleteProgressionActivity.kt").readText()
+        assertFalse(profile.contains("runtime.readProgression(scope)"))
+        assertFalse(profile.contains("runtime.requestProgression(scope)"))
+        assertTrue(progression.contains("runtime.requestProgression(scope)"))
+        assertTrue(progression.contains("runtime.currentProgression(scope)"))
+        assertFalse(progression.contains("db.historicalProgression(detailed = true)"))
         assertFalse(profile.contains("db.historicalProgression(detailed = true)"))
         assertFalse(host.resolve("NativeWorkoutPanel.kt").readText().contains("invalidateProgression()"))
     }
