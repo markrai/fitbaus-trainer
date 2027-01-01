@@ -86,8 +86,8 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase,
                 collector.observe(metric, second, value)
                 if (collectPairs && !cursor.isNull(3) && !cursor.isNull(4) && !cursor.isNull(5)) {
                     val source = cursor.getString(3)
-                    val inPilot = second in (AerobicPerformance.startSecond - AerobicPerformance.lagSeconds).toLong()
-                        until AerobicPerformance.endSecond.toLong()
+                    val inPilot = second in ((AerobicPerformance.startSecond - AerobicPerformance.lagSeconds).toLong()
+                        until AerobicPerformance.endSecond.toLong())
                     val target = when {
                         metric == WorkoutMetric.HR && source == WorkoutEvidenceSource.DIRECT_HR.name ->
                             aerobicHr.takeIf { inPilot }
