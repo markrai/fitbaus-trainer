@@ -1326,3 +1326,41 @@ cursor access and remaining overhead; consumers include provenance
 and timestamp validation. Retest on the same retained data and
 compare exported metrics. No claimed speedup until physical
 measurement; no schema, cache, Analytics or physiological changes.
+
+## WEB.P2 - Reuse unchanged imported progression evidence
+
+WEB.P1 reduced one measured cold load from 95,745 to 67,861 ms
+(29.1%). Nested decoding was 33,875 ms for bike samples, 10,177 ms
+for HR samples, plus 6,044 ms for summaries. Native regression
+remained 69 ms. Rather than repeatedly parse immutable archives,
+cache only their pre-aggregation contributions (training rides,
+observed band points, settled windows, recovery readings and
+exclusion counts), then combine with newly analyzed native history.
+Do not cache a mixed athlete snapshot, raw telemetry, prescriptions
+or equipment-period-dependent native evidence.
+
+Use a single bounded 2 MiB disposable file in the default production
+database's app-private cache directory, with AtomicFile replacement
+and payload SHA-256. The key includes cache format/policy version,
+selected athlete, detail mode and the ordered complete owned imported
+inventory (session, original owner, archive digest, row digest, timing,
+activity and quality flags). Supported imports retain immutable source
+rows; deletion removes the whole session and ownership changes alter
+the selected inventory. The existing end-of-read inventory and equipment
+checks remain, with an explicit athlete check. Never publish cache
+contributions from a failed inventory check. Copy cached lists and maps
+before adding native evidence. Cache absence, invalidation, unreadable
+or corrupt content, unsupported size, or write failure falls back to
+normal analysis. No raw-history changes. Bump cache version whenever
+imported contribution semantics change independently of the progression
+algorithm version. Nondefault databases do not use this file.
+
+The first load after installation or imported-history change remains
+expensive. Subsequent fresh native calculations and process restarts
+can reuse the imported contribution while recalculating native data.
+Measure cold cache-miss and cache-hit runs separately; compare JSON
+exports excluding volatile revision/time and learning. New timing fields
+imported_cache_lookup, imported_cache_hit/miss and imported_cache_store
+identify reuse; miss time includes its nested imported stages. Verify
+new ride, deletion, ownership change, and cold restart. No new database
+schema, native UI, Analytics, prescription or physiological metric.

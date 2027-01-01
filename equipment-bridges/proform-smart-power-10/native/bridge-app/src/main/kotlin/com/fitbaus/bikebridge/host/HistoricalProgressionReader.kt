@@ -11,7 +11,8 @@ import com.fitbaus.workout.FrozenWorkoutPlan
 import com.fitbaus.workout.WorkoutSummary
 import kotlin.math.abs
 
-internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
+internal class HistoricalProgressionReader(private val db: SQLiteDatabase,
+    private val importedCache: ImportedProgressionCache? = null) {
     private data class Ride(val id: String, val owner: String?, val archive: String, val hash: String,
         val start: Long?, val end: Long?, val active: Long?, val paused: Long?, val reported: Double?,
         val activity: String?, val flags: Long)
@@ -148,20 +149,17 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
         }
     }
 
-    private fun analyze(detailed: Boolean, timing: ProgressionTiming): HistoricalProgression {
-        val snapshot = timing.measure("imported_inventory") { rides() }
-        val nativeSnapshot = timing.measure("native_inventory") { nativeRides() }
-        val sameBike = SameBikeReader(db)
-        val epoch = timing.measure("equipment") { sameBike.epoch() }
+    private fun selectedAthlete(): String? =
+        db.rawQuery("SELECT athlete_id FROM athlete_identity WHERE slot=1", null).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+
+    private fun importedContribution(snapshot: List<Ride>, detailed: Boolean,
+        timing: ProgressionTiming): ImportedProgressionContribution {
         val training = mutableListOf<HistoricalTrainingRide>()
         val windows = mutableListOf<HistoricalWindow>()
         val observedHr = mutableListOf<ObservedBandPoint>()
         val observedPower = mutableListOf<ObservedBandPoint>()
-        val aerobicRides = mutableListOf<AerobicRide>()
-        val aerobicRejected = sortedMapOf<String, Int>()
-        fun rejectAerobic(reason: String) {
-            aerobicRejected[reason] = (aerobicRejected[reason] ?: 0) + 1
-        }
         fun addObserved(date: java.time.LocalDate, context: String, ranges: List<LongRange>, pairs: Sequence<ObservedPair>) {
             val (hr, power) = ObservedProgression.points(date, context, ranges, pairs)
             observedHr.addAll(hr)
@@ -283,6 +281,40 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                 reject("Malformed retained evidence")
             }
         }
+        return ImportedProgressionContribution(training, windows, observedHr, observedPower, recovery, rejected)
+    }
+
+    private fun analyze(detailed: Boolean, timing: ProgressionTiming): HistoricalProgression {
+        val athlete = selectedAthlete()
+        val snapshot = timing.measure("imported_inventory") { rides() }
+        val nativeSnapshot = timing.measure("native_inventory") { nativeRides() }
+        val sameBike = SameBikeReader(db)
+        val epoch = timing.measure("equipment") { sameBike.epoch() }
+        val key = if (athlete != null && importedCache != null) ImportedProgressionCodec.key(athlete, detailed,
+            snapshot.map { listOf(it.id, it.owner, it.archive, it.hash, it.start, it.end, it.active, it.paused,
+                it.reported, it.activity, it.flags) }) else null
+        val cached = if (key != null) timing.measure("imported_cache_lookup") { importedCache?.load(key) } else null
+        val imported = if (cached != null) timing.measure("imported_cache_hit") { cached }
+            else timing.measure("imported_cache_miss") { importedContribution(snapshot, detailed, timing) }
+        val training = imported.training.toMutableList()
+        val windows = imported.windows.toMutableList()
+        val observedHr = imported.observedHr.toMutableList()
+        val observedPower = imported.observedPower.toMutableList()
+        val aerobicRides = mutableListOf<AerobicRide>()
+        val aerobicRejected = sortedMapOf<String, Int>()
+        fun rejectAerobic(reason: String) {
+            aerobicRejected[reason] = (aerobicRejected[reason] ?: 0) + 1
+        }
+        fun addObserved(date: java.time.LocalDate, context: String, ranges: List<LongRange>, pairs: Sequence<ObservedPair>) {
+            val (hr, power) = ObservedProgression.points(date, context, ranges, pairs)
+            observedHr.addAll(hr)
+            observedPower.addAll(power)
+        }
+        val recovery = sortedMapOf<String, MutableList<HistoricalPoint>>().apply {
+            imported.recovery.forEach { (context, points) -> put(context, points.toMutableList()) }
+        }
+        val rejected = imported.rejected.toSortedMap()
+        fun reject(reason: String) { rejected[reason] = (rejected[reason] ?: 0) + 1 }
         for ((index, ride) in nativeSnapshot.withIndex()) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val summary = ride.summary
@@ -346,9 +378,13 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
             })
         }
         timing.measure("verify_inventory") {
-            check(snapshot == rides() && nativeSnapshot == nativeRides() && epoch == sameBike.epoch()) {
+            check(snapshot == rides() && nativeSnapshot == nativeRides() && epoch == sameBike.epoch() &&
+                athlete == selectedAthlete()) {
                 "History, ownership or equipment changed during analysis; refresh required"
             }
+        }
+        if (cached == null && key != null) timing.measure("imported_cache_store") {
+            importedCache?.store(key, imported)
         }
         return timing.measure("aggregate") {
             val comparisons = HistoricalProgressionPolicy.comparisons(windows)
