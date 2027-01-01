@@ -76,9 +76,53 @@ function endurancePanel(parent,weeks){
   message(p,'Recorded active duration, not a measure of continuous aerobic capacity.');
   detailTable(p,'endurance',['Week (UTC)','Minutes'],points.map(x=>[x.date,num(x.value)]));
 }
+const recoveryReferences={
+  1:{max:50,low:12,typicalStart:16,typicalEnd:28,high:30,protocol:'Upright / active test cooldown',typical:'16–28 BPM',higher:'30–50+ BPM'},
+  2:{max:60,low:22,typicalStart:25,typicalEnd:45,high:50,protocol:'Seated post-peak stress test',typical:'25–45 BPM',higher:'50–60+ BPM'}
+};
+const utcDay=()=>new Date().toISOString().slice(0,10);
+function recoveryAge(date,today=utcDay()){
+  const days=(Date.parse(today+'T00:00:00Z')-Date.parse(date+'T00:00:00Z'))/86400000;
+  if(!Number.isInteger(days)||days<0)return 'Date unavailable';
+  return days===0?'Today':days===1?'1 day ago':days+' days ago';
+}
+function recoveryScale(parent,minute,value,id){
+  const ref=recoveryReferences[minute],metric=add(parent,'section',null,'recovery-value');
+  add(metric,'h3',minute+'-minute drop (HRR'+minute+')');
+  const width=400,left=9,right=391,span=right-left,x=v=>left+span*Math.max(0,Math.min(ref.max,v))/ref.max;
+  const known=Number.isFinite(value),label=known?'You: '+num(value)+' BPM':'No reading';
+  const root=svg('svg',{viewBox:'0 0 '+width+' 77',class:'recovery-scale',role:'img',
+    'aria-label':minute+'-minute heart rate drop: '+(known?num(value)+' BPM':'unavailable')+'. Illustrative reference scale, not a clinical classification.'});
+  const defs=svg('defs'),gradient=svg('linearGradient',{id,x1:'0%',x2:'100%',y1:'0%',y2:'0%'});
+  const stops=[[0,'#f04461'],[ref.low,'#fb795d'],[ref.typicalStart,'#f4cf58'],[ref.typicalStart,'#72dc68'],
+    [ref.typicalEnd,'#28cfa3'],[ref.typicalEnd,'#f4cf58'],[ref.high,'#f4cf58'],[ref.high,'#38bdf8'],[ref.max,'#5273ec']];
+  stops.forEach(([v,color])=>gradient.append(svg('stop',{offset:(100*v/ref.max)+'%','stop-color':color})));
+  defs.append(gradient);root.append(defs);
+  root.append(svg('rect',{x:left,y:40,width:span,height:16,rx:8,fill:'url(#'+id+')'}));
+  if(known){
+    const px=x(value),bubbleWidth=114,bx=Math.max(left+bubbleWidth/2,Math.min(right-bubbleWidth/2,px));
+    const color=value<=ref.low?'#fb795d':value<ref.typicalStart||value>ref.typicalEnd&&value<ref.high?'#f4cf58':value>=ref.high?'#63b4ff':'#66e59b';
+    root.append(svg('path',{d:'M '+(bx-5)+' 26 L '+px+' 36 L '+(bx+5)+' 26 Z',fill:color}));
+    root.append(svg('rect',{x:bx-bubbleWidth/2,y:3,width:bubbleWidth,height:25,rx:7,fill:'#17212b',stroke:color,'stroke-width':1.5}));
+    root.append(svg('text',{x:bx,y:20,'text-anchor':'middle',class:'recovery-marker-text'},label));
+    root.append(svg('circle',{cx:px,cy:48,r:8,fill:'#f8fafc',stroke:'#17212b','stroke-width':2}));
+    root.append(svg('circle',{cx:px,cy:48,r:10,fill:'none',stroke:color,'stroke-width':2}));
+  }else root.append(svg('text',{x:width/2,y:20,'text-anchor':'middle',class:'recovery-marker-text'},label));
+  root.append(svg('text',{x:left,y:72,class:'recovery-tick'},'0'));
+  root.append(svg('text',{x:right,y:72,'text-anchor':'end',class:'recovery-tick'},ref.max+'+ BPM'));
+  metric.append(root);
+  const legend=add(metric,'div',null,'recovery-legend');
+  [['low','Clinical test reference',ref.low+' BPM or less',ref.protocol],
+    ['typical','Typical reference',ref.typical,''],
+    ['higher','Higher / athletic reference',ref.higher,'']].forEach(([kind,title,range,detail])=>{
+    const item=add(legend,'div',null,'recovery-legend-item '+kind);
+    add(item,'strong',title);add(item,'span',range);
+    if(detail)add(item,'small',detail);
+  });
+  return metric;
+}
 function recoveryPanel(parent,recovery){
   const p=panel(parent,'Heart rate recovery',true);
-  message(p,'How much did your heart rate fall during cooldown?');
   const entries=Object.entries(recovery||{}).flatMap(([context,points])=>{
     const match=context.match(/^([12]) min · (.+)$/);
     if(!match)return [];
@@ -92,19 +136,19 @@ function recoveryPanel(parent,recovery){
     if(!groups.has(x.context))groups.set(x.context,new Map());
     groups.get(x.context).set(x.minute,x.value);
   });
-  message(p,'Latest '+(native.length?'native':'imported')+' recovery date · '+date+' (UTC)');
+  const age=add(p,'p','Latest '+(native.length?'native':'imported')+' recovery date · '+recoveryAge(date),'muted recovery-age');
+  age.title=date+' (UTC)';
+  let groupIndex=0;
   for(const [context,values] of groups){
     const block=add(p,'div',null,'recovery-group');
-    const label=context.split(' · ').slice(0,2).join(' · ');
-    add(block,'h3',label);
+    add(block,'p',context,'muted recovery-context');
     const metrics=add(block,'div',null,'recovery-metrics');
-    [1,2].forEach(minute=>{
-      const metric=add(metrics,'div',null,'recovery-value'),v=values.get(minute);
-      add(metric,'strong',Number.isFinite(v)?num(v)+' BPM':'—');
-      message(metric,'Drop after '+minute+' min');
-    });
+    [1,2].forEach(minute=>recoveryScale(metrics,minute,values.get(minute),'hrr-scale-'+groupIndex+'-'+minute));
+    groupIndex++;
   }
-  message(p,'Daily medians, not necessarily from one ride. Recorded and inferred cooldowns are shown separately. Full recovery history is in diagnostics.');
+  const note=add(p,'small','Illustrative ranges, not clinical classifications. Test cutoffs depend on recovery protocol. Daily medians, not necessarily from one ride.','recovery-note');
+  const link=add(note,'a',' Test reference');link.href='https://doi.org/10.1016/j.jacc.2008.05.003';
+  link.target='_blank';link.rel='noopener noreferrer';
 }
 function recoveryDiagnostics(parent,recovery){
   const p=panel(parent,'Full cooldown HR recovery history',true),contexts=Object.entries(recovery||{});
@@ -275,7 +319,7 @@ function clear(){
   exportControls();
 }
 function render(value){
-  const chartKey=JSON.stringify([value.athleteName,value.revision,value.generatedWallMs,value.algorithm,value.weeks,value.observed,value.aerobicPerformance,value.recovery,value.zoneMinutes,value.zoneRides,value.hrAtLoad,value.loadAtHr,value.drift,value.reasons,value.rides,value.nativeRides,value.importedRides,value.matchedWindows]);
+  const chartKey=JSON.stringify([utcDay(),value.athleteName,value.revision,value.generatedWallMs,value.algorithm,value.weeks,value.observed,value.aerobicPerformance,value.recovery,value.zoneMinutes,value.zoneRides,value.hrAtLoad,value.loadAtHr,value.drift,value.reasons,value.rides,value.nativeRides,value.importedRides,value.matchedWindows]);
   if(lastSnapshot&&lastSnapshot.athleteName!==value.athleteName){selectedBands.clear();detailsState.clear();byId('diagnostics').open=false;}
   if(chartKey!==lastChartKey){renderCharts(value);lastChartKey=chartKey;}
   const learningKey=JSON.stringify([value.athleteName,value.learning]);

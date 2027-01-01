@@ -104,6 +104,14 @@ class ProgressionHttpTest {
         assertTrue(js.contains("observed(diag,'Observed power at heart rate'"))
         assertTrue(js.contains("a.planId===rec.planId"))
         assertTrue(js.contains("Daily medians, not necessarily from one ride"))
+        assertTrue(js.contains("recoveryAge(date)"))
+        assertTrue(js.contains("utcDay(),value.athleteName"))
+        assertTrue(js.contains("age.title=date+' (UTC)'"))
+        assertTrue(js.contains("Illustrative ranges, not clinical classifications"))
+        assertTrue(js.contains("if(known){"))
+        assertTrue(js.contains("No reading"))
+        assertTrue(js.contains("values.get(minute)"))
+        assertTrue(folder.resolve("dashboard.css").readText().contains(".recovery-legend{display:grid"))
         assertTrue(js.contains("No fitness trend or percentage change is established"))
     }
 
