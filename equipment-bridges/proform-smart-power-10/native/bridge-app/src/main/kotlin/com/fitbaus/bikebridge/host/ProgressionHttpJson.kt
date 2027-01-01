@@ -40,6 +40,27 @@ internal object ProgressionHttpJson {
         }))
         .put("reasons", JSONObject(pilot.rejected))
 
+    private fun hrvObservation(row: StoredPreWorkoutHrv) = JSONObject()
+        .put("endedMs", row.endedWallMs).put("date", HistoricalProgressionPolicy.date(row.endedWallMs).toString())
+        .put("rmssdMs", row.rmssdMs).put("meanHrBpm", row.meanHrBpm)
+        .put("durationMs", row.durationMs).put("intervals", row.intervals).put("pairs", row.pairs)
+        .put("retransmits", row.retransmits).put("algorithm", row.algorithm)
+
+    private fun hrv(value: HrvProgression) = JSONObject()
+        .put("context", "Stationary pre-workout")
+        .put("baselineDays", HrvProgression.baselineDays).put("minimumBaselineDays", HrvProgression.minimumBaselineDays)
+        .put("trendDays", HrvProgression.trendDays).put("minimumTrendDays", HrvProgression.minimumTrendDays)
+        .put("baselineMethod", "prior log RMSSD mean ± sample standard deviation")
+        .put("baseline", JSONObject().put("days", value.baseline.days)
+            .put("lowerMs", value.baseline.lowerMs ?: JSONObject.NULL)
+            .put("upperMs", value.baseline.upperMs ?: JSONObject.NULL)
+            .put("comparison", value.baseline.comparison))
+        .put("daily", JSONArray(value.daily.map {
+            hrvObservation(it.observation).put("rollingMs", it.rollingMs ?: JSONObject.NULL)
+                .put("rollingDays", it.rollingDays)
+        }))
+        .put("observations", JSONArray(value.observations.map(::hrvObservation)))
+
     fun snapshot(snapshot: AthleteProgressionSnapshot, athleteName: String, learning: JSONObject): String {
         val p = snapshot.progression
         return JSONObject().put("schemaVersion", snapshot.schemaVersion).put("algorithm", snapshot.algorithm)
@@ -59,6 +80,7 @@ internal object ProgressionHttpJson {
             .put("observed", JSONObject().put("heartRate", observed(p.observed.heartRate))
                 .put("power", observed(p.observed.power)))
             .put("aerobicPerformance", aerobic(p.aerobic))
+            .put("hrv", hrv(p.hrv))
             .put("learning", learning).toString()
     }
 

@@ -111,9 +111,9 @@ function recoveryScale(parent,minute,value,id){
   root.append(svg('text',{x:right,y:72,'text-anchor':'end',class:'recovery-tick'},ref.max+'+ BPM'));
   metric.append(root);
   const legend=add(metric,'div',null,'recovery-legend');
-  [['low','Clinical test reference',ref.low+' BPM or less',ref.protocol],
-    ['typical','Typical reference',ref.typical,''],
-    ['higher','Higher / athletic reference',ref.higher,'']].forEach(([kind,title,range,detail])=>{
+  [['low','Clinical',ref.low+' BPM or less',ref.protocol],
+    ['typical','Typical',ref.typical,''],
+    ['higher','Athletic',ref.higher,'']].forEach(([kind,title,range,detail])=>{
     const item=add(legend,'div',null,'recovery-legend-item '+kind);
     add(item,'strong',title);add(item,'span',range);
     if(detail)add(item,'small',detail);
@@ -154,6 +154,77 @@ function recoveryDiagnostics(parent,recovery){
   if(!contexts.length)message(p,'No supported cooldown readings.');
   contexts.forEach(([context,points])=>{add(p,'h3',context);chart(p,points,'BPM');detailTable(p,'recovery'+context,['Date','BPM drop'],points.map(x=>[x.date,num(x.value)]));});
   message(p,'Active-clock drops, not a clinical recovery test. Raw, trace, recorded and inferred cooldowns remain separate.');
+}
+function hrvPanel(parent,hrv){
+  const p=panel(parent,'Pre-workout HRV',true);
+  const daily=list(hrv?.daily),latest=daily[daily.length-1],baseline=hrv?.baseline||{};
+  if(!latest){
+    message(p,'No qualifying pre-workout HRV yet.');
+    message(p,'Requires a compatible strap, stationary measurement and a completed workout. Missing or noisy data is not zero.');
+    return;
+  }
+  const header=add(p,'div',null,'hrv-header'),value=add(header,'div');
+  add(value,'strong',num(latest.rmssdMs)+' ms','pilot-value');
+  message(value,'RMSSD · stationary pre-workout');
+  const context=add(header,'div',null,'hrv-context');
+  const age=add(context,'p',recoveryAge(latest.date),'muted');age.title=new Date(latest.endedMs).toISOString();
+  add(context,'p',num(latest.meanHrBpm)+' BPM · '+num(latest.durationMs/1000)+'s');
+  if(Number.isFinite(baseline.lowerMs)&&Number.isFinite(baseline.upperMs)){
+    const range=add(p,'div',null,'hrv-baseline');
+    const state={below:'Below usual',within:'Within personal range',above:'Above usual',unclassified:'Not classified'}[baseline.comparison]||'Not classified';
+    add(range,'strong',state);
+    message(range,'Personal range '+num(baseline.lowerMs)+'–'+num(baseline.upperMs)+' ms · '+baseline.days+' prior days');
+    if(baseline.comparison!=='unclassified'){
+      const max=Math.max(1,baseline.upperMs*1.25,latest.rmssdMs*1.1),x=v=>10+380*Math.max(0,Math.min(1,v/max));
+      const root=svg('svg',{viewBox:'0 0 400 45',class:'hrv-range',role:'img','aria-label':state+'; personal range '+num(baseline.lowerMs)+' to '+num(baseline.upperMs)+' milliseconds'});
+      root.append(svg('rect',{x:10,y:12,width:380,height:12,rx:6,class:'hrv-range-track'}));
+      root.append(svg('rect',{x:x(baseline.lowerMs),y:12,width:Math.max(1,x(baseline.upperMs)-x(baseline.lowerMs)),height:12,rx:3,class:'hrv-range-band'}));
+      root.append(svg('circle',{cx:x(latest.rmssdMs),cy:18,r:7,class:'hrv-marker'}));
+      root.append(svg('text',{x:10,y:39,class:'recovery-tick'},'0'));
+      root.append(svg('text',{x:390,y:39,'text-anchor':'end',class:'recovery-tick'},num(max)+' ms'));
+      range.append(root);
+    }
+  }else message(p,'Building personal range · '+(baseline.days||0)+' / '+(hrv.minimumBaselineDays||10)+' prior measurement days');
+  hrvChart(p,daily.slice(-60));
+  if(Number.isFinite(latest.rollingMs))message(p,'7-day trend: '+num(latest.rollingMs)+' ms · '+latest.rollingDays+' measured days');
+  message(p,'First qualifying reading per UTC date. Personal range uses the prior 28 days of log RMSSD; not a readiness score. Above usual is not necessarily better.');
+}
+function hrvChart(parent,daily){
+  const w=640,h=220,l=54,r=14,t=16,b=44,iw=w-l-r,ih=h-t-b;
+  const values=daily.flatMap(d=>[d.rmssdMs,d.rollingMs]).filter(Number.isFinite);
+  if(!values.length)return;
+  const lo=Math.max(0,Math.min(...values)-Math.max(1,(Math.max(...values)-Math.min(...values))*.12));
+  const hi=Math.max(lo+1,Math.max(...values)+Math.max(1,(Math.max(...values)-Math.min(...values))*.12));
+  const y=v=>t+(hi-v)/(hi-lo)*ih,first=Date.parse(daily[0].date+'T00:00:00Z'),last=Date.parse(daily[daily.length-1].date+'T00:00:00Z');
+  const x=d=>last>first?l+(Date.parse(d.date+'T00:00:00Z')-first)/(last-first)*iw:l+iw/2;
+  const root=svg('svg',{viewBox:'0 0 '+w+' '+h,class:'chart',role:'img','aria-label':'Daily pre-workout RMSSD and seven-day geometric mean in milliseconds'});
+  for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,py=y(v);root.append(svg('line',{x1:l,y1:py,x2:w-r,y2:py,class:'gridline'}));root.append(svg('text',{x:l-6,y:py+4,'text-anchor':'end',class:'axis'},num(v)));}
+  const ticks=new Set([0,daily.length-1]);for(let i=1;i<4;i++)ticks.add(Math.round((daily.length-1)*i/4));
+  [...ticks].sort((a,b)=>a-b).forEach(i=>root.append(svg('text',{x:x(daily[i]),y:h-16,'text-anchor':daily.length===1?'middle':i===0?'start':i===daily.length-1?'end':'middle',class:'axis'},daily[i].date.slice(5))));
+  let segment=[];
+  function flush(){if(segment.length>1)root.append(svg('polyline',{points:segment.map(d=>x(d)+','+y(d.rollingMs)).join(' '),class:'hrv-trend-line'}));segment=[];}
+  daily.forEach(d=>{
+    if(!Number.isFinite(d.rollingMs)){flush();return;}
+    if(segment.length&&Date.parse(d.date+'T00:00:00Z')-Date.parse(segment[segment.length-1].date+'T00:00:00Z')>86400000)flush();
+    segment.push(d);
+  });flush();
+  daily.forEach(d=>{
+    const c=svg('circle',{cx:x(d),cy:y(d.rmssdMs),r:4,class:'observed-dot'});
+    c.append(svg('title',{},d.date+' · '+num(d.rmssdMs)+' ms'));root.append(c);
+    if(Number.isFinite(d.rollingMs)){
+      const q=svg('circle',{cx:x(d),cy:y(d.rollingMs),r:3,class:'hrv-trend-dot'});
+      q.append(svg('title',{},d.date+' · 7-day trend '+num(d.rollingMs)+' ms'));root.append(q);
+    }
+  });
+  parent.append(root);
+  const legend=add(parent,'div',null,'legend');add(legend,'span','Daily RMSSD');add(legend,'span','7-day trend','hrv-trend-key');
+}
+function hrvDiagnostics(parent,hrv){
+  const p=panel(parent,'Pre-workout HRV history',true),rows=list(hrv?.observations);
+  if(!rows.length){message(p,'No qualifying HRV observations.');return;}
+  detailTable(p,'hrv-history',['Recorded (UTC)','RMSSD ms','Mean HR BPM','RR seconds','Intervals','Pairs','Retransmits','Algorithm'],
+    rows.map(r=>[new Date(r.endedMs).toISOString(),num(r.rmssdMs),num(r.meanHrBpm),num(r.durationMs/1000),r.intervals,r.pairs,r.retransmits,r.algorithm]),'Show all qualifying measurements');
+  message(p,'Only completed, athlete-owned stationary observations. No exercise HRV or raw RR intervals.');
 }
 function observed(parent,title,series,bandUnit,unit,key){
   const p=panel(parent,title);
@@ -254,9 +325,11 @@ function renderCharts(value){
   endurancePanel(primary,weeks);
   consistencyPanel(primary,weeks);
   recoveryPanel(primary,value.recovery);
+  hrvPanel(primary,value.hrv);
   observed(diag,'Observed HR at reported power',list(value.observed?.heartRate),'W','BPM','hr-band');
   observed(diag,'Observed power at heart rate',list(value.observed?.power),'BPM','W','power-band');
   recoveryDiagnostics(diag,value.recovery);
+  hrvDiagnostics(diag,value.hrv);
   controlled(diag,'HR at matched reported workload',value.hrAtLoad,'BPM','Not enough comparable settled observations.','controlled-hr');
   controlled(diag,'Reported workload at matched HR',value.loadAtHr,'W','Not enough comparable settled observations.','controlled-power');
   controlled(diag,'HR drift at steady reported workload',value.drift,'BPM','No comparable imported ten-minute holds. Native drift is not yet calculated.','drift');
@@ -318,7 +391,7 @@ function clear(){
   exportControls();
 }
 function render(value){
-  const chartKey=JSON.stringify([utcDay(),value.athleteName,value.revision,value.generatedWallMs,value.algorithm,value.weeks,value.observed,value.aerobicPerformance,value.recovery,value.zoneMinutes,value.zoneRides,value.hrAtLoad,value.loadAtHr,value.drift,value.reasons,value.rides,value.nativeRides,value.importedRides,value.matchedWindows]);
+  const chartKey=JSON.stringify([utcDay(),value.athleteName,value.revision,value.generatedWallMs,value.algorithm,value.weeks,value.observed,value.aerobicPerformance,value.recovery,value.hrv,value.zoneMinutes,value.zoneRides,value.hrAtLoad,value.loadAtHr,value.drift,value.reasons,value.rides,value.nativeRides,value.importedRides,value.matchedWindows]);
   if(lastSnapshot&&lastSnapshot.athleteName!==value.athleteName){selectedBands.clear();detailsState.clear();byId('diagnostics').open=false;}
   if(chartKey!==lastChartKey){renderCharts(value);lastChartKey=chartKey;}
   const learningKey=JSON.stringify([value.athleteName,value.learning]);
