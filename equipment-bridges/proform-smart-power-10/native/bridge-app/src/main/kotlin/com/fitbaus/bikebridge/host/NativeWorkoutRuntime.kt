@@ -62,7 +62,12 @@ internal class NativeWorkoutRuntime(
         available = { scope -> !closed && athleteScope() == scope && !importState.get().running },
         load = { scope ->
             val db = NativeWorkoutDatabase(context.applicationContext)
-            try { db.readForAthlete(scope.athleteId) { db.historicalProgression(detailed = true) } }
+            try {
+                db.readForAthlete(scope.athleteId) {
+                    db.historicalProgression(detailed = true).copy(
+                        hrv = HrvProgression.build(db.preWorkoutHrvHistory(scope.athleteId)))
+                }
+            }
             finally { db.close() }
         },
     )

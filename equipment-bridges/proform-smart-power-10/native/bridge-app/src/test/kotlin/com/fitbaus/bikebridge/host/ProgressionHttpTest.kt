@@ -99,6 +99,11 @@ class ProgressionHttpTest {
         assertTrue(js.contains("endurancePanel(primary,weeks)"))
         assertTrue(js.contains("consistencyPanel(primary,weeks)"))
         assertTrue(js.contains("recoveryPanel(primary,value.recovery)"))
+        assertTrue(js.contains("hrvPanel(primary,value.hrv)"))
+        assertTrue(js.contains("hrvDiagnostics(diag,value.hrv)"))
+        assertTrue(js.contains("'Clinical',ref.low"))
+        assertTrue(js.contains("'Typical',ref.typical"))
+        assertTrue(js.contains("'Athletic',ref.higher"))
         assertTrue(js.contains("recoveryDiagnostics(diag,value.recovery)"))
         assertTrue(js.contains("observed(diag,'Observed HR at reported power'"))
         assertTrue(js.contains("observed(diag,'Observed power at heart rate'"))
@@ -130,6 +135,26 @@ class ProgressionHttpTest {
         assertTrue(json.isNull("loadAtHr"))
         assertFalse(text.contains(a.athleteId))
         assertFalse(text.contains(a.token))
+    }
+
+    @Test
+    fun hrvSnapshotAndCsvPreserveCompletedObservationAndMissingBaseline() {
+        val row = StoredPreWorkoutHrv(1798675200000L, 42.0, 75.0, 60000.0, 75, 74, 2,
+            PreWorkoutHrvCapture.ALGORITHM)
+        val snapshot = AthleteProgressionSnapshot(a, 8, 1798848000000L,
+            data().copy(hrv = HrvProgression.build(listOf(row))))
+        val encoded = ProgressionHttpJson.snapshot(snapshot, "Athlete", JSONObject())
+        val hrv = JSONObject(encoded).getJSONObject("hrv")
+        assertEquals(42.0, hrv.getJSONArray("daily").getJSONObject(0).getDouble("rmssdMs"))
+        assertEquals(75.0, hrv.getJSONArray("observations").getJSONObject(0).getDouble("meanHrBpm"))
+        assertTrue(hrv.getJSONObject("baseline").isNull("lowerMs"))
+        assertTrue(hrv.getJSONArray("daily").getJSONObject(0).isNull("rollingMs"))
+        val csv = ProgressionCsv.encode(encoded)
+        assertTrue(csv.contains("\"hrvObservation\",\"rmssdMs\""))
+        assertTrue(csv.contains("\"hrvDaily\",\"meanHrBpm\""))
+        assertFalse(csv.contains("\"hrvBaseline\",\"lowerMs\""))
+        assertFalse(encoded.contains(a.athleteId))
+        assertFalse(encoded.contains(a.token))
     }
 
     @Test

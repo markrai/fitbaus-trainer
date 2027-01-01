@@ -66,6 +66,28 @@ internal object ProgressionCsv {
                 row("recovery", "heartRateDrop", point.getDouble("value"), "BPM", point.getString("date"), context)
             }
         }
+        root.optJSONObject("hrv")?.let { hrv ->
+            val context = hrv.getString("context")
+            for (key in listOf("baselineDays", "minimumBaselineDays", "trendDays", "minimumTrendDays", "baselineMethod")) {
+                row("hrvPolicy", key, hrv.opt(key), if (key.endsWith("Days")) "days" else "", context = context)
+            }
+            hrv.optJSONObject("baseline")?.let { baseline ->
+                for ((key, unit) in listOf("days" to "days", "lowerMs" to "ms", "upperMs" to "ms", "comparison" to "")) {
+                    row("hrvBaseline", key, baseline.opt(key), unit, context = context)
+                }
+            }
+            for ((field, section) in listOf("observations" to "hrvObservation", "daily" to "hrvDaily")) {
+                for (item in objects(hrv.optJSONArray(field))) {
+                    val timestamp = Instant.ofEpochMilli(item.getLong("endedMs")).toString()
+                    val source = context + " · " + item.getString("algorithm")
+                    for ((key, unit) in listOf("rmssdMs" to "ms", "meanHrBpm" to "BPM", "durationMs" to "ms",
+                        "intervals" to "beats", "pairs" to "pairs", "retransmits" to "intervals",
+                        "rollingMs" to "ms", "rollingDays" to "days")) {
+                        row(section, key, item.opt(key), unit, timestamp, source)
+                    }
+                }
+            }
+        }
         val zones = root.getJSONArray("zoneMinutes")
         if (root.getInt("zoneRides") > 0) for (i in 0 until zones.length()) {
             row("reportedZones", "zoneMinutes", zones.getDouble(i), "min", context = "Z" + (i + 1))

@@ -185,3 +185,21 @@ joined to their original owner. Existing imported cache and Analytics
 unchanged. No raw RR retained. HRV.3 will consume completed observations;
 no readiness or portal changes yet. Verify actual yield on the bike
 and adjust acquisition policy if overly restrictive.
+
+### HRV.3 implementation
+
+The shared progression snapshot includes completed owner-scoped HRV
+observations, deterministic first measurement per UTC date, and a
+seven-calendar-day geometric mean of positive RMSSD (minimum three
+measurement days). Latest daily measurement is compared with the
+preceding 28 calendar days, excluding the latest date, using exp(mean
+log RMSSD ± sample standard deviation) after ten positive daily
+measurements. Zero RMSSD is retained but not log-transformed or
+classified. Same algorithm only; measurement time and quality retained.
+The range is descriptive, not a clinical normal range or readiness
+score. It does not control workouts. A no-data state does not infer
+whether the athlete has a BPM-only strap. The portal shows date age,
+mean HR, measurement duration, personal range and dated trend;
+diagnostics and JSON/CSV retain all qualified observations. No new
+poller, database migration, imported cache change or Analytics change.
+Physical yield and visual verification pending.
