@@ -158,3 +158,30 @@ causality. Keep VO2 assessment migration separate.
 HRV0_CONTRACT_READY. No architecture blocker to HRV.1. Real RR
 packet quality, stable reachability on the user's strap, idle motion
 freshness and useful resting acquisition yield remain unverified.
+
+### HRV.2 implementation
+
+HRV.1 merged and the user confirmed live HRV appeared while idle.
+Acquire on the existing USB poll before the running-only recording gate.
+Require fresh zero RPM and zero reported watts, controller Idle, ready
+runtime, selected athlete and fresh native HR/RR generation. Require
+150 seconds of uninterrupted stationary polling (gap at most 3 seconds)
+and a fresh stable rolling window with 59–62 seconds accepted RR,
+zero physiological rejects, suspect intervals or continuity breaks,
+and all adjacent pairs accounted for. Mean HR is derived from accepted
+RR intervals, not a separate resting HR test. Retain receipt-time
+approximation, not ECG timestamps. Exclude the first 30 minutes after
+the most recent terminal workout as a conservative post-exercise
+heuristic, not a validated recovery period. Never infer seated posture.
+No explicit countdown or mandatory waiting period.
+
+Schema 11 adds one optional workout-linked summary with cascade delete.
+Capture at start, attach after the workout start transaction succeeds,
+on the same serialized worker; optional insert failure must not stop
+the workout. A crash between start and attachment may lose the optional
+measurement. Discard explicitly removes the row in the existing
+transaction; history deletion cascades. Read only completed sessions
+joined to their original owner. Existing imported cache and Analytics
+unchanged. No raw RR retained. HRV.3 will consume completed observations;
+no readiness or portal changes yet. Verify actual yield on the bike
+and adjust acquisition policy if overly restrictive.

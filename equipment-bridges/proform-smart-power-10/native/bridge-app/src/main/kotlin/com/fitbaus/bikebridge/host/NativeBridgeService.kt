@@ -117,7 +117,8 @@ class NativeBridgeService : Service() {
                 controllerWorkout?.view()?.canResumeRecording == true &&
                 current.machine.maxResistanceLevel >= 15.0 &&
                 current.rpm.current && current.resistance.current
-        }, controllerWorkout = controllerWorkout, stagingControl = stagingControl, onAthleteSelected = { scope, onlyAthlete ->
+        }, controllerWorkout = controllerWorkout, stagingControl = stagingControl,
+            readHrv = { scope -> chestStrap?.hrvFor(scope) }, onAthleteSelected = { scope, onlyAthlete ->
             handler.post {
                 if (workouts?.athleteScope() == scope) chestStrap?.bindAthlete(scope, onlyAthlete)
             }

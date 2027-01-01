@@ -41,6 +41,7 @@ internal class NativeWorkoutRuntime(
     private val controllerWorkout: ControllerWorkoutLifecycle? = null,
     private val stagingControl: StagingWorkoutControl? = null,
     private val onAthleteSelected: (AthleteScope, Boolean) -> Unit = { _, _ -> },
+    private val readHrv: (AthleteScope) -> com.fitbaus.workout.NativeHrvSnapshot? = { null },
 ) : AutoCloseable {
     private val epoch = UUID.randomUUID().toString()
     private val sequence = AtomicLong()
@@ -54,6 +55,7 @@ internal class NativeWorkoutRuntime(
     )
     private val bike = AtomicReference(BikeReadings(null, null, null))
     private val database = NativeWorkoutDatabase(context)
+    private val preWorkoutHrv = PreWorkoutHrvCapture()
     private val preferences = AthleteWorkoutPreferences(context)
     private val recommendationLoader = WorkoutRecommendationLoader(context)
     private val progressionService = AthleteProgressionService(
@@ -198,6 +200,7 @@ internal class NativeWorkoutRuntime(
             preferredWorkout = runCatching { preferences.read(athlete.id) }.getOrNull()
             adaptivePreference = athlete.id to runCatching { preferences.adaptiveEnabled(athlete.id) }.getOrDefault(false)
             database.clearPending()
+            preWorkoutHrv.reset()
             resetBikeReadings()
             advisoryEngine.reset()
             recordingPolicy.clear()
@@ -405,8 +408,24 @@ internal class NativeWorkoutRuntime(
 
     fun observeBike(rpm: Int?, watts: Int?, resistance: Int?, resistancePolled: Boolean,
         actual: Int? = null, actualPolled: Boolean = false) {
-        if (closed || latest.session?.status != WorkoutStatus.RUNNING || !latest.ready) return
+        if (closed) return
         val now = SystemClock.elapsedRealtime()
+        val current = latest
+        val owner = athleteScope()
+        val wall = System.currentTimeMillis()
+        val recentlyFinished = current.session?.endedWallMs?.let {
+            wall - it < PreWorkoutHrvCapture.POST_WORKOUT_QUIET_MS
+        } == true
+        val stationary = current.ready && !current.storageError && current.session?.terminal != false &&
+            !importState.get().running && !recentlyFinished && controllerWorkout?.view()?.canStart == true &&
+            rpm == 0 && watts == 0 && owner != null
+        if (stationary) {
+            val hr = readHeartRate()
+            val reading = if (hr == null) null else readHrv(owner)
+            preWorkoutHrv.observe(owner, hr?.sourceSampleId?.substringBeforeLast('-'), athleteScope() == owner,
+                SystemClock.elapsedRealtime(), System.currentTimeMillis(), reading)
+        } else preWorkoutHrv.reset()
+        if (current.session?.status != WorkoutStatus.RUNNING || !current.ready) return
         val old = bike.get()
         val id = "$epoch:${old.continuity}:${sequence.incrementAndGet()}"
         bike.compareAndSet(old, BikeReadings(rpm?.let { WorkoutMetricReading(it, id, now, WorkoutEvidenceSource.CONTROLLER_CADENCE) },
@@ -418,6 +437,7 @@ internal class NativeWorkoutRuntime(
     }
 
     fun clearBike() {
+        preWorkoutHrv.reset()
         stagingControl?.cancel("Bike telemetry lost")
         resetBikeReadings()
     }
@@ -534,6 +554,8 @@ internal class NativeWorkoutRuntime(
         if (!current.ready) return WorkoutResult.STORAGE_FAILED
         if (current.session?.terminal == false || closed || !runCatching { capacityAvailable() }.getOrDefault(false))
             return WorkoutResult.REJECTED
+        val owner = athleteScope()
+        val candidate = preWorkoutHrv.take(owner, SystemClock.elapsedRealtime())
         if (!controller.start()) return WorkoutResult.REJECTED
         if (closed) {
             controller.endWhenStationary()
@@ -542,7 +564,13 @@ internal class NativeWorkoutRuntime(
         recordingPolicy.clear()
         val result = start(plan)
         if (result != WorkoutResult.APPLIED) controller.endWhenStationary()
-        else if (plan != null) view().session?.let { stagingControl?.startAutomatic(it.id) }
+        else view().session?.let { session ->
+            if (candidate != null && athleteScope() == owner && candidate.scope == owner) {
+                runCatching { database.attachPreWorkoutHrv(session, candidate) }
+                    .onFailure { Log.w(TAG, "Pre-workout HRV could not be saved") }
+            }
+            if (plan != null) stagingControl?.startAutomatic(session.id)
+        }
         return result
     }
 
@@ -714,6 +742,7 @@ internal class NativeWorkoutRuntime(
     override fun close() {
         if (closed) return
         closed = true
+        preWorkoutHrv.reset()
         recommendationLoader.close()
         progressionService.close()
         cancelStagingTest()

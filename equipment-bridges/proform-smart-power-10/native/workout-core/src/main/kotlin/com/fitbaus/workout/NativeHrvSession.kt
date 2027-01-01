@@ -21,6 +21,9 @@ public data class NativeHrvSnapshot(
     public val retransmittedIntervals: Int,
     public val continuityBreaks: Int,
     public val rrAdvertised: Boolean,
+    public val meanHrBpm: Double? = null,
+    public val lastAcceptedElapsedMs: Long? = null,
+    public val generation: Long? = null,
 ) {
     public val displayValue: Int? get() =
         rmssdMs?.takeIf { state == NativeHrvState.LIVE || state == NativeHrvState.STABLE }?.roundToInt()
@@ -188,7 +191,9 @@ public class NativeHrvSession {
         }
         val rmssd = if (ready && pairs > 0) sqrt(sumSquares / pairs) else null
         return NativeHrvSnapshot(state, rmssd, duration, beats.size, pairs, rejected, suspects,
-            retransmitted, breaks, advertised)
+            retransmitted, breaks, advertised,
+            if (duration > 0) 60_000.0 * beats.size / duration else null,
+            lastAcceptedReceipt, token)
     }
 
     private fun breakContinuity(at: Long) {
