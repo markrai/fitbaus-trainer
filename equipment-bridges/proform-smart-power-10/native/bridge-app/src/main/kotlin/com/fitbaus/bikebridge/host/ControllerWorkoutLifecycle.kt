@@ -56,8 +56,9 @@ internal object ControllerWorkoutTransition {
         if (!valid()) return unknown("Controller request cancelled")
         val before = read() ?: return unknown("Controller preflight unavailable")
         if (!valid()) return unknown("Controller request cancelled")
-        if (!before.stationary) return known(before, "Stop pedaling before changing the bike session")
         if (intent == ControllerWorkoutIntent.Start) {
+            if (before.rpm == null || before.watts == null || before.rpm < 0L || before.watts < 0L)
+                return known(before, "Start requires fresh valid motion readings")
             if (owned || before.mode != WorkoutMode.IDLE || before.requestedZero != true ||
                 before.lockout != false || before.pauseTimeout != 120L
             ) return known(before, "Start requires Idle, requested level 0, lockout off and baseline pause timeout")
@@ -67,6 +68,7 @@ internal object ControllerWorkoutTransition {
             if (after?.mode != WorkoutMode.RUNNING || !valid()) return unknown("Running readback not confirmed")
             return ControllerWorkoutOutcome(true, WorkoutMode.RUNNING, true, "Bike session Running")
         }
+        if (!before.stationary) return known(before, "Stop pedaling to end the bike session")
         if (before.mode == WorkoutMode.IDLE) {
             val detail = if (before.requestedZero == true) "Bike session already Idle; requested level 0"
                 else "Bike session already Idle; requested level 0 not confirmed"

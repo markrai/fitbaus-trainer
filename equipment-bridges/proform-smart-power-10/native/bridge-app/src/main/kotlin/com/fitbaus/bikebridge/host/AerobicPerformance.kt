@@ -15,11 +15,11 @@ internal data class AerobicPilot(val rides: List<AerobicRide> = emptyList(),
 internal data class AerobicFit(val ride: AerobicRide? = null, val reason: String? = null)
 
 internal object AerobicPerformance {
-    const val algorithm = "reference-hr-pilot-v1"
+    const val algorithm = "reference-hr-pilot-v2"
     const val referenceHr = 130
     const val lagSeconds = 45
     const val startSecond = 300
-    const val endSecond = 900
+    const val endSecond = 2100
     const val feasibilityRides = 8
     private const val MIN_MINUTES = 5
     private const val MIN_PAIRED = 45

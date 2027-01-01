@@ -27,6 +27,8 @@ internal object ProgressionHttpJson {
         .put("lagSeconds", AerobicPerformance.lagSeconds)
         .put("startSecond", AerobicPerformance.startSecond)
         .put("endSecond", AerobicPerformance.endSecond)
+        .put("maxPausedSeconds", ProgressionContinuity.MAX_PAUSED_MS / 1000)
+        .put("resumeSettleSeconds", ProgressionContinuity.RESUME_SETTLE_SECONDS)
         .put("feasibilityRides", AerobicPerformance.feasibilityRides)
         .put("equipmentConfirmed", pilot.equipmentConfirmed)
         .put("status", "experimental")
