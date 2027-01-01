@@ -24,6 +24,8 @@ import com.fitbaus.workout.HeartRateMeasurementParser
 import com.fitbaus.workout.HeartRateReconnectBudget
 import com.fitbaus.workout.NativeHeartRateEvidence
 import com.fitbaus.workout.NativeHeartRateObservation
+import com.fitbaus.workout.NativeHrvSession
+import com.fitbaus.workout.NativeHrvSnapshot
 import java.util.UUID
 
 internal data class ChestStrapDevice(val address: String, val name: String)
@@ -43,6 +45,7 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
     private val adapter get() = (app.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
     private val epoch = UUID.randomUUID().toString()
     private val evidence = NativeHeartRateEvidence { epoch }
+    private val hrv = NativeHrvSession()
     private val retries = HeartRateReconnectBudget()
     @Volatile private var boundScope: AthleteScope? = null
     private var address: String? = null
@@ -101,6 +104,12 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
     }
 
     fun reading(): NativeHeartRateObservation? = readingFor(boundScope)
+
+    fun hrvFor(scope: AthleteScope?): NativeHrvSnapshot? {
+        if (scope == null || boundScope != scope) return null
+        val snapshot = hrv.snapshot(SystemClock.elapsedRealtime())
+        return snapshot.takeIf { boundScope == scope }
+    }
 
     fun view(): ChestStrapView = ChestStrapView(
         if (address == null) null else name ?: "Remembered chest strap",
@@ -268,6 +277,7 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
                     return@post
                 }
                 subscribed = true
+                hrv.connect(token, SystemClock.elapsedRealtime())
                 status = "Waiting for heart rate"
                 armTimeout("No valid heart-rate notifications", 15_000)
             }
@@ -280,11 +290,18 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
             val received = SystemClock.elapsedRealtime()
             handler.post {
                 if (!current(token, connection) || !subscribed) return@post
-                val parsed = try { HeartRateMeasurementParser.parse(bytes) } catch (_: IllegalArgumentException) { return@post }
-                if (!evidence.accept(token, parsed.bpm, received)) return@post
+                val parsed = try { HeartRateMeasurementParser.parse(bytes) } catch (_: IllegalArgumentException) {
+                    hrv.receive(token, null, received)
+                    return@post
+                }
+                if (!evidence.accept(token, parsed.bpm, received)) {
+                    hrv.receive(token, null, received)
+                    return@post
+                }
                 retries.reset()
                 status = "Connected"
                 armTimeout("Heart-rate notifications stopped", 15_000)
+                hrv.receive(token, parsed, received)
             }
         }
     }
@@ -322,6 +339,7 @@ internal class NativeChestStrap private constructor(context: Context) : AutoClos
         pendingTimeout?.let(handler::removeCallbacks)
         pendingTimeout = null
         generation = evidence.begin()
+        hrv.disconnect()
         subscribed = false
         val old = gatt
         gatt = null
