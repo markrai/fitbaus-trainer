@@ -66,7 +66,11 @@ class NativeWorkoutPanelTest {
         assertFalse(panel.contains("cancelStagingTest()"))
         assertFalse(source("NativeBridgeActivity").contains("cancelStagingControl()"))
         assertTrue(runtime.contains("stagingControl?.pauseAutomatic()"))
-        assertTrue(runtime.contains("else if (plan != null) view().session?.let { stagingControl?.startAutomatic(it.id) }"))
+        val start = runtime.substringAfter("private fun WorkoutCoordinator.startControllerWorkout(").substringBefore("private fun submit(")
+        assertTrue(start.contains("if (result != WorkoutResult.APPLIED) controller.endWhenStationary()"))
+        assertTrue(start.contains("else view().session?.let { session ->"))
+        assertTrue(start.contains("if (plan != null) stagingControl?.startAutomatic(session.id)"))
+        assertTrue(start.indexOf("val result = start(plan)") < start.indexOf("stagingControl?.startAutomatic(session.id)"))
         for (diagnostic in listOf("Advisory only", "STAGING ONLY", "Test once", "fixed legacy HR targets", "field 2 R")) {
             assertFalse(panel.contains(diagnostic), diagnostic)
         }
@@ -216,8 +220,12 @@ class NativeWorkoutPanelTest {
     fun workoutSamplesAreSeparateAndMigrationIsAdditive() {
         val store = source("NativeWorkoutDatabase")
         assertTrue(store.contains("databaseName: String = \"fitbaus-workouts.db\""))
-        assertTrue(store.contains("databaseName, null, 10"))
-        assertTrue(store.contains("oldVersion in 1..9 && newVersion == 10"))
+        assertTrue(store.contains("databaseName, null, 11"))
+        assertTrue(store.contains("oldVersion in 1..10 && newVersion == 11"))
+        assertTrue(store.contains("if (oldVersion < 10) expandAthleteIdentity(db)"))
+        assertTrue(store.contains("CREATE TABLE pre_workout_hrv"))
+        assertTrue(store.contains("REFERENCES workout_session(id) ON DELETE CASCADE"))
+        assertTrue(store.contains("createPreWorkoutHrv(db)"))
         assertTrue(store.contains("ALTER TABLE workout_session ADD COLUMN frozen_plan TEXT"))
         assertTrue(store.contains("ALTER TABLE workout_session ADD COLUMN early_cooldown_ms INTEGER"))
         assertTrue(store.contains("PRIMARY KEY(session_id, active_sec, metric)"))
