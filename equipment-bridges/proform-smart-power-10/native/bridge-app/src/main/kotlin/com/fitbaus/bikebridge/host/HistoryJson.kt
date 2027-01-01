@@ -35,7 +35,12 @@ internal object HistoryJson {
         }
 
         private fun space() {
-            while (at < text.length && text[at] in " \t\r\n") at++
+            while (at < text.length) {
+                when (text[at]) {
+                    ' ', '\t', '\r', '\n' -> at++
+                    else -> return
+                }
+            }
         }
 
         private fun take(c: Char): Boolean {
@@ -95,11 +100,25 @@ internal object HistoryJson {
 
         private fun string(): String {
             historyRequire(at < text.length && text[at++] == '"', "Expected JSON string")
-            val out = StringBuilder()
+            val start = at
+            while (at < text.length) {
+                val c = text[at++]
+                if (c == '"') return text.substring(start, at - 1)
+                if (c < ' ') throw HistoryFormatException("Unescaped JSON control character")
+                if (c == '\\') {
+                    val out = StringBuilder().append(text, start, at - 1)
+                    at--
+                    return escapedString(out)
+                }
+            }
+            throw HistoryFormatException("Unterminated JSON string")
+        }
+
+        private fun escapedString(out: StringBuilder): String {
             while (at < text.length) {
                 val c = text[at++]
                 if (c == '"') return out.toString()
-                historyRequire(c >= ' ', "Unescaped JSON control character")
+                if (c < ' ') throw HistoryFormatException("Unescaped JSON control character")
                 if (c != '\\') {
                     out.append(c)
                     continue

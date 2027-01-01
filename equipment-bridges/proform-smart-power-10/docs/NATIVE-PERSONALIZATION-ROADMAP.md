@@ -1300,3 +1300,29 @@ Do not restart during a ride. Determine the largest measured stage
 before proposing further optimization. No performance target is
 claimed until physical evidence exists. AP.3 continues independently;
 no UI, schema, Analytics or prescription change.
+
+## WEB.P1 - Strict JSON hot-path optimization
+
+Physical WEB.P0 timing on 2026-12-31: total 95,745 ms; imported
+bike processing 66,634 ms (17,470 rows), imported HR processing
+15,583 ms (30,341 rows), imported summary decode 9,836 ms
+(89 summaries). Native aerobic regression 66 ms. The three
+imported stages account for 96.1% of elapsed time. The measured
+telemetry stages combine cursor access, strict decode and validation,
+so their individual costs have not yet been established.
+
+Reduce allocation and per-character work in the shared strict JSON
+parser: return ordinary unescaped strings from the original text,
+allocate a builder only on encountering an escape, and scan JSON
+whitespace directly. Keep strict UTF-8, control characters, escapes,
+duplicate keys, numeric and nesting limits unchanged. Add fixtures for
+plain and escaped text, Unicode, malformed UTF-8 and rejected input.
+No trusted-column shortcut or bypass of original-row validation.
+
+Record nested imported_hr_decode/consume and imported_bike_decode/
+consume elapsed times and calls. These are subsets of their parent
+stage, not additive to total. Parent minus child times approximates
+cursor access and remaining overhead; consumers include provenance
+and timestamp validation. Retest on the same retained data and
+compare exported metrics. No claimed speedup until physical
+measurement; no schema, cache, Analytics or physiological changes.

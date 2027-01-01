@@ -113,6 +113,8 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
         consume: (Long, Map<*, *>) -> Unit) {
         val column = requireNotNull(store.secondColumn)
         val stage = if (store == HistoryStore.HR) "imported_hr" else "imported_bike"
+        val decodeStage = stage + "_decode"
+        val consumeStage = stage + "_consume"
         var rows = 0L
         try {
             timing.measure(stage) {
@@ -122,9 +124,12 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase) {
                     while (cursor.moveToNext()) {
                         if (Thread.currentThread().isInterrupted) throw InterruptedException()
                         rows++
-                        val row = HistoryJson.parse(cursor.getBlob(1)).historyObject()
+                        val raw = cursor.getBlob(1)
                         val second = cursor.getLong(0)
-                        if (row["session_id"] == ride.id && row[column] == second) consume(second, row)
+                        val row = timing.measure(decodeStage) { HistoryJson.parse(raw).historyObject() }
+                        timing.measure(consumeStage) {
+                            if (row["session_id"] == ride.id && row[column] == second) consume(second, row)
+                        }
                     }
                 }
             }
