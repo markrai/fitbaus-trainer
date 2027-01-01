@@ -27,6 +27,9 @@ import java.util.UUID
 internal class NativeWorkoutDatabase(context: Context, databaseName: String = "fitbaus-workouts.db") :
     SQLiteOpenHelper(context.applicationContext, databaseName, null, 10), WorkoutRepository {
     private val filesDir = context.applicationContext.filesDir
+    private val importedProgressionCache = if (databaseName == "fitbaus-workouts.db")
+        ImportedProgressionCache(java.io.File(context.applicationContext.cacheDir, "imported-progression.cache"))
+        else null
     private val evidence = WorkoutEvidenceBuffer()
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -359,7 +362,8 @@ internal class NativeWorkoutDatabase(context: Context, databaseName: String = "f
     fun recommendationHistory(athleteId: String, now: Long): List<RecommendationRide> =
         readForAthlete(athleteId) { RecommendationHistoryReader(readableDatabase).read(athleteId, now) }
 
-    fun historicalProgression(detailed: Boolean): HistoricalProgression = HistoricalProgressionReader(readableDatabase).read(detailed)
+    fun historicalProgression(detailed: Boolean): HistoricalProgression =
+        HistoricalProgressionReader(readableDatabase, importedProgressionCache).read(detailed)
 
     fun historicalProfileOverview(): HistoricalProfileOverview = HistoricalProfileOverviewReader(readableDatabase).read()
 
