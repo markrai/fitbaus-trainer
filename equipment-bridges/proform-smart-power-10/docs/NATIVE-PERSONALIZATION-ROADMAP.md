@@ -1438,3 +1438,31 @@ requires stationary readback before Results/Idle. Physically qualify
 moving Start in Freestyle and structured workouts at unloaded
 comfortable cadence; if rejected or unresolved, do not retry writes
 automatically. No new resistance authority.
+
+### AP.3R.1 - Segment-local aerobic continuity
+
+Physical replay after #322 confirmed recovery of 1,795 paired
+seconds in six HR and six power bands for the 37.9-minute January 1
+Freestyle ride. Aerobic v2 still rejected it because the bike
+generation changes on recording pause. The earlier synthetic split
+test had not reproduced that change. December 29 qualified at
+67.4 W; AP.3 stood at one of eight.
+
+Aerobic v3 checks both source generations within each admitted work
+segment, not across independent safe segments. A minute may not
+combine samples from different segments; lagged pairs must remain
+within one segment. Unexplained changes within an admitted segment
+still reject the ride. Retain the reference, scoring interval, pause
+threshold, settling time, pairing and regression rules. Regression
+tests include elapsed receipt offsets and changed source generations
+for both HR and bike readings, an unsplit negative control, and a
+generation-only continuity boundary.
+
+The independent replay's hypothetical 91.6 W estimate (R² 0.65,
+11.8 W error) is sensitive to the hard effort near minutes 31–32;
+without that effort the estimate is about 80 W with R² 0.27.
+Neither the larger qualifying count nor the difference from
+December 29 proves improved fitness. AP.4 must investigate
+sensitivity to brief high efforts and drift before any trend claim.
+The measured 6.6-second cached run is a single observation;
+do not add further optimization without repeated timings.

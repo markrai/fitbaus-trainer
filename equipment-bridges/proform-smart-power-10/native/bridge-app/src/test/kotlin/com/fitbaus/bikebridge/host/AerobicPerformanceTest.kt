@@ -71,6 +71,43 @@ class AerobicPerformanceTest {
     }
 
     @Test
+    fun realPauseChangesBothGenerationsButDoesNotInvalidateSeparateSafeSegments() {
+        val hr = mutableMapOf<Long, AerobicReading>()
+        val watts = mutableMapOf<Long, AerobicReading>()
+        val rpm = mutableMapOf<Long, AerobicReading>()
+        val pauseSecond = 1483L
+        fun received(second: Long) = second * 1000 + if (second >= pauseSecond) 11_600 else 0
+        fun generation(second: Long) = if (second >= pauseSecond) 2 else 1
+        for (second in 0L until 2274L) {
+            val heart = 110.0 + ((second - 300).coerceAtLeast(0) / 60)
+            val later = second + AerobicPerformance.lagSeconds
+            val laterHeart = 110.0 + ((later - 300).coerceAtLeast(0) / 60)
+            hr[second] = AerobicReading(heart, received(second), "strap" + generation(second) + "-$second")
+            val id = "run:" + generation(second) + ":$second"
+            watts[second] = AerobicReading(2 * laterHeart - 170, received(second), id)
+            rpm[second] = AerobicReading(70.0, received(second), id)
+        }
+        val safe = ProgressionContinuity.safeRanges(watts, rpm)
+        assertEquals(listOf(60L..1482L, 1543L..2273L), safe)
+        val ranges = ProgressionContinuity.intersect(listOf(300L until 2154L), safe)
+        val ride = requireNotNull(AerobicPerformance.estimate(day, true, ranges, hr, watts, rpm).ride)
+        assertEquals(90.0, ride.watts, 0.000001)
+        assertTrue(ride.minutes >= 25)
+        assertTrue(ride.pairedSeconds < 1800)
+        val unsplit = AerobicPerformance.estimate(day, true, listOf(300L until 2154L), hr, watts, rpm)
+        assertNull(unsplit.ride)
+        assertEquals("Telemetry continuity changed within work segment", unsplit.reason)
+    }
+
+    @Test
+    fun doesNotJoinPartialMinutesAcrossSeparateWorkSegments() {
+        val result = estimate(ranges = listOf(255L..619L, 621L..899L))
+        val ride = requireNotNull(result.ride)
+        assertEquals(9, ride.minutes)
+        assertEquals(534, ride.pairedSeconds)
+    }
+
+    @Test
     fun partialWorkCanQualifyWithoutFillingMissingMinutes() {
         val ride = requireNotNull(estimate(ranges = listOf(255L until 660L)).ride)
         assertEquals(6, ride.minutes)
