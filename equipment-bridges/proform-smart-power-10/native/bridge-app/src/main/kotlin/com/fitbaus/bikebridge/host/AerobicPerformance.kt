@@ -15,7 +15,7 @@ internal data class AerobicPilot(val rides: List<AerobicRide> = emptyList(),
 internal data class AerobicFit(val ride: AerobicRide? = null, val reason: String? = null)
 
 internal object AerobicPerformance {
-    const val algorithm = "reference-hr-pilot-v2"
+    const val algorithm = "reference-hr-pilot-v3"
     const val referenceHr = 130
     const val lagSeconds = 45
     const val startSecond = 300
@@ -25,7 +25,7 @@ internal object AerobicPerformance {
     private const val MIN_PAIRED = 45
 
     private data class PairSample(val second: Long, val hr: Double, val watts: Double, val rpm: Double,
-        val hrGeneration: String, val bikeGeneration: String)
+        val hrGeneration: String, val bikeGeneration: String, val segment: Int)
     private data class Minute(val hr: Double, val watts: Double, val rpm: Double, val seconds: Int)
 
     fun estimate(date: LocalDate, freestyle: Boolean, work: List<LongRange>,
@@ -37,7 +37,8 @@ internal object AerobicPerformance {
         val bikeIds = hashSetOf<String>()
         for (second in startSecond.toLong() until endSecond.toLong()) {
             val earlier = second - lagSeconds
-            if (work.none { second in it && earlier in it }) continue
+            val segment = work.indexOfFirst { second in it && earlier in it }
+            if (segment < 0) continue
             val heart = hr[second] ?: continue
             val power = watts[earlier] ?: continue
             val cadence = rpm[earlier] ?: continue
@@ -51,12 +52,15 @@ internal object AerobicPerformance {
             if (heart.sourceId in heartIds || power.sourceId in bikeIds) continue
             heartIds.add(heart.sourceId)
             bikeIds.add(power.sourceId)
-            pairs.add(PairSample(second, heart.value, power.value, cadence.value, heartGeneration, bikeGeneration))
+            pairs.add(PairSample(second, heart.value, power.value, cadence.value, heartGeneration, bikeGeneration, segment))
         }
-        if (pairs.map { it.hrGeneration }.distinct().size > 1 ||
-            pairs.map { it.bikeGeneration }.distinct().size > 1) return reject("Telemetry continuity changed")
+        if (pairs.groupBy { it.segment }.values.any { rows ->
+                rows.map { it.hrGeneration }.distinct().size > 1 ||
+                    rows.map { it.bikeGeneration }.distinct().size > 1
+            }) return reject("Telemetry continuity changed within work segment")
         val minutes = pairs.groupBy { (it.second - startSecond) / 60 }.values.mapNotNull { rows ->
-            if (rows.size < MIN_PAIRED || rows.zipWithNext().any { (a, b) -> b.second - a.second > 5 } ||
+            if (rows.size < MIN_PAIRED || rows.map { it.segment }.distinct().size != 1 ||
+                rows.zipWithNext().any { (a, b) -> b.second - a.second > 5 } ||
                 rows.zipWithNext().any { (a, b) -> b.second - a.second <= 2 && abs(a.hr - b.hr) > 20 }) null
             else Minute(rows.map { it.hr }.average(), rows.map { it.watts }.average(),
                 rows.map { it.rpm }.average(), rows.size)

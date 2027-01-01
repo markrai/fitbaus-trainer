@@ -36,6 +36,16 @@ class ProgressionContinuityTest {
     }
 
     @Test
+    fun sourceGenerationChangeSplitsEvenWithoutAnOffsetJump() {
+        val power = (0L..300L).associateWith {
+            val generation = if (it < 150L) 1 else 2
+            AerobicReading(90.0, it * 1000, "run:$generation:$it")
+        }
+        val cadence = power.mapValues { (_, reading) -> reading.copy(value = 70.0) }
+        assertEquals(listOf(60L..149L, 210L..300L), ProgressionContinuity.safeRanges(power, cadence))
+    }
+
+    @Test
     fun unknownGapsAndSourceMismatchCannotCreateContinuousEvidence() {
         val power = (0L..200L).associateWith { AerobicReading(90.0, it * 1000, "run:1:$it") }
         val cadence = power.filterKeys { it !in 80L..110L }.mapValues { (_, reading) -> reading.copy(value = 70.0) }
