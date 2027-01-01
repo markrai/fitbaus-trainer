@@ -14,7 +14,8 @@ internal interface StringPersistence {
     fun save(value: String)
 }
 
-internal data class HeartRateView(val bpm: Int, val fresh: Boolean)
+internal data class HeartRateView(val bpm: Int, val fresh: Boolean,
+    val hrv: com.fitbaus.workout.NativeHrvSnapshot? = null)
 
 internal class HeartRateStore(
     private val clockMs: () -> Long = { System.currentTimeMillis() },

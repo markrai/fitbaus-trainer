@@ -165,11 +165,19 @@ class NativeBridgeService : Service() {
         it.athleteScope() != null && it.athleteScope() == workouts?.athleteScope()
     }
 
-    internal fun displayedHeartRate(): HeartRateView? =
-        if (chestStrap != null && chestStrap()?.selected() == true)
-            chestStrap()?.readingFor(workouts?.athleteScope())?.let { HeartRateView(it.bpm, true) }
-        else if (chestStrap != null && chestStrap() == null) null
-        else BridgeProcess.heartRate().view()
+    internal fun displayedHeartRate(): HeartRateView? {
+        val scope = workouts?.athleteScope()
+        val strap = chestStrap()
+        if (chestStrap != null && strap == null) return null
+        if (strap?.selected() == true) {
+            val reading = strap.readingFor(scope) ?: return null
+            val hrv = strap.hrvFor(scope)
+            return HeartRateView(reading.bpm, true, hrv).takeIf {
+                workouts?.athleteScope() == scope && strap.athleteScope() == scope
+            }
+        }
+        return BridgeProcess.heartRate().view()
+    }
 
     internal fun session(): NativeUsbSession? = usb
 

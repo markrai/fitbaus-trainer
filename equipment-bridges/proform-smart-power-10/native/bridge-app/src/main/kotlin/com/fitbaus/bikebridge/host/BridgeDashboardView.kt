@@ -24,6 +24,12 @@ internal class BridgeDashboardView(context: Context) : LinearLayout(context) {
     private lateinit var wattsValue: StatTile
     private lateinit var resistanceValue: StatTile
     private lateinit var hrValue: StatTile
+    private val hrvValue: TextView = label("", 10f, LABEL_COLOR).apply {
+        visibility = View.GONE
+        includeFontPadding = false
+        gravity = Gravity.END
+        maxLines = 1
+    }
     private val warning: TextView = label("", 13f, WARNING_COLOR)
     private val workoutHost = LinearLayout(context).apply {
         orientation = VERTICAL
@@ -73,6 +79,11 @@ internal class BridgeDashboardView(context: Context) : LinearLayout(context) {
         bindGridValue(resistanceValue, BridgeUiStateMapper.currentValue(telemetry?.resistance), RESISTANCE_COLOR)
         bindGridValue(hrValue, heartRate?.bpm, if (heartRate?.fresh == true) HR_COLOR else MUTE,
             activeTargets?.hrDirection(hr) ?: MetricDirection.None)
+        val hrv = heartRate?.takeIf { it.fresh }?.hrv?.displayValue
+        setIfChanged(hrvValue, hrv?.let { "HRV $it" }.orEmpty())
+        val hrvVisibility = if (hrv == null) View.GONE else View.VISIBLE
+        if (hrvValue.visibility != hrvVisibility) hrvValue.visibility = hrvVisibility
+        hrvValue.contentDescription = hrv?.let { "Heart rate variability $it milliseconds, RMSSD" }
         val notice = BridgeUiStateMapper.dashboardNotice(state, telemetry, httpError)
         setIfChanged(warning, notice.orEmpty())
         val visibility = if (notice == null) View.GONE else View.VISIBLE
@@ -118,7 +129,7 @@ internal class BridgeDashboardView(context: Context) : LinearLayout(context) {
         rpmValue = addStatTile(grid, "RPM", valueSp, labelSp, true)
         wattsValue = addStatTile(grid, "WATTS", valueSp, labelSp, true)
         resistanceValue = addStatTile(grid, "RESISTANCE", valueSp, labelSp, true)
-        hrValue = addStatTile(grid, "HR", valueSp, labelSp, false)
+        hrValue = addStatTile(grid, "HR", valueSp, labelSp, false, hrvValue)
         return grid
     }
 
@@ -128,6 +139,7 @@ internal class BridgeDashboardView(context: Context) : LinearLayout(context) {
         valueSp: Float,
         labelSp: Float,
         showDivider: Boolean,
+        corner: TextView? = null,
     ): StatTile {
         val tile = LinearLayout(context)
         tile.orientation = LinearLayout.VERTICAL
@@ -162,7 +174,20 @@ internal class BridgeDashboardView(context: Context) : LinearLayout(context) {
             gravity = Gravity.CENTER_HORIZONTAL
         })
 
-        grid.addView(tile)
+        if (corner == null) grid.addView(tile)
+        else {
+            val frame = FrameLayout(context)
+            frame.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            frame.addView(tile, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            frame.addView(corner, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.END,
+            ).apply {
+                rightMargin = dp(6)
+                bottomMargin = dp(4)
+            })
+            grid.addView(frame)
+        }
 
         if (showDivider) {
             val divider = View(context)

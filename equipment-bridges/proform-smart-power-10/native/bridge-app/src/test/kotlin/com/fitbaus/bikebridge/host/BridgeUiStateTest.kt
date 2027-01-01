@@ -353,4 +353,20 @@ class BridgeStoresTest {
             this.value = value
         }
     }
+
+    @Test
+    fun dashboardHrvIsOnlyACompactHeartRateCornerOverlay() {
+        val root = java.io.File("src/main/kotlin/com/fitbaus/bikebridge/host")
+        val source = root.resolve("BridgeDashboardView.kt").readText()
+        val strap = root.resolve("NativeChestStrap.kt").readText()
+        assertTrue(source.contains("label(\"\", 10f, LABEL_COLOR)"))
+        assertTrue(source.contains("addStatTile(grid, \"HR\", valueSp, labelSp, false, hrvValue)"))
+        assertTrue(source.contains("Gravity.BOTTOM or Gravity.END"))
+        assertTrue(source.contains("if (hrv == null) View.GONE else View.VISIBLE"))
+        assertTrue(source.contains("heartRate?.takeIf { it.fresh }?.hrv?.displayValue"))
+        assertTrue(strap.contains("hrv.connect(token, SystemClock.elapsedRealtime())"))
+        assertTrue(strap.contains("hrv.receive(token, parsed, received)"))
+        assertTrue(strap.contains("hrv.disconnect()"))
+    }
+
 }
