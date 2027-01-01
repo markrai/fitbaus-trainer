@@ -419,7 +419,7 @@ internal class NativeWorkoutRuntime(
         val stationary = current.ready && !current.storageError && current.session?.terminal != false &&
             !importState.get().running && !recentlyFinished && controllerWorkout?.view()?.canStart == true &&
             rpm == 0 && watts == 0 && owner != null
-        if (stationary && owner != null) {
+        if (stationary) {
             val hr = readHeartRate()
             val reading = if (hr == null) null else readHrv(owner)
             preWorkoutHrv.observe(owner, hr?.sourceSampleId?.substringBeforeLast('-'), athleteScope() == owner,
