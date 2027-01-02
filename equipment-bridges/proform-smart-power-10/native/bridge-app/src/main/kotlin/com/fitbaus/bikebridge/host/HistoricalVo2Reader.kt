@@ -8,7 +8,7 @@ import com.fitbaus.workout.Vo2ProfileInputs
 import com.fitbaus.workout.Vo2StageWorkload
 import kotlin.math.abs
 
-internal data class HistoricalVo2Replay(val message: String)
+internal data class HistoricalVo2Replay(val message: String, val status: Vo2ReplayStatus)
 
 internal object HistoricalVo2Reader {
     private fun finite(value: Any?): Double? = (value as? Number)?.toDouble()?.takeIf { it.isFinite() }
@@ -35,7 +35,8 @@ internal object HistoricalVo2Reader {
                 protocol["protocol_version"] !in setOf(2L, 3L) ||
                 snapshot["protocol_id"] != protocol["protocol_id"] ||
                 snapshot["protocol_version"] != protocol["protocol_version"]) {
-                return HistoricalVo2Replay("Historical VO₂ replay: unsupported estimator/protocol pairing; original report retained.")
+                return HistoricalVo2Replay("Historical VO₂ replay: unsupported estimator/protocol pairing; original report retained.",
+                    Vo2ReplayStatus.UNSUPPORTED)
             }
             val duration = count(evidence["active_duration_sec"])
             val stageRows = protocol["stages"].historyArray()
@@ -98,9 +99,11 @@ internal object HistoricalVo2Reader {
                 close(finite(diagnostics["predicted_max_watts"]), result.predictedMaxWatts)
             HistoricalVo2Replay(if (matches)
                 "Historical VO₂ replay: estimator agrees with the retained stage evidence and frozen profile. Raw workload and physical calibration remain unverified."
-            else "Historical VO₂ replay: result differs from retained report under native evidence checks. No calibration promoted.")
+            else "Historical VO₂ replay: result differs from retained report under native evidence checks. No calibration promoted.",
+                if (matches) Vo2ReplayStatus.AGREES else Vo2ReplayStatus.DIFFERS)
         } catch (_: HistoryFormatException) {
-            HistoricalVo2Replay("Historical VO₂ replay: missing or inconsistent evidence; original report retained.")
+            HistoricalVo2Replay("Historical VO₂ replay: missing or inconsistent evidence; original report retained.",
+                Vo2ReplayStatus.INCONSISTENT)
         }
     }
 }

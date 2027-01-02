@@ -142,3 +142,19 @@ assessment, independent power calibration, or retained database
 inspection was performed. The practical yield of three eligible
 stages on this athlete/bike remains unknown. VO2.1 is the next
 implementation phase; VO2.2 requires device qualification.
+
+### VO2.1 implementation
+
+The web snapshot now contains a separate user-entered profile value
+and historical reports from the existing imported summary pass. Replay
+returns a typed agreement/mismatch/unsupported/inconsistent outcome
+without changing the existing estimator or history messages. Ownership
+requires original source athlete and session identity as well as
+current imported ownership. A report may be displayed despite
+unsupported or differing replay, explicitly labeled as unverified;
+no recalculated estimate replaces the original. Missing estimates
+remain null. Imported contribution cache version 2 adds these compact
+records; the first analysis after upgrade rebuilds the old cache once.
+Profile saves invalidate the shared snapshot. No new scan, database
+migration, native assessment, or prescription authority. Physical
+inventory and actual portal rendering still require verification.
