@@ -158,3 +158,40 @@ records; the first analysis after upgrade rebuilds the old cache once.
 Profile saves invalidate the shared snapshot. No new scan, database
 migration, native assessment, or prescription authority. Physical
 inventory and actual portal rendering still require verification.
+
+### VO2.2A — pure native stage engine
+
+The first implementation slice deliberately does not expose a live
+workout or issue resistance commands. NativeVo2Protocol owns only
+assessment phase decisions and stage evidence, not workout recording.
+It uses the phone's nominal ProForm resistance table solely for
+planning, never for estimator watts. A separate native protocol and
+estimator identity preserve legacy v2 replay semantics while sharing
+the numerical regression. A sample requires direct HR, co-timestamped
+controller RPM/watts, fresh requested-level readback and unique source
+IDs. Final two minutes require paired coverage, steady HR, cadence
+and controller workload consistency. The requested-level readback
+does not establish independently measured brake torque.
+
+The bounded planner retains 5–25 W nominal increments, 12 BPM
+planning margin, 70 RPM, 5-minute warmup/cooldown, up to four work
+stages and 180/240/300-second checks. It intentionally differs from
+the phone v3 retry paths: no lower retry after ceiling breach, no
+escalation after invalid workload or unstable stage, and no skipping
+past a failed evidence window. No automatic assessment on pause or
+continuity loss. Fresh live HR is checked during warmup and work.
+The engine emits an explicit termination and optional fit; it does
+not itself guarantee a safe workload or establish VO₂max accuracy.
+Controller-reported estimate is separately identified. Regression
+tests cover timing, provenance, successful fit, missing/duplicate
+samples, ceiling, stop, controller loss and continuity. Existing
+shared legacy estimator fixtures remain intact. This is native
+policy implementation, not a full behavioral port of the TS planner.
+
+Next VO2.2B: integrate with the existing serialized session and
+controller-owned actuation path, preflight, native selection and
+phase display; verify readback and pause/finish/discard behavior.
+VO2.2C: transactional assessment evidence/result persistence and
+physical qualification. Do not expose live assessment until the
+lifecycle and storage are connected. No changes to ordinary
+personalization, HRV, AP, machine Analytics or the web UI in 2A.
