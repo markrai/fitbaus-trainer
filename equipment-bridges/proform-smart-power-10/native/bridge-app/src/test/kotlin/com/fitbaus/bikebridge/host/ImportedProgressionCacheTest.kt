@@ -22,6 +22,9 @@ class ImportedProgressionCacheTest {
         listOf(ObservedBandPoint(day, "imported", 130, 87.0, 90)),
         mapOf("1 min · raw HR" to listOf(HistoricalPoint(day, 24.0), HistoricalPoint(day.plusDays(1), -1.0))),
         mapOf("Excluded" to 2),
+        Vo2Progression(listOf(HistoricalVo2Observation(1798500000000L, 42.0, 2, 3, "high", 3,
+            Vo2ReplayStatus.AGREES), HistoricalVo2Observation(1798600000000L, null, null, null, null, null,
+            Vo2ReplayStatus.INCONSISTENT)), 5, 1),
     )
 
     @Test

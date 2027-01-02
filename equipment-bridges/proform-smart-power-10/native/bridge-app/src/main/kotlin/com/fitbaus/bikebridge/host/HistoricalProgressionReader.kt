@@ -186,6 +186,9 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase,
         fun reject(reason: String) { rejected[reason] = (rejected[reason] ?: 0) + 1 }
         val repository = UnifiedHistoryRepository(db)
         val idleReader = ImportedIdleReader(db)
+        val vo2 = mutableListOf<HistoricalVo2Observation>()
+        var vo2Absent = 0
+        var vo2Rejected = 0
         for (ride in snapshot) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val record = timing.measure("imported_summary_read") {
@@ -199,6 +202,11 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase,
                     HistoryQuality.string(summary["athlete_id"]) != ride.owner) {
                     reject("Summary identity mismatch")
                     continue
+                }
+                if (summary["vo2_assessment"] == null && summary["vo2_evidence"] == null) vo2Absent++
+                else {
+                    val observation = HistoricalVo2Projection.observation(summary, ride.owner, ride.id, ride.end)
+                    if (observation == null) vo2Rejected++ else vo2.add(observation)
                 }
                 val volume = HistoricalProgressionPolicy.training(ride.start, ride.end, ride.active,
                     ride.reported, ride.flags, summary)
@@ -297,7 +305,8 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase,
                 reject("Malformed retained evidence")
             }
         }
-        return ImportedProgressionContribution(training, windows, observedHr, observedPower, recovery, rejected)
+        return ImportedProgressionContribution(training, windows, observedHr, observedPower, recovery, rejected,
+            Vo2Progression(vo2.sortedBy { it.endedMs }, vo2Absent, vo2Rejected))
     }
 
     private fun analyze(detailed: Boolean, timing: ProgressionTiming): HistoricalProgression {
@@ -411,7 +420,7 @@ internal class HistoricalProgressionReader(private val db: SQLiteDatabase,
                 recovery.mapValues { HistoricalProgressionPolicy.daily(it.value) }, windows.count { it.drift == null },
                 rejected, detailed, nativeRides = nativeSnapshot.size, importedRides = snapshot.size,
                 observed = ObservedBands(ObservedProgression.series(observedHr), ObservedProgression.series(observedPower)),
-                aerobic = AerobicPilot(aerobicRides, aerobicRejected, epoch != null))
+                aerobic = AerobicPilot(aerobicRides, aerobicRejected, epoch != null), vo2 = imported.vo2)
         }
     }
 }

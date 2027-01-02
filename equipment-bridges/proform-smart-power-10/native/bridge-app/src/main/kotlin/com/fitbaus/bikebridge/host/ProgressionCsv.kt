@@ -88,6 +88,21 @@ internal object ProgressionCsv {
                 }
             }
         }
+        root.optJSONObject("vo2")?.let { vo2 ->
+            vo2.optJSONObject("manual")?.let { manual ->
+                row("vo2Manual", "value", manual.opt("value"), "mL/kg/min",
+                    Instant.ofEpochMilli(manual.getLong("observedMs")).toString(), "User-entered · unverified")
+            }
+            for ((index, item) in objects(vo2.optJSONArray("historical")).withIndex()) {
+                val timestamp = Instant.ofEpochMilli(item.getLong("endedMs")).toString()
+                val context = "Historical report · observation " + (index + 1)
+                for (key in listOf("reportedEstimate", "estimatorVersion", "protocolVersion", "fitQuality", "eligibleStages", "replay")) {
+                    row("vo2Historical", key, item.opt(key), if (key == "reportedEstimate") "mL/kg/min" else "",
+                        timestamp, context)
+                }
+            }
+            for (key in listOf("absent", "rejected")) row("vo2Coverage", key, vo2.opt(key), "workouts")
+        }
         val zones = root.getJSONArray("zoneMinutes")
         if (root.getInt("zoneRides") > 0) for (i in 0 until zones.length()) {
             row("reportedZones", "zoneMinutes", zones.getDouble(i), "min", context = "Z" + (i + 1))

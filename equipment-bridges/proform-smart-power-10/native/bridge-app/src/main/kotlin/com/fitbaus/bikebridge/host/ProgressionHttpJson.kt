@@ -61,6 +61,24 @@ internal object ProgressionHttpJson {
         }))
         .put("observations", JSONArray(value.observations.map(::hrvObservation)))
 
+    private fun vo2(value: Vo2Progression) = JSONObject()
+        .put("manual", value.manual?.let {
+            JSONObject().put("value", it.value).put("observedMs", it.observedMs)
+                .put("source", "user_entered")
+        } ?: JSONObject.NULL)
+        .put("historical", JSONArray(value.historical.map {
+            JSONObject().put("endedMs", it.endedMs)
+                .put("date", HistoricalProgressionPolicy.date(it.endedMs).toString())
+                .put("reportedEstimate", it.reportedEstimate ?: JSONObject.NULL)
+                .put("estimatorVersion", it.estimatorVersion ?: JSONObject.NULL)
+                .put("protocolVersion", it.protocolVersion ?: JSONObject.NULL)
+                .put("fitQuality", it.fitQuality ?: JSONObject.NULL)
+                .put("eligibleStages", it.eligibleStages ?: JSONObject.NULL)
+                .put("replay", it.replay.name)
+                .put("source", "historical_report")
+        }))
+        .put("absent", value.absent).put("rejected", value.rejected)
+
     fun snapshot(snapshot: AthleteProgressionSnapshot, athleteName: String, learning: JSONObject): String {
         val p = snapshot.progression
         return JSONObject().put("schemaVersion", snapshot.schemaVersion).put("algorithm", snapshot.algorithm)
@@ -81,6 +99,7 @@ internal object ProgressionHttpJson {
                 .put("power", observed(p.observed.power)))
             .put("aerobicPerformance", aerobic(p.aerobic))
             .put("hrv", hrv(p.hrv))
+            .put("vo2", vo2(p.vo2))
             .put("learning", learning).toString()
     }
 

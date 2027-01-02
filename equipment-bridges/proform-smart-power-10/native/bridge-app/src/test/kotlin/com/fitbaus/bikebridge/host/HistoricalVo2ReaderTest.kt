@@ -2,6 +2,7 @@
 
 package com.fitbaus.bikebridge.host
 
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -39,6 +40,7 @@ class HistoricalVo2ReaderTest {
     @Test
     fun replayAgreesWithoutPromotingAReportedEstimate() {
         val result = requireNotNull(HistoricalVo2Reader.replay(summary()))
+        assertEquals(Vo2ReplayStatus.AGREES, result.status)
         assertTrue(result.message.contains("estimator agrees"))
         assertTrue(result.message.contains("physical calibration remain unverified"))
     }
@@ -53,4 +55,21 @@ class HistoricalVo2ReaderTest {
         assertTrue(requireNotNull(HistoricalVo2Reader.replay(raw + ("vo2_assessment" to
             ((raw["vo2_assessment"] as Map<*, *>) + ("estimate_ml_kg_min" to 90.0))))).message.contains("differs"))
     }
+
+    @Test
+    fun projectionPreservesReportAndRejectsForeignIdentity() {
+        val raw = summary() + mapOf("athlete_id" to "owner", "external_session_id" to "session")
+        val observation = requireNotNull(HistoricalVo2Projection.observation(raw, "owner", "session", 1000))
+        assertEquals(40.75, observation.reportedEstimate)
+        assertEquals(3, observation.protocolVersion)
+        assertEquals(Vo2ReplayStatus.AGREES, observation.replay)
+        assertNull(HistoricalVo2Projection.observation(raw, "other", "session", 1000))
+        assertNull(HistoricalVo2Projection.observation(raw, "owner", "other", 1000))
+        assertNull(HistoricalVo2Projection.observation(raw, null, "session", 1000))
+        val mismatch = raw + ("vo2_assessment" to ((raw["vo2_assessment"] as Map<*, *>) + ("estimate_ml_kg_min" to 90.0)))
+        val report = requireNotNull(HistoricalVo2Projection.observation(mismatch, "owner", "session", 1000))
+        assertEquals(90.0, report.reportedEstimate)
+        assertEquals(Vo2ReplayStatus.DIFFERS, report.replay)
+    }
+
 }

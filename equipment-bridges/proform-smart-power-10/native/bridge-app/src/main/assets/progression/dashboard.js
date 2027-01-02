@@ -155,6 +155,29 @@ function recoveryDiagnostics(parent,recovery){
   contexts.forEach(([context,points])=>{add(p,'h3',context);chart(p,points,'BPM');detailTable(p,'recovery'+context,['Date','BPM drop'],points.map(x=>[x.date,num(x.value)]));});
   message(p,'Active-clock drops, not a clinical recovery test. Raw, trace, recorded and inferred cooldowns remain separate.');
 }
+function vo2Panel(parent,vo2){
+  const p=panel(parent,'VO₂ max',true),rows=list(vo2?.historical),manual=vo2?.manual;
+  const valid=rows.filter(r=>Number.isFinite(r.reportedEstimate)),latest=valid[valid.length-1];
+  const labels={AGREES:'Estimator replay agrees',DIFFERS:'Replay differs',UNSUPPORTED:'Unsupported legacy report',INCONSISTENT:'Missing or inconsistent evidence'};
+  const grid=add(p,'div',null,'recovery-metrics'),reported=add(grid,'section',null,'recovery-value'),entered=add(grid,'section',null,'recovery-value');
+  add(reported,'h3','Historical assessment');
+  if(latest){
+    add(reported,'strong',num(latest.reportedEstimate)+' mL/kg/min','pilot-value');
+    const age=add(reported,'p',recoveryAge(latest.date),'muted');age.title=new Date(latest.endedMs).toISOString();
+    message(reported,(labels[latest.replay]||'Unverified report')+' · Reported, not independently calibrated');
+    if(latest.fitQuality)message(reported,'Reported fit: '+latest.fitQuality);
+  }else message(reported,'No historical estimate available.');
+  add(entered,'h3','User-entered');
+  if(Number.isFinite(manual?.value)){
+    add(entered,'strong',num(manual.value)+' mL/kg/min','pilot-value');
+    const date=new Date(manual.observedMs).toISOString(),age=add(entered,'p',recoveryAge(date.slice(0,10)),'muted');age.title=date;
+    message(entered,'Manually entered in athlete profile · Unverified');
+  }else message(entered,'Not set in athlete profile.');
+  message(p,'Native assessment not enabled. Historical reports and user-entered values are separate; neither is a measured VO₂ max.');
+  if(rows.length)detailTable(p,'vo2-history',['Date (UTC)','Reported mL/kg/min','Estimator','Protocol','Fit','Eligible stages','Replay'],
+    rows.map(r=>[r.date,num(r.reportedEstimate),r.estimatorVersion??'—',r.protocolVersion??'—',r.fitQuality??'—',r.eligibleStages??'—',labels[r.replay]||'Unknown']),'Show historical assessments');
+  if(vo2?.rejected)message(p,vo2.rejected+' historical assessment record(s) excluded for missing identity, date or report.');
+}
 function hrvPanel(parent,hrv){
   const p=panel(parent,'Pre-workout HRV',true);
   const daily=list(hrv?.daily),latest=daily[daily.length-1],baseline=hrv?.baseline||{};
@@ -326,6 +349,7 @@ function renderCharts(value){
   consistencyPanel(primary,weeks);
   recoveryPanel(primary,value.recovery);
   hrvPanel(primary,value.hrv);
+  vo2Panel(primary,value.vo2);
   observed(diag,'Observed HR at reported power',list(value.observed?.heartRate),'W','BPM','hr-band');
   observed(diag,'Observed power at heart rate',list(value.observed?.power),'BPM','W','power-band');
   recoveryDiagnostics(diag,value.recovery);
@@ -391,7 +415,7 @@ function clear(){
   exportControls();
 }
 function render(value){
-  const chartKey=JSON.stringify([utcDay(),value.athleteName,value.revision,value.generatedWallMs,value.algorithm,value.weeks,value.observed,value.aerobicPerformance,value.recovery,value.hrv,value.zoneMinutes,value.zoneRides,value.hrAtLoad,value.loadAtHr,value.drift,value.reasons,value.rides,value.nativeRides,value.importedRides,value.matchedWindows]);
+  const chartKey=JSON.stringify([utcDay(),value.athleteName,value.revision,value.generatedWallMs,value.algorithm,value.weeks,value.observed,value.aerobicPerformance,value.recovery,value.hrv,value.vo2,value.zoneMinutes,value.zoneRides,value.hrAtLoad,value.loadAtHr,value.drift,value.reasons,value.rides,value.nativeRides,value.importedRides,value.matchedWindows]);
   if(lastSnapshot&&lastSnapshot.athleteName!==value.athleteName){selectedBands.clear();detailsState.clear();byId('diagnostics').open=false;}
   if(chartKey!==lastChartKey){renderCharts(value);lastChartKey=chartKey;}
   const learningKey=JSON.stringify([value.athleteName,value.learning]);

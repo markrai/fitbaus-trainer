@@ -18,10 +18,11 @@ internal data class ImportedProgressionContribution(
     val observedPower: List<ObservedBandPoint>,
     val recovery: Map<String, List<HistoricalPoint>>,
     val rejected: Map<String, Int>,
+    val vo2: Vo2Progression = Vo2Progression(),
 )
 
 internal object ImportedProgressionCodec {
-    private const val CACHE_VERSION = 1
+    private const val CACHE_VERSION = 2
     const val MAX_BYTES = 2 * 1024 * 1024
 
     fun key(athlete: String, detailed: Boolean, inventory: List<List<Any?>>): String =
@@ -48,6 +49,11 @@ internal object ImportedProgressionCodec {
                 }
             })
             .put("rejected", JSONObject(value.rejected))
+            .put("vo2", rows(value.vo2.historical.map {
+                listOf(it.endedMs, it.reportedEstimate, it.estimatorVersion, it.protocolVersion,
+                    it.fitQuality, it.eligibleStages, it.replay.name)
+            }))
+            .put("vo2Absent", value.vo2.absent).put("vo2Rejected", value.vo2.rejected)
             .toString().toByteArray(Charsets.UTF_8)
     }
 
@@ -89,6 +95,16 @@ internal object ImportedProgressionCodec {
             }.toSortedMap(),
             rejected.keys().asSequence().associateWith { rejected.getInt(it).also { count -> require(count >= 0) } }
                 .toSortedMap(),
+            Vo2Progression(rows(root.getJSONArray("vo2"), 7) {
+                HistoricalVo2Observation(it.getLong(0).also { n -> require(n > 0) },
+                    optional(it, 1)?.also { n -> require(n in 10.0..100.0) },
+                    if (it.isNull(2)) null else it.getInt(2),
+                    if (it.isNull(3)) null else it.getInt(3),
+                    if (it.isNull(4)) null else it.getString(4),
+                    if (it.isNull(5)) null else it.getInt(5),
+                    Vo2ReplayStatus.valueOf(it.getString(6)))
+            }, root.getInt("vo2Absent").also { require(it >= 0) },
+                root.getInt("vo2Rejected").also { require(it >= 0) }),
         )
     }
 

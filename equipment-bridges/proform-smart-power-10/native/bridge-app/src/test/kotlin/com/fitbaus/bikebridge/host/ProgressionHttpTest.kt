@@ -100,6 +100,7 @@ class ProgressionHttpTest {
         assertTrue(js.contains("consistencyPanel(primary,weeks)"))
         assertTrue(js.contains("recoveryPanel(primary,value.recovery)"))
         assertTrue(js.contains("hrvPanel(primary,value.hrv)"))
+        assertTrue(js.contains("vo2Panel(primary,value.vo2)"))
         assertTrue(js.contains("hrvDiagnostics(diag,value.hrv)"))
         assertTrue(js.contains("'Clinical',ref.low"))
         assertTrue(js.contains("'Typical',ref.typical"))
@@ -155,6 +156,22 @@ class ProgressionHttpTest {
         assertFalse(csv.contains("\"hrvBaseline\",\"lowerMs\""))
         assertFalse(encoded.contains(a.athleteId))
         assertFalse(encoded.contains(a.token))
+    }
+
+    @Test
+    fun vo2ExportsKeepHistoricalAndManualSourcesSeparate() {
+        val history = HistoricalVo2Observation(1798675200000L, 42.0, 2, 3, "high", 3, Vo2ReplayStatus.AGREES)
+        val snapshot = AthleteProgressionSnapshot(a, 9, 1798848000000L,
+            data().copy(vo2 = Vo2Progression(listOf(history), 1, 0, ManualVo2(35.0, 1798761600000L))))
+        val encoded = ProgressionHttpJson.snapshot(snapshot, "Athlete", JSONObject())
+        val vo2 = JSONObject(encoded).getJSONObject("vo2")
+        assertEquals(35.0, vo2.getJSONObject("manual").getDouble("value"))
+        assertEquals(42.0, vo2.getJSONArray("historical").getJSONObject(0).getDouble("reportedEstimate"))
+        assertEquals("AGREES", vo2.getJSONArray("historical").getJSONObject(0).getString("replay"))
+        val csv = ProgressionCsv.encode(encoded)
+        assertTrue(csv.contains("\"vo2Manual\",\"value\""))
+        assertTrue(csv.contains("\"vo2Historical\",\"reportedEstimate\""))
+        assertFalse(encoded.contains(a.athleteId))
     }
 
     @Test

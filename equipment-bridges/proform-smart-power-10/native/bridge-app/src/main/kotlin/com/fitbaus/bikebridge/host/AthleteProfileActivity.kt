@@ -596,7 +596,10 @@ class AthleteProfileActivity : Activity() {
         if (values == currentDemographics()) return
         status.text = "Saving…"
         val owner = athletes.single { it.active }.id
-        runDatabase({ it.saveAthleteProfile(values, owner) }) { result ->
+        val runtime = NativeBridgeService.instance?.workoutRuntime()
+        runDatabase({ it.saveAthleteProfile(values, owner).also {
+            runtime?.invalidateProgression()
+        } }) { result ->
             result.onSuccess {
                 profile = it
                 status.text = "Profile saved"
