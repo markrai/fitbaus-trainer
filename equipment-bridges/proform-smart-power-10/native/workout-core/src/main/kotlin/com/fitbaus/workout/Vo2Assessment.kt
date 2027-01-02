@@ -57,9 +57,9 @@ public data class Vo2Estimate(
     public val fitQuality: String?,
     public val points: List<Vo2StagePoint>,
     public val reasons: List<String>,
+    public val estimatorId: String = "bike-submax-linear-hr-workload",
+    public val estimatorVersion: Int = 2,
 ) {
-    public val estimatorId: String get() = "bike-submax-linear-hr-workload"
-    public val estimatorVersion: Int get() = 2
     public val acceptedCount: Int get() = points.count { it.accepted }
     public val eligibleCount: Int get() = points.count { it.eligible }
 }
@@ -155,6 +155,17 @@ public object Vo2Assessment {
             protocolId != "bike-submax-70rpm" -> reasons.add("unsupported_protocol_id")
             protocolVersion !in setOf(2, 3) -> reasons.add("unsupported_protocol_version")
         }
+        val hrMax = profile.ageYears?.takeIf { it in 10.0..100.0 }?.let(::predictedHrMax)
+        return estimatePoints(profile, stages.map { classify(it, hrMax) }, reasons,
+            "bike-submax-linear-hr-workload", 2)
+    }
+
+    internal fun estimateControllerReported(profile: Vo2ProfileInputs, points: List<Vo2StagePoint>): Vo2Estimate =
+        estimatePoints(profile, points, emptyList(), "native-controller-submax-linear-hr-workload", 1)
+
+    private fun estimatePoints(profile: Vo2ProfileInputs, points: List<Vo2StagePoint>,
+        initialReasons: List<String>, estimatorId: String, estimatorVersion: Int): Vo2Estimate {
+        val reasons = initialReasons.toMutableList()
         val age = profile.ageYears
         val mass = profile.weightKg
         if (age == null || !age.isFinite()) reasons.add("missing_profile_age")
@@ -162,7 +173,6 @@ public object Vo2Assessment {
         if (mass == null || !mass.isFinite()) reasons.add("missing_profile_weight")
         else if (mass !in 20.0..250.0) reasons.add("invalid_profile_weight")
         val hrMax = age?.takeIf { it in 10.0..100.0 }?.let(::predictedHrMax)
-        val points = stages.map { classify(it, hrMax) }
         val eligible = points.filter { it.eligible }
         if (points.count { it.accepted } < 3) {
             reasons.add("too_few_accepted_stages")
@@ -176,7 +186,8 @@ public object Vo2Assessment {
         if (eligible.zipWithNext().any { (a, b) -> requireNotNull(b.bpm) <= requireNotNull(a.bpm) })
             reasons.add("invalid_hr_progression")
         fun fail(reason: String? = null, fit: Vo2LinearFit? = null, predictedWatts: Double? = null): Vo2Estimate =
-            Vo2Estimate(null, hrMax, predictedWatts, fit, null, points, (reasons + listOfNotNull(reason)).distinct())
+            Vo2Estimate(null, hrMax, predictedWatts, fit, null, points, (reasons + listOfNotNull(reason)).distinct(),
+                estimatorId, estimatorVersion)
         if (reasons.isNotEmpty()) return fail()
         val fit = fit(eligible) ?: return fail("unstable_regression")
         if (fit.slope <= 0) return fail("nonpositive_slope", fit)
@@ -194,6 +205,6 @@ public object Vo2Assessment {
             fit.rSquared >= 0.85 -> "moderate"
             else -> "low"
         }
-        return Vo2Estimate(estimate, maximum, watts, fit, quality, points, emptyList())
+        return Vo2Estimate(estimate, maximum, watts, fit, quality, points, emptyList(), estimatorId, estimatorVersion)
     }
 }
