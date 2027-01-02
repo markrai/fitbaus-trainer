@@ -66,7 +66,9 @@ public class NativeWorkoutPlan(
 
     init {
         require(id == if (variant == null) day else "$day:$variant")
-        require(day in setOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"))
+        require(day in setOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday") ||
+            (day == "VO2MaxEstimation" && variant == null && intent == "vo2_estimation" &&
+                warmSec == 300 && sustainSec == 1200 && coolSec == 300))
         require(variant == null || variant.matches(Regex("[A-Za-z0-9_-]{1,32}")))
         require(name.isNotBlank() && intent.isNotBlank())
         require(warmSec in 1..86_400 && sustainSec in 1..86_400 && coolSec in 1..86_400 && totalSec <= 86_400)

@@ -7,6 +7,10 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.util.Log
 import com.fitbaus.workout.NativeHeartRateObservation
+import com.fitbaus.workout.NativeVo2Frame
+import com.fitbaus.workout.NativeVo2Phase
+import com.fitbaus.workout.NativeVo2View
+import com.fitbaus.workout.Vo2Assessment
 import com.fitbaus.workout.NativeWorkoutCatalog
 import com.fitbaus.workout.NativeWorkoutPlan
 import com.fitbaus.workout.FrozenWorkoutPlan
@@ -56,6 +60,8 @@ internal class NativeWorkoutRuntime(
     private val bike = AtomicReference(BikeReadings(null, null, null))
     private val database = NativeWorkoutDatabase(context)
     private val preWorkoutHrv = PreWorkoutHrvCapture()
+    private var vo2Ride: NativeVo2Ride? = null
+    @Volatile private var vo2Publication: NativeVo2Publication? = null
     private val preferences = AthleteWorkoutPreferences(context)
     private val recommendationLoader = WorkoutRecommendationLoader(context)
     private val progressionService = AthleteProgressionService(
@@ -208,6 +214,8 @@ internal class NativeWorkoutRuntime(
             adaptivePreference = athlete.id to runCatching { preferences.adaptiveEnabled(athlete.id) }.getOrDefault(false)
             database.clearPending()
             preWorkoutHrv.reset()
+            vo2Ride = null
+            vo2Publication = null
             resetBikeReadings()
             advisoryEngine.reset()
             recordingPolicy.clear()
@@ -233,7 +241,7 @@ internal class NativeWorkoutRuntime(
                 closed || !current.ready -> WorkoutResult.STORAGE_FAILED
                 current.session?.terminal == false || importState.get().running || selectedAthlete?.id != expectedAthlete ||
                     (expectedScope != null && athleteScope() != expectedScope) ||
-                    (planId != null && plans().none { it.id == planId }) -> WorkoutResult.REJECTED
+                    (planId != null && selectablePlans().none { it.id == planId }) -> WorkoutResult.REJECTED
                 else -> try {
                     preferredWorkout = preferences.save(expectedAthlete, planId)
                     WorkoutResult.APPLIED
@@ -322,16 +330,19 @@ internal class NativeWorkoutRuntime(
 
     fun automaticResistanceReason(): String? = stagingControl?.automaticReason()
 
-    fun canEnableAutomaticResistance(): Boolean = stagingControl?.canEnableAutomatic() == true
+    fun canEnableAutomaticResistance(): Boolean = !NativeVo2Workout.isAssessment(latest.session?.frozenPlan) &&
+        stagingControl?.canEnableAutomatic() == true
 
-    fun enableAutomaticResistance(): Boolean = stagingControl?.enableAutomatic() == true
+    fun enableAutomaticResistance(): Boolean = !NativeVo2Workout.isAssessment(latest.session?.frozenPlan) &&
+        stagingControl?.enableAutomatic() == true
 
     fun stagingMutationInProgress(): Boolean = stagingMutations.get() != 0
 
-    fun stagingOffer(): StagingResistanceOffer? = stagingControl?.offer()
+    fun stagingOffer(): StagingResistanceOffer? =
+        if (NativeVo2Workout.isAssessment(latest.session?.frozenPlan)) null else stagingControl?.offer()
 
     fun queueStagingTest(offer: StagingResistanceOffer): Boolean =
-        stagingControl?.queue(offer) == true
+        !NativeVo2Workout.isAssessment(latest.session?.frozenPlan) && stagingControl?.queue(offer) == true
 
     fun cancelStagingTest() {
         stagingControl?.cancel()
@@ -353,6 +364,25 @@ internal class NativeWorkoutRuntime(
             now - it.receivedElapsedMs in 0L..2500L && it.sourceSampleId.isNotBlank() }
         val generation = hr?.sourceSampleId?.substringBeforeLast('-') ?: "no-strap"
         if (generation.isBlank() || latest !== current || stagingMutations.get() != 0 || closed) return null
+        if (NativeVo2Workout.isAssessment(session.frozenPlan)) {
+            val publication = vo2Publication ?: return null
+            val observations = bike.get()
+            if (publication.sessionId != session.id || publication.scope != athleteScope() ||
+                publication.continuity != vo2Continuity(observations) ||
+                publication.ownershipGeneration != controller.ownershipGeneration ||
+                (publication.strapGeneration != generation && publication.view.phase != NativeVo2Phase.COOLDOWN) ||
+                now - publication.issuedMs !in 0L..1500L || latest !== current) return null
+            val reading = hr?.let {
+                WorkoutMetricReading(it.bpm, it.sourceSampleId, it.receivedElapsedMs, WorkoutEvidenceSource.DIRECT_HR)
+            }
+            val target = publication.target(now, observations.resistance, reading)
+            val stage = publication.view
+            return StagingWorkoutContext(session.id, "vo2:" + stage.phase.name + ":" + stage.phaseStartSecond,
+                stage.phaseStartSecond * 1000, controller, publication.strapGeneration,
+                hr?.let { LocalActuationReading(it.bpm, it.sourceSampleId, it.receivedElapsedMs) },
+                target, observations.resistance?.value, publication.issuedMs,
+                referenceRequiresHr = stage.phase != NativeVo2Phase.COOLDOWN)
+        }
         val reference = advisory()?.takeIf { it.visibleFor(phase, now) }
         return StagingWorkoutContext(session.id, phase.phaseId, phase.startMs, controller, generation,
             hr?.let { LocalActuationReading(it.bpm, it.sourceSampleId, it.receivedElapsedMs) },
@@ -372,7 +402,7 @@ internal class NativeWorkoutRuntime(
     }
 
     fun advisory(): WorkoutAdvisory? {
-        if (closed || !bikeReady()) return null
+        if (closed || !bikeReady() || NativeVo2Workout.isAssessment(latest.session?.frozenPlan)) return null
         val published = latestAdvisory ?: return null
         val observations = bike.get()
         val hr = readHeartRate()
@@ -391,6 +421,11 @@ internal class NativeWorkoutRuntime(
     }
 
     private fun updateAdvisory() {
+        if (NativeVo2Workout.isAssessment(coordinator.view().session?.frozenPlan)) {
+            latestAdvisory = null
+            advisoryEngine.reset()
+            return
+        }
         val observations = bike.get()
         val hr = readHeartRate()
         val value = advisoryEngine.update(coordinator.view(),
@@ -500,6 +535,41 @@ internal class NativeWorkoutRuntime(
 
     fun plans(): List<NativeWorkoutPlan> = catalog?.plans.orEmpty()
 
+    fun selectablePlans(): List<NativeWorkoutPlan> =
+        if (NativeVo2Workout.ENABLED) plans() + NativeVo2Workout.frozen.plan else plans()
+
+    fun assessmentView(id: String?): NativeVo2View? =
+        vo2Publication?.takeIf { it.sessionId == id && it.scope == athleteScope() }?.view
+
+    private fun vo2Continuity(observations: BikeReadings): String = epoch + ":" + observations.continuity
+
+    private fun WorkoutCoordinator.startVo2(expectedAthlete: String): WorkoutResult {
+        if (!NativeVo2Workout.ENABLED || selectedAthlete?.id != expectedAthlete || !bikeReady() ||
+            stagingControl?.enabled() != true || controllerWorkout?.view()?.canStart != true)
+            return WorkoutResult.REJECTED
+        val owner = athleteScope() ?: return WorkoutResult.REJECTED
+        val profile = database.loadAthleteProfile()?.takeIf { it.athleteId == owner.athleteId }
+            ?: return WorkoutResult.REJECTED
+        val inputs = NativeVo2Workout.inputs(profile.demographics.ageYears, profile.demographics.bodyMassLbs)
+            ?: return WorkoutResult.REJECTED
+        val now = SystemClock.elapsedRealtime()
+        val hr = readHeartRate()?.takeIf {
+            it.bpm in 30..250 && now - it.receivedElapsedMs in 0L..2500L &&
+                it.bpm < Vo2Assessment.submaxCeiling(Vo2Assessment.predictedHrMax(requireNotNull(inputs.ageYears))) - 12
+        } ?: return WorkoutResult.REJECTED
+        val generation = hr.sourceSampleId.substringBeforeLast('-').takeIf { it.isNotBlank() }
+            ?: return WorkoutResult.REJECTED
+        val result = startControllerWorkout(NativeVo2Workout.frozen)
+        if (result == WorkoutResult.APPLIED) {
+            val session = requireNotNull(view().session)
+            val controller = requireNotNull(controllerWorkout).view()
+            vo2Ride = NativeVo2Ride(session.id, owner, vo2Continuity(bike.get()), generation,
+                controller.ownershipGeneration, inputs)
+            vo2Publication = null
+        }
+        return result
+    }
+
     fun start(expectedAthlete: String, onResult: (WorkoutResult) -> Unit) = submit(onResult) {
         if (selectedAthlete?.id != expectedAthlete) WorkoutResult.REJECTED else startControllerWorkout(null)
     }
@@ -507,6 +577,7 @@ internal class NativeWorkoutRuntime(
     fun startStructured(id: String, expectedAthlete: String, onResult: (WorkoutResult) -> Unit,
         expectedPreview: FrozenWorkoutPlan? = null) = submit(onResult) {
         if (selectedAthlete?.id != expectedAthlete) return@submit WorkoutResult.REJECTED
+        if (id == NativeVo2Workout.ID) return@submit startVo2(expectedAthlete)
         val plan: FrozenWorkoutPlan = catalog?.let { available ->
             if (available.plans.none { it.id == id }) null else available.freeze(id)
         } ?: return@submit WorkoutResult.REJECTED
@@ -519,7 +590,12 @@ internal class NativeWorkoutRuntime(
     fun earlyCooldown(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult, preserveAutomatic = true) {
         if (controllerWorkout != null && (view().session?.status != WorkoutStatus.RUNNING ||
             !controllerWorkout.view().canResumeRecording || controllerWorkout.view().mode != WorkoutMode.RUNNING))
-            WorkoutResult.REJECTED else this.earlyCooldown(id)
+            WorkoutResult.REJECTED else {
+            if (NativeVo2Workout.isAssessment(view().session?.frozenPlan) && view().session?.id == id) {
+                vo2Ride?.let { vo2Publication = it.stop("early_cooldown", SystemClock.elapsedRealtime()) }
+            }
+            this.earlyCooldown(id)
+        }
     }
 
     fun pause(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult, preservePause = true) {
@@ -534,6 +610,7 @@ internal class NativeWorkoutRuntime(
     }
 
     fun resume(id: String, onResult: (WorkoutResult) -> Unit = {}) = submit(onResult, preservePause = true) {
+        if (NativeVo2Workout.isAssessment(view().session?.frozenPlan)) return@submit WorkoutResult.REJECTED
         val controller = controllerWorkout
         if (controller == null) this.resume(id)
         else recordingPolicy.resume(this, id, controller.view(), controller::start,
@@ -628,6 +705,10 @@ internal class NativeWorkoutRuntime(
             recordingPolicy.clear()
             return false
         }
+        if (NativeVo2Workout.isAssessment(session.frozenPlan) && session.status != WorkoutStatus.RUNNING) {
+            recordingPolicy.clear()
+            return false
+        }
         val adjustment = recordingPolicy.reconcile(session.id, session.status, controller)
         if (adjustment == RecordingAdjustment.Pause) {
             val normalPause = (controller.owned && controller.mode == WorkoutMode.PAUSE) ||
@@ -665,9 +746,54 @@ internal class NativeWorkoutRuntime(
         }
     }
 
+    private fun tickVo2(): Boolean {
+        val current = coordinator.view()
+        val session = current.session ?: return false
+        if (!NativeVo2Workout.isAssessment(session.frozenPlan) || session.status != WorkoutStatus.RUNNING) return false
+        val ride = vo2Ride?.takeIf { it.matches(session.id, athleteScope()) }
+        if (ride == null || current.storageError || !current.ready || session.unknownGap || session.pausedMs != 0L) {
+            stagingControl?.cancel("Assessment interrupted")
+            vo2Publication = null
+            return coordinator.finish(session.id) != WorkoutResult.NO_OP
+        }
+        val now = SystemClock.elapsedRealtime()
+        val observations = bike.get()
+        val controller = controllerWorkout?.view()
+        val hr = readHeartRate()?.let {
+            WorkoutMetricReading(it.bpm, it.sourceSampleId, it.receivedElapsedMs, WorkoutEvidenceSource.DIRECT_HR)
+        }
+        val sourcesMatch = ride.matchesSources(vo2Continuity(observations),
+            hr?.sourceId?.substringBeforeLast('-'), controller?.ownershipGeneration ?: -1L)
+        val prior = vo2Publication?.view
+        val frame = NativeVo2Frame(session.activeAt(now) / 1000, now, vo2Continuity(observations),
+            bikeReady() && controller?.canResumeRecording == true && controller.mode == WorkoutMode.RUNNING,
+            hr, observations.rpm, observations.watts, observations.resistance)
+        val publication = if (!sourcesMatch && prior?.phase != NativeVo2Phase.COOLDOWN && hr != null)
+            ride.stop("interrupted", now)
+        else if (stagingControl?.automaticEnabled() != true && prior != null && prior.phase != NativeVo2Phase.COOLDOWN)
+            ride.stop("controller_lost", now)
+        else ride.advance(frame)
+        vo2Publication = publication
+        val stage = publication.view
+        if (stage.phase == NativeVo2Phase.COOLDOWN && prior?.phase != NativeVo2Phase.COOLDOWN &&
+            session.earlyCooldownMs == null && session.activeAt(now) < requireNotNull(session.frozenPlan).scheduledCooldownMs) {
+            stagingControl?.phaseChange()
+            return coordinator.earlyCooldown(session.id) != WorkoutResult.NO_OP
+        }
+        return false
+    }
+
     private fun publish() {
         val previous = latest
         val next = coordinator.view()
+        if (NativeVo2Workout.isAssessment(next.session?.frozenPlan) && next.session?.status != WorkoutStatus.RUNNING) {
+            stagingControl?.cancel("Assessment ended or interrupted")
+            vo2Ride = null
+            vo2Publication = null
+        } else if (!NativeVo2Workout.isAssessment(next.session?.frozenPlan)) {
+            vo2Ride = null
+            vo2Publication = null
+        }
         if (next.ready && next.session?.status == WorkoutStatus.PAUSED) stagingControl?.pauseAutomatic()
         latest = next
         if (next.session?.status == WorkoutStatus.COMPLETED &&
@@ -709,6 +835,10 @@ internal class NativeWorkoutRuntime(
                         return@scheduleWithFixedDelay
                     }
                     collect()
+                    if (tickVo2()) {
+                        publish()
+                        return@scheduleWithFixedDelay
+                    }
                     val current = coordinator.view().session
                     if (current?.plannedEndMs != null && current.status == WorkoutStatus.RUNNING) {
                         val result = coordinator.completeIfDue(current.id)

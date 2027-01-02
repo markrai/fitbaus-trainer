@@ -20,6 +20,7 @@ internal data class DashboardWorkoutTargets(val rpm: Int, val hrMin: Int, val hr
             if (view?.ready != true || view.storageError) return null
             val session = view.session ?: return null
             if (session.status != WorkoutStatus.RUNNING) return null
+            if (NativeVo2Workout.isAssessment(session.frozenPlan)) return DashboardWorkoutTargets(70, 30, 250)
             val plan = session.frozenPlan?.plan ?: return null
             val active = session.activeAt(nowMs)
             val state = session.phaseAt(active) ?: return null

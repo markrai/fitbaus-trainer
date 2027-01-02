@@ -261,10 +261,10 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
         if (!canSelectWorkout(target)) return
         val scope = target.athleteScope() ?: return
         val owner = scope.athleteId
-        val plans = target.plans()
+        val plans = target.selectablePlans()
         val names = listOf("Freestyle · open-ended") + plans.map { plan ->
             val seconds = target.adaptivePreview(plan.id)?.plan?.totalSec ?: plan.totalSec
-            plan.name + " · " + seconds / 60 + " min"
+            plan.name + " · " + (if (plan.id == NativeVo2Workout.ID) "up to " else "") + seconds / 60 + " min"
         }
         val dialog = AlertDialog.Builder(activity).setTitle("Choose workout")
             .setItems(names.toTypedArray()) { _, index ->
@@ -298,7 +298,7 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
         if (!canSelectWorkout(target)) return
         val scope = target.athleteScope() ?: return
         val current = target.preferredPlanId(scope.athleteId)
-        val planId = WorkoutSelectionCycle.next(target.plans().map { it.id }, current, direction)
+        val planId = WorkoutSelectionCycle.next(target.selectablePlans().map { it.id }, current, direction)
         if (planId == current) return
         runAction(target) { target.choosePreferredWorkout(scope.athleteId, planId, it, scope) }
     }
@@ -341,7 +341,7 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
         val now = SystemClock.elapsedRealtime()
         val active = if (ready) session?.activeAt(now) ?: 0L else session?.activeMs ?: 0L
         selectedPlanId = athlete?.let { runtime?.preferredPlanId(it.id) }
-        val selected = runtime?.plans()?.firstOrNull { it.id == selectedPlanId }
+        val selected = runtime?.selectablePlans()?.firstOrNull { it.id == selectedPlanId }
         val unavailablePreference = selectedPlanId != null && selected == null
         if (selected == null) selectedPlanId = null
         displayedAdaptivePlan = if (!live) selected?.let { runtime?.adaptivePreview(it.id) } else null
@@ -349,11 +349,28 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
         setText(heading, if (live) name else "")
         heading.visibility = if (live) View.VISIBLE else View.GONE
         setText(timer, if (live) duration(active) else name)
-        val projection = if (live) WorkoutPhaseProjection.project(session, active) else null
+        val assessment = live && NativeVo2Workout.isAssessment(session?.frozenPlan)
+        val assessmentView = if (assessment) runtime?.assessmentView(session?.id) else null
+        val projection = if (live && !assessment) WorkoutPhaseProjection.project(session, active) else null
         val phaseState = projection?.current
         val cue = ready && sessionStatus == WorkoutStatus.RUNNING && projection != null &&
             runtime?.phaseCue()?.visibleFor(projection.key, now) == true
-        val phaseText = if (phaseState != null) {
+        val phaseText = if (assessment) {
+            if (assessmentView == null) {
+                if (sessionStatus == WorkoutStatus.RUNNING) "Preparing assessment" else "Assessment interrupted · Finish or discard"
+            } else {
+                val remaining = duration((assessmentView.phaseEndSecond * 1000 - active).coerceAtLeast(0L))
+                val label = when (assessmentView.phase) {
+                    com.fitbaus.workout.NativeVo2Phase.WARMUP -> "Warmup"
+                    com.fitbaus.workout.NativeVo2Phase.WORK -> "Stage " + (assessmentView.stages.size + 1)
+                    com.fitbaus.workout.NativeVo2Phase.COOLDOWN -> "Cooldown"
+                    com.fitbaus.workout.NativeVo2Phase.COMPLETE -> "Complete"
+                }
+                "$label  |  $remaining left  |  70 RPM"
+            }
+        } else if (!live && selected?.id == NativeVo2Workout.ID) {
+            "Up to 30 min · HR strap and saved age/weight required"
+        } else if (phaseState != null) {
             val p = phaseState.phase
             val prefix = if (cue) "Now: " else ""
             val remaining = duration(((phaseState.remainingMs + 999L) / 1000L) * 1000L)
@@ -366,7 +383,11 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
         phase.visibility = if (phaseText.isEmpty()) View.GONE else View.VISIBLE
         val phaseColor = if (cue) Color.WHITE else Color.rgb(250, 204, 21)
         if (phase.currentTextColor != phaseColor) phase.setTextColor(phaseColor)
-        val nextText = if (projection == null) "" else {
+        val nextText = if (assessmentView != null) {
+            val eligible = assessmentView.stages.count { it.point.eligible }
+            val outcomeText = assessmentView.termination?.replace('_', ' ')
+            "$eligible / 3 eligible stages" + (outcomeText?.let { " · $it" } ?: "")
+        } else if (projection == null) "" else {
             val upcoming = projection.next?.phase
             val until = duration(((projection.untilNextMs + 999L) / 1000L) * 1000L)
             val next = if (upcoming == null) "Finish" else phaseName(upcoming) + " · HR " + upcoming.heartRate.display + " BPM"
@@ -374,7 +395,7 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
         }
         setText(nextPhase, nextText)
         nextPhase.visibility = if (nextText.isEmpty()) View.GONE else View.VISIBLE
-        val timeline = if (live) session?.frozenPlan?.plan?.let {
+        val timeline = if (assessment || selected?.id == NativeVo2Workout.ID) null else if (live) session?.frozenPlan?.plan?.let {
             WorkoutTimeline.project(it, active, session.earlyCooldownMs)
         } else (displayedAdaptivePlan?.plan ?: selected)?.let { WorkoutTimeline.project(it, 0L) }
         progress.bind(timeline)
@@ -385,7 +406,9 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
             val reason = runtime?.automaticResistanceReason()
             "Automatic resistance unavailable" + (reason?.let { ": $it" } ?: "") + ". Use the bike controls."
         } else ""
-        val targetText = if (projection == null || !ready || sessionStatus != WorkoutStatus.RUNNING || !automatic) "" else {
+        val targetText = if (assessment) {
+            assessmentView?.targetResistance?.let { "Target R$it · 70 RPM" }.orEmpty()
+        } else if (projection == null || !ready || sessionStatus != WorkoutStatus.RUNNING || !automatic) "" else {
             val resistance = guidance?.referenceResistance
             val cadence = guidance?.referenceCadence
             if (resistance != null && cadence != null) "Target R$resistance · $cadence RPM"
@@ -406,6 +429,8 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
                 null -> ""
             }
             session.status == WorkoutStatus.RUNNING -> automationWarning
+            assessment && session.status in setOf(WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED) ->
+                "Assessment interrupted · Finish or discard"
             session.status == WorkoutStatus.PAUSED -> requireNotNull(pauseNotice)
             session.status == WorkoutStatus.INTERRUPTED -> "Interrupted · saved time only"
             else -> "Workout ended · save pending"
@@ -434,7 +459,7 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
             view?.storageError == true -> true
             controller == null -> live || athlete != null
             !live -> controller.canStart && athlete != null
-            sessionStatus in setOf(WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED) -> controller.canResumeWorkout
+            sessionStatus in setOf(WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED) -> !assessment && controller.canResumeWorkout
             else -> true
         }
         val showStart = !live && !busy && !importing && view?.storageError != true
@@ -447,7 +472,9 @@ internal class NativeWorkoutPanel(private val activity: Activity, private val on
         val canFinish = ready && live && sessionStatus in setOf(WorkoutStatus.RUNNING, WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED)
         secondary.visibility = if (canFinish) View.VISIBLE else View.GONE
         secondary.isEnabled = !busy && canFinish
-        val canCool = ready && live && phaseState != null && phaseState.phase.kind != NativePhaseKind.COOLDOWN &&
+        val canCool = ready && live && (if (assessment) assessmentView?.phase in
+            setOf(com.fitbaus.workout.NativeVo2Phase.WARMUP, com.fitbaus.workout.NativeVo2Phase.WORK)
+            else phaseState != null && phaseState.phase.kind != NativePhaseKind.COOLDOWN) &&
             (sessionStatus == WorkoutStatus.RUNNING || (controller == null && sessionStatus == WorkoutStatus.PAUSED))
         cooldown.visibility = if (canCool) View.VISIBLE else View.GONE
         cooldown.isEnabled = !busy && canCool
