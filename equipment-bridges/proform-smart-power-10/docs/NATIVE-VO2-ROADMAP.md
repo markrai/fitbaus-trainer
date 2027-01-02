@@ -195,3 +195,31 @@ VO2.2C: transactional assessment evidence/result persistence and
 physical qualification. Do not expose live assessment until the
 lifecycle and storage are connected. No changes to ordinary
 personalization, HRV, AP, machine Analytics or the web UI in 2A.
+
+### VO2.2B — native lifecycle and controller integration
+
+The assessment has a separately identified frozen recording envelope
+(300/1200/300 seconds) outside the ordinary recommendation catalog.
+The actual stage clock is the native protocol engine, not the static
+envelope. The existing coordinator records metrics and owns the
+start, early cooldown, finish and discard transactions. The engine
+runs on the existing 500 ms serialized worker; its immutable,
+session/athlete/USB/strap/controller-scoped publication supplies
+targets through the existing StagingWorkoutControl and local
+actuation readback fences. No new direct resistance transport.
+Suppress ordinary advisory and HR target arrows for assessment.
+Preflight requires explicit age and weight, fresh direct HR, ready
+bike and existing controller start checks. The UI selector, dynamic
+stage status and cooldown control are wired but disabled until
+VO2.2C connects durable results. No assessment can be started
+through either the selector or the direct startStructured route.
+A loss of controller/strap continuity, automatic authority, or
+pause invalidates the attempt; interrupted assessment is Finish
+or Discard rather than an automatic assessment resume. Low
+cooldown target is permitted without HR only when it cannot
+increase observed resistance; existing controller safety/readback
+checks still apply. Failure to command cooldown leaves manual
+control, not a guarantee of resistance reduction. The runtime
+publication currently clears when the workout terminates, so
+VO2.2C must persist the result before enabling the feature.
+Physical and full CI qualification remain pending.

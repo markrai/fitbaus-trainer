@@ -112,7 +112,10 @@ class NativeWorkoutPanelTest {
         }
         val panel = source("NativeWorkoutPanel")
         assertTrue(panel.contains("WorkoutPausePresentation.notice("))
-        assertTrue(panel.contains("-> controller.canResumeWorkout"))
+        assertTrue(panel.contains("sessionStatus in setOf(WorkoutStatus.PAUSED, WorkoutStatus.INTERRUPTED) -> !assessment && controller.canResumeWorkout"))
+        val resume = source("NativeWorkoutRuntime").substringAfter("fun resume(id: String").substringBefore("fun finish(")
+        assertTrue(resume.contains("if (NativeVo2Workout.isAssessment(view().session?.frozenPlan)) return@submit WorkoutResult.REJECTED"))
+        assertTrue(resume.indexOf("NativeVo2Workout.isAssessment") in 0 until resume.indexOf("recordingPolicy.resume"))
         assertTrue(source("NativeWorkoutRuntime").contains("recordingPolicy.resume(this, id, controller.view(), controller::start,"))
         assertTrue(panel.contains("timer.setTextColor(timerColor)"))
         assertTrue(panel.contains("status.setTextColor(statusColor)"))
